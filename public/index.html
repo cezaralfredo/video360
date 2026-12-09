@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Video360 Studio — Editor de Vídeo Gerenciado por IA</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-wrap">
+      <div class="brand-logo">🎬</div>
+      <div>
+        <h1 class="brand-title">Video360 Studio</h1>
+        <span class="brand-sub">Agente Diretor + Editor IA Multi-Formato + MCP</span>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="health-pill" class="status-pill">Verificando motor...</span>
+      <button id="btn-new-project" class="btn-primary-sm">+ Novo Vídeo</button>
+    </div>
+  </header>
+
+  <div class="workspace-shell">
+    <!-- Sidebar de Projetos -->
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <h2>Projetos</h2>
+        <button id="btn-refresh-list" class="btn-icon" title="Atualizar">↻</button>
+      </div>
+      <div id="projects-list" class="projects-list">
+        <div class="empty-hint">Carregando projetos...</div>
+      </div>
+      <div class="sidebar-footer">
+        <div class="mcp-chip">🔌 MCP: <code>POST /mcp</code></div>
+        <div class="mcp-chip">⚡ API: <code>/api/projects/direct</code></div>
+      </div>
+    </aside>
+
+    <!-- Área Principal -->
+    <main class="main-stage">
+      <!-- VIEW 1: Novo Briefing para o Agente Diretor -->
+      <section id="view-create" class="panel-card">
+        <div class="panel-header">
+          <div>
+            <h2>🧠 Novo Briefing para o Agente Diretor</h2>
+            <p>Descreva a ideia, cole um artigo ou envie instruções — o Agente Diretor cria o roteiro em cenas, escolhe o ritmo, legendas e B-roll automaticamente.</p>
+          </div>
+        </div>
+
+        <form id="form-direct-video" class="brief-form">
+          <div class="grid-2">
+            <div class="field-group">
+              <label for="in-title">Título / Tema do Vídeo *</label>
+              <input type="text" id="in-title" required placeholder="Ex: 3 erros que travam a escala com IA nas empresas em 2026">
+            </div>
+            <div class="field-group">
+              <label for="in-caption-style">Estilo Visual &amp; Legendas</label>
+              <select id="in-caption-style">
+                <option value="hormozi-bold" selected>🔥 Hormozi Impact (Montserrat Black + Destaque)</option>
+                <option value="editorial-clean">🌑 Editorial Dark (Clean &amp; Corporativo)</option>
+                <option value="news-alert">🚨 Breaking News (Pílula + Alto Contraste)</option>
+                <option value="luxury-gold">👑 Editorial Luxo (Playfair + Dourado)</option>
+                <option value="viral-hook">⚡ Gancho Viral (Hero Centralizado)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="in-instruction">Instruções ao Agente Diretor / Roteiro Base</label>
+            <textarea id="in-instruction" rows="4" placeholder="Ex: Tom executivo e direto ao ponto, foco em ROI para diretores de marketing. Crie um gancho forte nos primeiros 3 segundos e feche convidando para salvar o vídeo..."></textarea>
+          </div>
+
+          <div class="grid-2">
+            <div class="field-group">
+              <label for="in-brand-name">Marca</label>
+              <input type="text" id="in-brand-name" value="Anauê Design" placeholder="Nome da Marca">
+            </div>
+            <div class="field-group">
+              <label for="in-brand-handle">@Handle</label>
+              <input type="text" id="in-brand-handle" value="@anauedesign" placeholder="@suamarca">
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label>Formatos de Saída (Multi-Formato simultâneo)</label>
+            <div class="formats-checks">
+              <label class="format-pill">
+                <input type="checkbox" name="formats" value="9:16" checked>
+                <span>📱 9:16 Vertical <small>Reels / TikTok / Shorts</small></span>
+              </label>
+              <label class="format-pill">
+                <input type="checkbox" name="formats" value="16:9">
+                <span>🖥️ 16:9 Horizontal <small>YouTube / LinkedIn</small></span>
+              </label>
+              <label class="format-pill">
+                <input type="checkbox" name="formats" value="4:5">
+                <span>🖼️ 4:5 Retrato <small>Feed Instagram</small></span>
+              </label>
+              <label class="format-pill">
+                <input type="checkbox" name="formats" value="1:1">
+                <span>⬜ 1:1 Quadrado <small>Threads / X</small></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="form-footer-actions">
+            <label class="checkbox-inline">
+              <input type="checkbox" id="in-auto-render">
+              <span>Já renderizar MP4 automaticamente após criar o Blueprint</span>
+            </label>
+            <button type="submit" id="btn-submit-direct" class="btn-primary-lg">
+              🎬 Criar Blueprint com Agente Diretor
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <!-- VIEW 2: Estúdio do Projeto (Chat Diretor + Cenas + Player Multi-Formato) -->
+      <section id="view-studio" class="studio-grid hidden">
+        <!-- Coluna Esquerda: Chat Diretor + Cenas -->
+        <div class="studio-col">
+          <div class="panel-card">
+            <div class="panel-header compact">
+              <div>
+                <h2 id="st-project-title">Projeto</h2>
+                <span id="st-project-meta" class="meta-line"></span>
+              </div>
+              <button id="btn-delete-project" class="btn-danger-sm">Excluir</button>
+            </div>
+
+            <!-- Chat Copiloto com Agente Diretor -->
+            <div class="director-chat-box">
+              <div class="section-label">💬 Chat com o Agente Diretor (Edite o vídeo conversando)</div>
+              <div id="chat-messages" class="chat-messages"></div>
+              <form id="form-chat-director" class="chat-input-row">
+                <input type="text" id="in-chat-instruction" placeholder="Ex: Adiciona 16:9, muda legenda para Editorial Luxo e deixa mais dinâmico..." required>
+                <button type="submit" id="btn-send-chat" class="btn-primary-sm">Enviar</button>
+              </form>
+            </div>
+          </div>
+
+          <!-- Inspetor de Cenas do Blueprint -->
+          <div class="panel-card">
+            <div class="panel-header compact">
+              <h3>🎞️ Cenas do Video Blueprint</h3>
+              <button id="btn-save-blueprint" class="btn-ghost-sm">💾 Salvar Edições</button>
+            </div>
+            <div id="scenes-editor-list" class="scenes-list"></div>
+          </div>
+        </div>
+
+        <!-- Coluna Direita: Renderização + Player Multi-Formato -->
+        <div class="studio-col">
+          <div class="panel-card sticky-player">
+            <div class="panel-header compact">
+              <h3>⚡ Renderização &amp; Preview MP4</h3>
+              <span id="st-status-badge" class="status-badge">Rascunho</span>
+            </div>
+
+            <div class="render-cta-row">
+              <button id="btn-render-now" class="btn-primary-lg full-w">
+                🚀 Renderizar Vídeo(s) MP4 Agora
+              </button>
+            </div>
+
+            <!-- Progresso em Tempo Real (SSE) -->
+            <div id="render-progress-box" class="progress-box hidden">
+              <div class="progress-bar-track">
+                <div id="render-progress-fill" class="progress-bar-fill" style="width: 0%"></div>
+              </div>
+              <div class="progress-text-row">
+                <span id="render-progress-msg">Preparando...</span>
+                <strong id="render-progress-pct">0%</strong>
+              </div>
+            </div>
+
+            <!-- Abas de Formatos Renderizados -->
+            <div id="outputs-tabs" class="outputs-tabs hidden"></div>
+
+            <!-- Player -->
+            <div id="video-player-stage" class="video-stage">
+              <div class="player-placeholder">
+                <span>🎬</span>
+                <p>Revise o Blueprint ao lado ou clique em <strong>Renderizar Vídeo(s) MP4</strong> para gerar o preview final.</p>
+              </div>
+            </div>
+
+            <div id="output-download-bar" class="download-bar hidden">
+              <a id="btn-download-mp4" href="#" download class="btn-primary-sm">⬇ Baixar MP4</a>
+              <button id="btn-copy-video-url" type="button" class="btn-ghost-sm">🔗 Copiar URL API</button>
+              <span id="output-meta-info" class="meta-line"></span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+  <script src="/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,525 @@
+/**
+ * Agente Diretor de Vídeo IA (Video360 Studio)
+ * Transforma briefings, artigos do Social360 ou instruções em linguagem natural
+ * em um "Video Blueprint JSON" estruturado e editável por conversa.
+ */
+
+const VIDEO_FORMATS = {
+  '9:16': {
+    id: '9:16',
+    name: 'Vertical 9:16 (Reels / TikTok / Shorts)',
+    width: 1080,
+    height: 1920,
+    fps: 30,
+    safeTop: 210,
+    safeBottom: 340
+  },
+  '16:9': {
+    id: '16:9',
+    name: 'Horizontal 16:9 (YouTube / LinkedIn)',
+    width: 1920,
+    height: 1080,
+    fps: 30,
+    safeTop: 76,
+    safeBottom: 110
+  },
+  '4:5': {
+    id: '4:5',
+    name: 'Retrato 4:5 (Feed Instagram / LinkedIn)',
+    width: 1080,
+    height: 1350,
+    fps: 30,
+    safeTop: 110,
+    safeBottom: 165
+  },
+  '1:1': {
+    id: '1:1',
+    name: 'Quadrado 1:1 (Threads / X / Feed)',
+    width: 1080,
+    height: 1080,
+    fps: 30,
+    safeTop: 88,
+    safeBottom: 130
+  }
+};
+
+const CAPTION_STYLES = [
+  { id: 'hormozi-bold', name: 'Hormozi Impact', icon: '🔥', desc: 'Montserrat Black com destaque vibrante de alto CTR' },
+  { id: 'editorial-clean', name: 'Editorial Dark', icon: '🌑', desc: 'Faixa translúcida elegante com tipografia dual' },
+  { id: 'news-alert', name: 'Breaking News', icon: '🚨', desc: 'Pílula jornalística + manchete de alto contraste' },
+  { id: 'luxury-gold', name: 'Editorial Luxo', icon: '👑', desc: 'Playfair Display com destaque dourado champanhe' },
+  { id: 'viral-hook', name: 'Gancho Viral', icon: '⚡', desc: 'Kicker fino + palavra-hero gigante centralizada' }
+];
+
+const CAMERA_MOTIONS = ['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'static'];
+
+function cleanText(raw) {
+  if (!raw) return '';
+  return String(raw)
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/[#*_`]/g, '')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Detecta o melhor provedor LLM disponível a partir de opções ou variáveis de ambiente.
+ */
+function resolveLlmCredentials(options = {}) {
+  const provider = (options.provider || 'auto').toLowerCase();
+  const explicitKey = (options.apiKey || '').trim();
+
+  if (provider !== 'auto' && provider !== 'none' && explicitKey) {
+    return { provider, apiKey: explicitKey, model: options.model || null };
+  }
+
+  const envMap = [
+    { provider: 'gemini', key: process.env.GEMINI_API_KEY, model: 'gemini-2.0-flash' },
+    { provider: 'openai', key: process.env.OPENAI_API_KEY, model: 'gpt-4o-mini' },
+    { provider: 'openrouter', key: process.env.OPENROUTER_API_KEY, model: 'openai/gpt-4o-mini' },
+    { provider: 'groq', key: process.env.GROQ_API_KEY, model: 'llama-3.3-70b-versatile' },
+    { provider: 'deepseek', key: process.env.DEEPSEEK_API_KEY, model: 'deepseek-chat' },
+    { provider: 'anthropic', key: process.env.ANTHROPIC_API_KEY, model: 'claude-3-5-sonnet-latest' }
+  ];
+
+  if (provider !== 'auto' && provider !== 'none') {
+    const match = envMap.find(e => e.provider === provider && e.key);
+    if (match) return { provider: match.provider, apiKey: match.key.trim(), model: options.model || match.model };
+  }
+
+  const first = envMap.find(e => e.key && e.key.trim().length > 8);
+  if (first) return { provider: first.provider, apiKey: first.key.trim(), model: options.model || first.model };
+
+  return null;
+}
+
+/**
+ * Chama o LLM escolhido retornando JSON parseado.
+ */
+async function callDirectorLlm(systemPrompt, userPrompt, llmOptions = {}) {
+  const creds = resolveLlmCredentials(llmOptions);
+  if (!creds) return null;
+
+  const { provider, apiKey, model } = creds;
+
+  try {
+    let rawText = '';
+
+    if (provider === 'gemini') {
+      const m = model || 'gemini-2.0-flash';
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+          generationConfig: { temperature: 0.55, responseMimeType: 'application/json' }
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error?.message || `Gemini HTTP ${res.status}`);
+      rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    } else if (provider === 'anthropic') {
+      const res = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: {
+          'x-api-key': apiKey,
+          'anthropic-version': '2023-06-01',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          model: model || 'claude-3-5-sonnet-latest',
+          max_tokens: 2400,
+          system: systemPrompt,
+          messages: [{ role: 'user', content: userPrompt }]
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error?.message || `Anthropic HTTP ${res.status}`);
+      rawText = data?.content?.[0]?.text || '';
+    } else {
+      // OpenAI-compatible: openai, openrouter, groq, deepseek
+      const endpoints = {
+        openai: 'https://api.openai.com/v1/chat/completions',
+        openrouter: 'https://openrouter.ai/api/v1/chat/completions',
+        groq: 'https://api.groq.com/openai/v1/chat/completions',
+        deepseek: 'https://api.deepseek.com/chat/completions'
+      };
+      const url = endpoints[provider] || endpoints.openai;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          model: model || 'gpt-4o-mini',
+          temperature: 0.55,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt }
+          ]
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error?.message || `${provider} HTTP ${res.status}`);
+      rawText = data?.choices?.[0]?.message?.content || '';
+    }
+
+    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) throw new Error('Resposta do Diretor IA sem JSON válido.');
+    return { parsed: JSON.parse(jsonMatch[0]), engine: `${provider}/${model}` };
+  } catch (err) {
+    console.warn(`⚠️ [Agente Diretor] Falha ao consultar ${provider}: ${err.message}. Usando direção estruturada nativa.`);
+    return null;
+  }
+}
+
+/**
+ * Normaliza e garante que qualquer Video Blueprint esteja 100% válido e completo.
+ */
+function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
+  const validFormatIds = Object.keys(VIDEO_FORMATS);
+  const rawFormats = Array.isArray(raw.formats) ? raw.formats : (Array.isArray(fallbackMeta.formats) ? fallbackMeta.formats : ['9:16']);
+  const formats = [...new Set(rawFormats.filter(f => validFormatIds.includes(f)))];
+  if (formats.length === 0) formats.push('9:16');
+
+  const validStyles = CAPTION_STYLES.map(s => s.id);
+  const captionStyle = validStyles.includes(raw.captionStyle)
+    ? raw.captionStyle
+    : (validStyles.includes(fallbackMeta.captionStyle) ? fallbackMeta.captionStyle : 'hormozi-bold');
+
+  const brandName = cleanText(raw.brand?.name || fallbackMeta.brandName || 'Anauê Design');
+  const brandHandle = cleanText(raw.brand?.handle || fallbackMeta.brandHandle || '@anauedesign');
+  const brandColors = Array.isArray(raw.brand?.colors) && raw.brand.colors.length >= 2
+    ? raw.brand.colors
+    : (Array.isArray(fallbackMeta.brandColors) && fallbackMeta.brandColors.length >= 2
+        ? fallbackMeta.brandColors
+        : ['#0052FF', '#0A0E17', '#00D2FF']);
+
+  const rawScenes = Array.isArray(raw.scenes) ? raw.scenes : [];
+  const scenes = rawScenes
+    .filter(s => s && typeof s === 'object')
+    .map((s, idx) => {
+      const narration = cleanText(s.narration || s.speech || s.text || s.headline || '');
+      const headline = cleanText(s.headline || s.caption || narration.slice(0, 62));
+      const estimatedDuration = Math.max(3, Math.min(12, Number(s.durationSec) || Math.ceil((narration.split(/\s+/).length / 2.5) + 0.8)));
+      return {
+        id: idx + 1,
+        role: s.role || (idx === 0 ? 'hook' : (idx === rawScenes.length - 1 ? 'cta' : 'insight')),
+        badge: cleanText(s.badge || (idx === 0 ? 'DESTAQUE' : `PONTO 0${idx}`)).toUpperCase().slice(0, 24),
+        headline: headline.slice(0, 88),
+        narration: narration || headline,
+        visualQuery: cleanText(s.visualQuery || s.brollQuery || 'modern business technology studio lighting'),
+        visualMode: s.visualMode || 'auto', // 'auto' | 'broll' | 'ai_image' | 'source_image'
+        cameraMotion: CAMERA_MOTIONS.includes(s.cameraMotion) ? s.cameraMotion : CAMERA_MOTIONS[idx % 4],
+        durationSec: estimatedDuration
+      };
+    })
+    .filter(s => s.headline.length >= 3 && s.narration.length >= 6)
+    .slice(0, 8);
+
+  return {
+    version: '1.0',
+    projectTitle: cleanText(raw.projectTitle || fallbackMeta.title || 'Vídeo Estratégico'),
+    brand: {
+      name: brandName,
+      handle: brandHandle,
+      colors: brandColors
+    },
+    formats,
+    captionStyle,
+    pace: raw.pace || fallbackMeta.pace || 'dynamic',
+    audio: {
+      voiceProvider: raw.audio?.voiceProvider || fallbackMeta.voiceProvider || 'auto',
+      voice: raw.audio?.voice || fallbackMeta.voice || 'pt-BR',
+      speed: Math.max(0.8, Math.min(1.4, Number(raw.audio?.speed || fallbackMeta.speed) || 1.0)),
+      musicMood: raw.audio?.musicMood || 'corporate-modern',
+      musicVolume: Math.max(0, Math.min(0.4, Number(raw.audio?.musicVolume ?? 0.14)))
+    },
+    scenes,
+    directorNotes: cleanText(raw.directorNotes || 'Roteiro estruturado com gancho inicial, desenvolvimento objetivo e chamada para ação final.')
+  };
+}
+
+/**
+ * Diretor Estruturado Nativo (funciona mesmo sem chave LLM configurada).
+ */
+function buildFallbackBlueprint(brief = {}) {
+  const title = cleanText(brief.title || brief.topic || brief.article?.title || 'Estratégia Digital de Alto Impacto');
+  const desc = cleanText(brief.description || brief.article?.description || '');
+  const brandName = cleanText(brief.brandName || 'Anauê Design');
+  const brandHandle = cleanText(brief.brandHandle || '@anauedesign');
+
+  const rawPoints = [];
+  if (Array.isArray(brief.keyPoints)) rawPoints.push(...brief.keyPoints);
+  if (Array.isArray(brief.article?.bulletPoints)) rawPoints.push(...brief.article.bulletPoints);
+  if (Array.isArray(brief.article?.paragraphs)) rawPoints.push(...brief.article.paragraphs.slice(0, 4));
+  if (brief.script) {
+    const sentences = cleanText(brief.script).split(/(?<=[.!?])\s+/).filter(s => s.length > 20);
+    rawPoints.push(...sentences);
+  }
+
+  const points = rawPoints
+    .map(cleanText)
+    .filter(p => p.length >= 22)
+    .slice(0, 3);
+
+  while (points.length < 3) {
+    const defaults = [
+      'A maioria das operações ainda desperdiça tempo em tarefas repetitivas que já podem ser automatizadas com precisão.',
+      'Estruturar processos claros guiados por dados multiplica a consistência e reduz drasticamente o custo de aquisição.',
+      'Quem antecipa esse movimento constrói autoridade real e se destaca com facilidade no mercado.'
+    ];
+    points.push(defaults[points.length]);
+  }
+
+  const scenes = [
+    {
+      id: 1,
+      role: 'hook',
+      badge: 'ATENÇÃO',
+      headline: title.slice(0, 74),
+      narration: `${title}. Veja agora os três pontos decisivos que você precisa dominar.`,
+      visualQuery: 'cinematic modern office technology dramatic lighting',
+      visualMode: 'auto',
+      cameraMotion: 'zoom-in',
+      durationSec: 5
+    },
+    {
+      id: 2,
+      role: 'insight',
+      badge: '01 • DIAGNÓSTICO',
+      headline: points[0].split(/[:.!?]/)[0].slice(0, 68),
+      narration: points[0],
+      visualQuery: 'business analytics strategy modern workspace',
+      visualMode: 'auto',
+      cameraMotion: 'pan-right',
+      durationSec: 6
+    },
+    {
+      id: 3,
+      role: 'insight',
+      badge: '02 • ESTRATÉGIA',
+      headline: points[1].split(/[:.!?]/)[0].slice(0, 68),
+      narration: points[1],
+      visualQuery: 'creative team collaborating digital screen innovation',
+      visualMode: 'auto',
+      cameraMotion: 'zoom-out',
+      durationSec: 6
+    },
+    {
+      id: 4,
+      role: 'insight',
+      badge: '03 • RESULTADO',
+      headline: points[2].split(/[:.!?]/)[0].slice(0, 68),
+      narration: points[2],
+      visualQuery: 'futuristic growth upward chart clean corporate studio',
+      visualMode: 'auto',
+      cameraMotion: 'pan-left',
+      durationSec: 6
+    },
+    {
+      id: 5,
+      role: 'cta',
+      badge: brandName.toUpperCase(),
+      headline: `Salve e siga ${brandHandle}`,
+      narration: desc
+        ? `Gostou desse insight? Salve este vídeo e siga ${brandName} para mais estratégias práticas.`
+        : `Salve este vídeo para aplicar depois e siga ${brandName} para mais análises estratégicas.`,
+      visualQuery: 'minimalist dark studio brand spotlight',
+      visualMode: 'auto',
+      cameraMotion: 'zoom-in',
+      durationSec: 4.5
+    }
+  ];
+
+  return sanitizeBlueprint(
+    {
+      projectTitle: title,
+      scenes,
+      directorNotes: 'Blueprint montado pelo Diretor Estruturado Nativo com estrutura Gancho → 3 Insights → CTA.'
+    },
+    brief
+  );
+}
+
+/**
+ * Agente Diretor: cria o Video Blueprint completo a partir de um briefing ou pacote do Social360.
+ */
+async function directVideoBlueprint(brief = {}, llmOptions = {}) {
+  const systemPrompt = `Você é um Diretor de Vídeo Sênior e Roteirista de Alta Retenção (Reels, TikTok, Shorts e LinkedIn/YouTube).
+Sua missão é transformar o briefing abaixo em um Video Blueprint JSON impecável, com ritmo cinematográfico, gancho irresistível nos primeiros 3 segundos e narração natural em Português do Brasil (pt-BR).
+
+REGRAS ESTRITAS:
+- Crie exatamente 5 cenas (Cena 1: hook forte; Cenas 2, 3 e 4: insights claros e concretos; Cena 5: CTA engajador).
+- Cada "headline" deve ser curta e impactante para leitura rápida na tela (máx 65 caracteres, sem markdown, frase completa).
+- Cada "narration" deve ser natural para locução em voz alta (1 a 2 frases fechadas, 90 a 180 caracteres, sem emojis e sem links).
+- Cada "visualQuery" deve ser em INGLÊS (4 a 8 palavras descrevendo uma cena física/cinematográfica para busca de B-Roll HD no Pexels ou geração por IA, sem texto na imagem).
+- "cameraMotion" deve ser um entre: "zoom-in", "zoom-out", "pan-left", "pan-right".
+- Responda EXCLUSIVAMENTE com um objeto JSON válido seguindo o schema:
+{
+  "projectTitle": "Título do projeto",
+  "formats": ["9:16"],
+  "captionStyle": "hormozi-bold | editorial-clean | news-alert | luxury-gold | viral-hook",
+  "pace": "fast | dynamic | calm",
+  "audio": { "speed": 1.05, "musicMood": "corporate-modern", "musicVolume": 0.14 },
+  "scenes": [
+    {
+      "role": "hook | insight | cta",
+      "badge": "TAG CURTA",
+      "headline": "Manchete na tela",
+      "narration": "Texto falado pela locução",
+      "visualQuery": "cinematic english visual scene description",
+      "cameraMotion": "zoom-in",
+      "durationSec": 5
+    }
+  ],
+  "directorNotes": "Explicação breve das escolhas criativas do diretor."
+}`;
+
+  const userPrompt = JSON.stringify({
+    title: brief.title || brief.article?.title || brief.topic || '',
+    instruction: brief.instruction || brief.topic || '',
+    description: brief.description || brief.article?.description || '',
+    keyPoints: brief.keyPoints || brief.article?.bulletPoints || [],
+    script: brief.script || '',
+    brandName: brief.brandName || 'Anauê Design',
+    brandHandle: brief.brandHandle || '@anauedesign',
+    requestedFormats: brief.formats || ['9:16'],
+    requestedCaptionStyle: brief.captionStyle || 'hormozi-bold',
+    goal: brief.goal || 'autoridade e retenção'
+  }, null, 2);
+
+  const llmResult = await callDirectorLlm(systemPrompt, userPrompt, llmOptions);
+  if (llmResult?.parsed && Array.isArray(llmResult.parsed.scenes) && llmResult.parsed.scenes.length >= 3) {
+    const bp = sanitizeBlueprint(llmResult.parsed, brief);
+    bp.directorEngine = llmResult.engine;
+    return bp;
+  }
+
+  const fb = buildFallbackBlueprint(brief);
+  fb.directorEngine = 'native-director';
+  return fb;
+}
+
+/**
+ * Chat Copiloto do Diretor: edita um Video Blueprint existente a partir de um comando em português.
+ */
+async function reviseVideoBlueprint(currentBlueprint, instruction, llmOptions = {}) {
+  const cleanInstruction = cleanText(instruction);
+  if (!cleanInstruction) {
+    return { blueprint: currentBlueprint, reply: 'Nenhuma instrução informada.', engine: 'none' };
+  }
+
+  const systemPrompt = `Você é o Agente Diretor do Video360 Studio. O usuário quer editar um Video Blueprint JSON existente.
+Aplique EXATAMENTE as alterações solicitadas pelo usuário mantendo a estrutura válida do JSON.
+Formatos aceitos em "formats": "9:16", "16:9", "4:5", "1:1".
+Estilos aceitos em "captionStyle": "hormozi-bold", "editorial-clean", "news-alert", "luxury-gold", "viral-hook".
+Movimentos aceitos em "cameraMotion": "zoom-in", "zoom-out", "pan-left", "pan-right", "static".
+
+Responda EXCLUSIVAMENTE em JSON no formato:
+{
+  "directorReply": "Explicação curta e amigável em português do que você alterou no vídeo.",
+  "blueprint": { ...objeto blueprint completo atualizado... }
+}`;
+
+  const userPrompt = `INSTRUÇÃO DO USUÁRIO:\n"${cleanInstruction}"\n\nBLUEPRINT ATUAL:\n${JSON.stringify(currentBlueprint, null, 2)}`;
+
+  const llmResult = await callDirectorLlm(systemPrompt, userPrompt, llmOptions);
+  if (llmResult?.parsed?.blueprint) {
+    const updated = sanitizeBlueprint(llmResult.parsed.blueprint, {
+      title: currentBlueprint.projectTitle,
+      brandName: currentBlueprint.brand?.name,
+      brandHandle: currentBlueprint.brand?.handle,
+      brandColors: currentBlueprint.brand?.colors,
+      formats: currentBlueprint.formats,
+      captionStyle: currentBlueprint.captionStyle
+    });
+    updated.directorEngine = llmResult.engine;
+    return {
+      blueprint: updated,
+      reply: llmResult.parsed.directorReply || 'Alterações aplicadas ao roteiro de direção!',
+      engine: llmResult.engine
+    };
+  }
+
+  // Fallback determinístico inteligente para comandos diretos sem LLM
+  const updated = JSON.parse(JSON.stringify(currentBlueprint));
+  const lower = cleanInstruction.toLowerCase();
+  const changes = [];
+
+  // Formatos
+  const detectedFormats = [];
+  if (lower.includes('9:16') || lower.includes('reels') || lower.includes('tiktok') || lower.includes('shorts') || lower.includes('vertical')) detectedFormats.push('9:16');
+  if (lower.includes('16:9') || lower.includes('youtube') || lower.includes('horizontal')) detectedFormats.push('16:9');
+  if (lower.includes('4:5') || lower.includes('feed')) detectedFormats.push('4:5');
+  if (lower.includes('1:1') || lower.includes('quadrado')) detectedFormats.push('1:1');
+  if (lower.includes('todos os formatos') || lower.includes('todos formatos')) {
+    updated.formats = ['9:16', '16:9', '4:5', '1:1'];
+    changes.push('ativados todos os 4 formatos (9:16, 16:9, 4:5, 1:1)');
+  } else if (detectedFormats.length > 0) {
+    if (lower.includes('adicion') || lower.includes('também') || lower.includes('tambem')) {
+      updated.formats = [...new Set([...(updated.formats || []), ...detectedFormats])];
+    } else {
+      updated.formats = detectedFormats;
+    }
+    changes.push(`formatos atualizados para ${updated.formats.join(', ')}`);
+  }
+
+  // Estilos de legenda
+  if (lower.includes('hormozi') || lower.includes('amarelo')) { updated.captionStyle = 'hormozi-bold'; changes.push('estilo Hormozi Impact'); }
+  else if (lower.includes('luxo') || lower.includes('dourado') || lower.includes('serif')) { updated.captionStyle = 'luxury-gold'; changes.push('estilo Editorial Luxo'); }
+  else if (lower.includes('news') || lower.includes('jornal') || lower.includes('vermelho')) { updated.captionStyle = 'news-alert'; changes.push('estilo Breaking News'); }
+  else if (lower.includes('viral') || lower.includes('gancho')) { updated.captionStyle = 'viral-hook'; changes.push('estilo Gancho Viral'); }
+  else if (lower.includes('editorial') || lower.includes('clean') || lower.includes('limpo')) { updated.captionStyle = 'editorial-clean'; changes.push('estilo Editorial Dark'); }
+
+  // Velocidade / Ritmo
+  if (lower.includes('mais rápido') || lower.includes('mais rapido') || lower.includes('dinâmico') || lower.includes('dinamico')) {
+    updated.pace = 'fast';
+    updated.audio.speed = 1.12;
+    updated.scenes.forEach(s => { s.durationSec = Math.max(3, Number((s.durationSec * 0.85).toFixed(1))); });
+    changes.push('ritmo acelerado e cortes mais curtos');
+  } else if (lower.includes('mais lento') || lower.includes('calmo')) {
+    updated.pace = 'calm';
+    updated.audio.speed = 0.95;
+    changes.push('ritmo mais calmo');
+  }
+
+  // Remover cena específica (ex: "remova a cena 4")
+  const rmMatch = lower.match(/(?:remov|exclu|cort|tir).*cena\s*(\d+)/);
+  if (rmMatch && updated.scenes.length > 2) {
+    const idx = parseInt(rmMatch[1], 10) - 1;
+    if (idx >= 0 && idx < updated.scenes.length) {
+      updated.scenes.splice(idx, 1);
+      updated.scenes.forEach((s, i) => { s.id = i + 1; });
+      changes.push(`cena ${rmMatch[1]} removida`);
+    }
+  }
+
+  const finalBp = sanitizeBlueprint(updated, {});
+  finalBp.directorNotes = changes.length > 0
+    ? `Revisão aplicada: ${changes.join('; ')}.`
+    : `Instrução registrada: "${cleanInstruction}". (Configure uma chave LLM no .env para reescrita criativa completa por chat.)`;
+
+  return {
+    blueprint: finalBp,
+    reply: changes.length > 0
+      ? `Pronto! Apliquei as seguintes mudanças no Blueprint: ${changes.join(', ')}. Clique em Renderizar para gerar o novo MP4.`
+      : `Anotei sua instrução! Para reescrever roteiros livremente via chat, configure GEMINI_API_KEY ou OPENAI_API_KEY no .env (comandos de formato, estilo, ritmo e remoção de cenas funcionam mesmo sem chave!).`,
+    engine: 'native-director'
+  };
+}
+
+module.exports = {
+  VIDEO_FORMATS,
+  CAPTION_STYLES,
+  CAMERA_MOTIONS,
+  directVideoBlueprint,
+  reviseVideoBlueprint,
+  sanitizeBlueprint
+};

@@ -1,0 +1,25 @@
+services:
+  video360:
+    build: .
+    container_name: video360_studio
+    restart: unless-stopped
+    ports:
+      - "3002:3002"
+    environment:
+      - PORT=3002
+      - NODE_ENV=production
+      - BASE_URL=${BASE_URL:-https://video360.anauedesign.com.br}
+      - VIDEO360_API_KEY=${VIDEO360_API_KEY:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - PEXELS_API_KEY=${PEXELS_API_KEY:-}
+      - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY:-}
+      - SOCIAL360_URL=${SOCIAL360_URL:-https://social360.anauedesign.com.br}
+    volumes:
+      - video360_data:/app/data
+      - video360_output:/app/output
+
+volumes:
+  video360_data:
+  video360_output:
