@@ -26,6 +26,7 @@ const DEFAULT_SETTINGS = {
     pexelsApiKey: '',
     pixabayApiKey: '',
     whisperApiKey: '', // Opcional: Groq (gsk_...) ou OpenAI (sk-...) para transcrição do Auto-Clipping
+    aiVisualProvider: 'auto', // auto | nvidia-flux | nvidia-schnell | pollinations-flux | pollinations-turbo | google-imagen | openai-image | none
     useAiVisuals: true
   },
   tts: {
@@ -114,7 +115,8 @@ function getMaskedSettings() {
       hasPixabayKey: Boolean(s.media.pixabayApiKey || process.env.PIXABAY_API_KEY),
       whisperApiKey: maskSecret(s.media.whisperApiKey),
       hasWhisperKey: Boolean(s.media.whisperApiKey || process.env.GROQ_API_KEY || process.env.OPENAI_API_KEY),
-      useAiVisuals: s.media.useAiVisuals !== false
+      aiVisualProvider: s.media.aiVisualProvider || (s.media.useAiVisuals === false ? 'none' : 'auto'),
+      useAiVisuals: s.media.useAiVisuals !== false && s.media.aiVisualProvider !== 'none'
     },
     tts: {
       provider: s.tts.provider,
@@ -176,7 +178,10 @@ function saveSettings(incoming = {}) {
       pexelsApiKey: resolveSecret(incoming.media?.pexelsApiKey, existing.media.pexelsApiKey),
       pixabayApiKey: resolveSecret(incoming.media?.pixabayApiKey, existing.media.pixabayApiKey),
       whisperApiKey: resolveSecret(incoming.media?.whisperApiKey, existing.media.whisperApiKey),
-      useAiVisuals: incoming.media?.useAiVisuals !== undefined ? Boolean(incoming.media.useAiVisuals) : existing.media.useAiVisuals
+      aiVisualProvider: incoming.media?.aiVisualProvider !== undefined ? String(incoming.media.aiVisualProvider).trim().toLowerCase() : (existing.media.aiVisualProvider || 'auto'),
+      useAiVisuals: incoming.media?.aiVisualProvider !== undefined
+        ? String(incoming.media.aiVisualProvider).trim().toLowerCase() !== 'none'
+        : (incoming.media?.useAiVisuals !== undefined ? Boolean(incoming.media.useAiVisuals) : existing.media.useAiVisuals)
     },
     tts: {
       provider: (incoming.tts?.provider || existing.tts.provider || 'auto').trim().toLowerCase(),

@@ -273,7 +273,7 @@
         if ($('cfg-pixabay-key')) $('cfg-pixabay-key').value = s.media?.pixabayApiKey || '';
         $('cfg-pexels-key').value = s.media?.pexelsApiKey || '';
         if ($('cfg-whisper-key')) $('cfg-whisper-key').value = s.media?.whisperApiKey || '';
-        $('cfg-use-ai-visuals').checked = s.media?.useAiVisuals !== false;
+        if ($('cfg-ai-visual-provider')) $('cfg-ai-visual-provider').value = s.media?.aiVisualProvider || (s.media?.useAiVisuals === false ? 'none' : 'auto');
 
         $('cfg-tts-provider').value = s.tts?.provider || 'auto';
         $('cfg-tts-openai-key').value = s.tts?.openaiApiKey || '';
@@ -672,7 +672,8 @@
             pixabayApiKey: $('cfg-pixabay-key') ? $('cfg-pixabay-key').value.trim() : undefined,
             pexelsApiKey: $('cfg-pexels-key').value.trim(),
             whisperApiKey: $('cfg-whisper-key') ? $('cfg-whisper-key').value.trim() : undefined,
-            useAiVisuals: $('cfg-use-ai-visuals').checked
+            aiVisualProvider: $('cfg-ai-visual-provider') ? $('cfg-ai-visual-provider').value : 'auto',
+            useAiVisuals: $('cfg-ai-visual-provider') ? $('cfg-ai-visual-provider').value !== 'none' : true
           },
           tts: {
             provider: $('cfg-tts-provider').value,

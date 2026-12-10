@@ -64,21 +64,180 @@ async function fetchPexelsVideo(query, orientation = 'portrait', destPath, apiKe
   return { type: 'video', path: destPath, source: 'pexels-hd' };
 }
 
-async function fetchAiSceneImage(query, destPath, seed = 101) {
-  const prompt = `${query}, cinematic editorial photography, dramatic soft studio lighting, ultra-detailed 8k, no text, no letters, no logos, no watermark`;
-  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=1280&height=1280&seed=${seed}&nologo=true&model=flux`;
+function buildEditorialImagePrompt(query) {
+  return `${query}, cinematic editorial photography, dramatic soft studio lighting, ultra-detailed 8k, no text, no letters, no logos, no watermark`;
+}
+
+async function fetchNvidiaFluxImage(query, destPath, apiKey, variant = 'flux.1-dev', seed = 0) {
+  const isSchnell = variant === 'flux.1-schnell';
+  const invokeUrl = isSchnell
+    ? 'https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-schnell'
+    : 'https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-dev';
+
+  const body = isSchnell
+    ? { prompt: buildEditorialImagePrompt(query), width: 1024, height: 1024, seed: seed % 100000, steps: 4 }
+    : { prompt: buildEditorialImagePrompt(query), mode: 'base', cfg_scale: 3.5, width: 1024, height: 1024, seed: seed % 100000, steps: 28, samples: 1 };
+
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 16000);
+  const timer = setTimeout(() => controller.abort(), 32000);
   try {
-    const res = await fetch(url, { signal: controller.signal });
-    if (!res.ok) throw new Error(`Pollinations HTTP ${res.status}`);
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length < 6000) throw new Error('Imagem IA vazia');
-    await sharp(buf).jpeg({ quality: 90 }).toFile(destPath);
-    return { type: 'image', path: destPath, source: 'ai-flux' };
+    const res = await fetch(invokeUrl, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${apiKey}`,
+        'Accept': 'application/json',
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.detail || data?.message || `NVIDIA Image HTTP ${res.status}`);
+    const b64 = data?.artifacts?.[0]?.base64 || data?.image;
+    if (!b64) throw new Error('NVIDIA NIM não retornou imagem base64');
+    const buf = Buffer.from(b64, 'base64');
+    await sharp(buf).jpeg({ quality: 91 }).toFile(destPath);
+    return { type: 'image', path: destPath, source: `nvidia-${variant}` };
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function fetchGoogleImagen(query, destPath, apiKey) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key=${encodeURIComponent(apiKey)}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 25000);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        instances: [{ prompt: buildEditorialImagePrompt(query) }],
+        parameters: { sampleCount: 1, aspectRatio: '1:1' }
+      }),
+      signal: controller.signal
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error?.message || `Imagen HTTP ${res.status}`);
+    const b64 = data?.predictions?.[0]?.bytesBase64Encoded;
+    if (!b64) throw new Error('Google Imagen 3 não retornou base64');
+    await sharp(Buffer.from(b64, 'base64')).jpeg({ quality: 91 }).toFile(destPath);
+    return { type: 'image', path: destPath, source: 'google-imagen-3' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchOpenAiImage(query, destPath, apiKey) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    const res = await fetch('https://api.openai.com/v1/images/generations', {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'dall-e-3',
+        prompt: buildEditorialImagePrompt(query),
+        n: 1,
+        size: '1024x1024',
+        response_format: 'b64_json'
+      }),
+      signal: controller.signal
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error?.message || `OpenAI Image HTTP ${res.status}`);
+    const b64 = data?.data?.[0]?.b64_json;
+    if (!b64) throw new Error('OpenAI Image não retornou base64');
+    await sharp(Buffer.from(b64, 'base64')).jpeg({ quality: 91 }).toFile(destPath);
+    return { type: 'image', path: destPath, source: 'openai-dalle3' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchPollinationsImage(query, destPath, seed = 101, model = 'flux') {
+  const prompt = buildEditorialImagePrompt(query);
+  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=1280&height=1280&seed=${seed}&nologo=true&model=${encodeURIComponent(model)}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 18000);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) throw new Error(`Pollinations (${model}) HTTP ${res.status}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length < 6000) throw new Error('Imagem IA vazia');
+    await sharp(buf).jpeg({ quality: 90 }).toFile(destPath);
+    return { type: 'image', path: destPath, source: `ai-${model}` };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function resolveInheritedImageKeys() {
+  const s = loadSettings();
+  const llm = s.llm || {};
+  const tts = s.tts || {};
+
+  const nvidiaKey = (llm.apiKey && (llm.provider === 'nvidia' || llm.apiKey.startsWith('nvapi-')))
+    ? llm.apiKey.trim()
+    : (process.env.NVIDIA_API_KEY || '').trim();
+
+  const geminiKey = (llm.apiKey && (llm.provider === 'gemini' || llm.apiKey.startsWith('AIza')))
+    ? llm.apiKey.trim()
+    : (process.env.GEMINI_API_KEY || '').trim();
+
+  const openaiKey = tts.openaiApiKey
+    || ((llm.apiKey && (llm.provider === 'openai' || (llm.apiKey.startsWith('sk-') && !llm.apiKey.startsWith('sk-or-') && !llm.apiKey.startsWith('sk-ant-')))) ? llm.apiKey.trim() : '')
+    || (process.env.OPENAI_API_KEY || '').trim();
+
+  return { nvidiaKey, geminiKey, openaiKey };
+}
+
+/**
+ * Executa a cascata de geração de imagem IA conforme o motor escolhido (com fallback automático).
+ */
+async function generateAiSceneImageWithCascade(query, destPath, seed = 101, preferredProvider = 'auto') {
+  const keys = resolveInheritedImageKeys();
+  const pref = (preferredProvider || 'auto').toLowerCase();
+  if (pref === 'none') return null;
+
+  const attempts = [];
+  if (pref === 'nvidia-flux') {
+    if (keys.nvidiaKey) attempts.push(() => fetchNvidiaFluxImage(query, destPath, keys.nvidiaKey, 'flux.1-dev', seed));
+    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'flux'));
+  } else if (pref === 'nvidia-schnell') {
+    if (keys.nvidiaKey) attempts.push(() => fetchNvidiaFluxImage(query, destPath, keys.nvidiaKey, 'flux.1-schnell', seed));
+    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'turbo'));
+  } else if (pref === 'google-imagen') {
+    if (keys.geminiKey) attempts.push(() => fetchGoogleImagen(query, destPath, keys.geminiKey));
+    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'flux'));
+  } else if (pref === 'openai-image') {
+    if (keys.openaiKey) attempts.push(() => fetchOpenAiImage(query, destPath, keys.openaiKey));
+    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'flux'));
+  } else if (pref === 'pollinations-turbo') {
+    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'turbo'));
+    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'flux'));
+  } else if (pref === 'pollinations-flux') {
+    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'flux'));
+    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'turbo'));
+  } else {
+    // 'auto' — cascata inteligente: usa GPUs dedicadas da chave ativa -> Pollinations Flux -> Pollinations Turbo
+    if (keys.nvidiaKey) attempts.push(() => fetchNvidiaFluxImage(query, destPath, keys.nvidiaKey, 'flux.1-dev', seed));
+    if (keys.geminiKey) attempts.push(() => fetchGoogleImagen(query, destPath, keys.geminiKey));
+    if (keys.openaiKey) attempts.push(() => fetchOpenAiImage(query, destPath, keys.openaiKey));
+    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'flux'));
+    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'turbo'));
+  }
+
+  let lastErr = null;
+  for (const run of attempts) {
+    try {
+      return await run();
+    } catch (err) {
+      lastErr = err;
+      console.warn(`⚠️ [IA Visual] Tentativa falhou (${err.message}). Tentando próximo motor na cascata...`);
+    }
+  }
+  throw lastErr || new Error('Todos os motores de imagem IA falharam.');
 }
 
 async function createBrandedBackdropImage(destPath, colors = ['#0052FF', '#0A0E17', '#00D2FF'], sceneIdx = 1) {
@@ -173,10 +332,16 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
     }
   }
 
-  // 3. Imagem conceitual via IA Visual (gratuita)
-  if (useAiVisuals && scene.visualMode !== 'source_image') {
+  // 3. Imagem conceitual via IA Visual (cascata multi-motor: NVIDIA FLUX / Imagen 3 / OpenAI / Pollinations Flux & Turbo)
+  const aiProvider = savedMedia.aiVisualProvider || (useAiVisuals ? 'auto' : 'none');
+  if (useAiVisuals && aiProvider !== 'none' && scene.visualMode !== 'source_image') {
     try {
-      return await fetchAiSceneImage(scene.visualQuery || 'modern business studio', imgDest, 1000 + idx * 77 + Math.floor(Math.random() * 500));
+      return await generateAiSceneImageWithCascade(
+        scene.visualQuery || 'modern business studio',
+        imgDest,
+        1000 + idx * 77 + Math.floor(Math.random() * 500),
+        aiProvider
+      );
     } catch (err) {
       console.warn(`⚠️ [B-Roll] IA Visual falhou na cena ${idx} (${err.message}). Usando fundo cinematográfico da marca.`);
     }
