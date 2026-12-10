@@ -64,10 +64,59 @@ function splitNarrationIntoCaptionChunks(narration, durationSec) {
 }
 
 /**
+ * Constrói passos de Legenda Karaokê usando os timestamps REAIS por palavra do Edge Neural TTS!
+ */
+function buildKaraokeStepsFromWordTimings(wordTimings, durationSec) {
+  const valid = (Array.isArray(wordTimings) ? wordTimings : []).filter(w => w && w.word);
+  if (valid.length === 0) return null;
+
+  // Agrupa em janelas curtas de 4 palavras (ou 5 no final para não deixar 1 palavra órfã)
+  const windows = [];
+  let i = 0;
+  while (i < valid.length) {
+    let take = 4;
+    if (valid.length - i === 5) take = 5;
+    windows.push(valid.slice(i, i + take));
+    i += take;
+  }
+
+  const stepStride = valid.length > 20 ? 2 : 1;
+  const steps = [];
+
+  for (const win of windows) {
+    const winWords = win.map(x => x.word);
+    for (let wIdx = 0; wIdx < win.length; wIdx += stepStride) {
+      const endIdx = Math.min(win.length - 1, wIdx + stepStride - 1);
+      const start = Math.max(0, Number(win[wIdx].start || 0));
+      const nextWinItem = win[endIdx + 1];
+      const rawEnd = nextWinItem ? Number(nextWinItem.start) : Number(win[endIdx].end || start + 0.3);
+      const end = Math.min(durationSec, Math.max(start + 0.08, rawEnd));
+      steps.push({
+        text: winWords.join(' '),
+        words: winWords,
+        activeWordIdx: wIdx,
+        activeWordEndIdx: endIdx,
+        start: Number(start.toFixed(2)),
+        end: Number(end.toFixed(2))
+      });
+    }
+  }
+
+  if (steps.length > 0) {
+    steps[steps.length - 1].end = Number(durationSec.toFixed(2));
+  }
+  return steps;
+}
+
+/**
  * Divide a narração em passos de Legenda Karaokê Palavra-por-Palavra sincronizados por peso fonético + pontuação.
  * Agrupa em janelas visuais de 4 a 5 palavras (estilo Captions / OpusClip / Hormozi).
  */
-function splitNarrationIntoKaraokeSteps(narration, durationSec) {
+function splitNarrationIntoKaraokeSteps(narration, durationSec, wordTimings = null) {
+  if (Array.isArray(wordTimings) && wordTimings.length >= 2) {
+    const exact = buildKaraokeStepsFromWordTimings(wordTimings, durationSec);
+    if (exact && exact.length > 0) return exact;
+  }
   const allWords = String(narration || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
   if (allWords.length === 0) return [];
 
@@ -349,7 +398,7 @@ async function renderCaptionChunkOverlay({
   const boxTop = boxBottom - blockH;
 
   const maxLineLen = Math.max(...wrappedLines.map(l => l.map(x => x.word).join(' ').length), 10);
-  const boxW = Math.min(width - s(88), Math.max(s(360), Math.round(maxLineLen * fontSize * 0.64) + s(76)));
+  const boxW = Math.min(width - s(64), Math.max(s(400), Math.round(maxLineLen * fontSize * 0.78) + s(96)));
   const boxX = Math.round((width - boxW) / 2);
 
   const isKaraoke = activeWordIdx !== null && activeWordIdx !== undefined;
@@ -357,42 +406,42 @@ async function renderCaptionChunkOverlay({
 
   const linesSvg = wrappedLines.map((lineItems, lineIdx) => {
     const y = boxTop + s(20) + Math.round(fontSize * 0.92) + lineIdx * lineH;
+    const strokeW = Math.max(2, Math.round(s(4)));
 
     if (isKaraoke) {
       const tspans = lineItems.map((item, pos) => {
-        const space = pos < lineItems.length - 1 ? ' ' : '';
+        // IMPORTANTE: librsvg ignora espaço normal no fim de <tspan>; &#160; garante espaçamento perfeito!
+        const sep = pos < lineItems.length - 1 ? '&#160;' : '';
         const isActive = item.idx >= activeWordIdx && item.idx <= endActive;
         const isPast = item.idx < activeWordIdx;
         const fill = isActive ? highlightFill : (isPast ? spokenFill : upcomingFill);
         const fSize = isActive ? activeFontSize : fontSize;
-        return `<tspan fill="${fill}" font-size="${fSize}">${escapeXml(item.word)}${space}</tspan>`;
+        return `<tspan fill="${fill}" font-size="${fSize}">${escapeXml(item.word)}</tspan>${sep ? `<tspan fill="none" font-size="${fontSize}">${sep}</tspan>` : ''}`;
       }).join('');
 
-      return `<text x="${width / 2}" y="${y}" text-anchor="middle" font-family="${fontFam}" font-weight="900" font-size="${fontSize}" filter="url(#capShadow)">${tspans}</text>`;
+      return `<text x="${width / 2}" y="${y}" text-anchor="middle" xml:space="preserve" font-family="${fontFam}" font-weight="900" font-size="${fontSize}" stroke="#000000" stroke-width="${strokeW}" stroke-linejoin="round" paint-order="stroke" filter="url(#capShadow)">${tspans}</text>`;
     }
 
-    // Modo bloco clássico (destaca a última palavra)
+    // Modo bloco clássico (destaca a última palavra com &#160; preservado)
     const lastPos = lineItems.length - 1;
     if (lineItems.length >= 2) {
       const headPart = lineItems.slice(0, lastPos).map(x => x.word).join(' ');
       const popWord = lineItems[lastPos].word;
       return `
-        <text x="${width / 2}" y="${y}" text-anchor="middle" font-family="${fontFam}" font-weight="900" font-size="${fontSize}" filter="url(#capShadow)">
-          <tspan fill="${spokenFill}">${escapeXml(headPart)} </tspan><tspan fill="${highlightFill}">${escapeXml(popWord)}</tspan>
-        </text>
+        <text x="${width / 2}" y="${y}" text-anchor="middle" xml:space="preserve" font-family="${fontFam}" font-weight="900" font-size="${fontSize}" stroke="#000000" stroke-width="${strokeW}" stroke-linejoin="round" paint-order="stroke" filter="url(#capShadow)"><tspan fill="${spokenFill}">${escapeXml(headPart)}</tspan><tspan fill="none">&#160;</tspan><tspan fill="${highlightFill}">${escapeXml(popWord)}</tspan></text>
       `;
     }
-    return `<text x="${width / 2}" y="${y}" text-anchor="middle" font-family="${fontFam}" font-weight="900" font-size="${fontSize}" fill="${highlightFill}" filter="url(#capShadow)">${escapeXml(lineItems[0]?.word || '')}</text>`;
+    return `<text x="${width / 2}" y="${y}" text-anchor="middle" font-family="${fontFam}" font-weight="900" font-size="${fontSize}" fill="${highlightFill}" stroke="#000000" stroke-width="${strokeW}" stroke-linejoin="round" paint-order="stroke" filter="url(#capShadow)">${escapeXml(lineItems[0]?.word || '')}</text>`;
   }).join('');
 
   const svg = Buffer.from(`
     <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
       <defs>
-        <filter id="capShadow" x="-10%" y="-10%" width="120%" height="120%">
-          <feDropShadow dx="0" dy="${s(3)}" stdDeviation="${s(6)}" flood-color="#000000" flood-opacity="0.9" />
+        <filter id="capShadow" x="-12%" y="-12%" width="124%" height="124%">
+          <feDropShadow dx="0" dy="${s(4)}" stdDeviation="${s(8)}" flood-color="#000000" flood-opacity="0.92" />
         </filter>
       </defs>
-      <rect x="${boxX}" y="${boxTop}" width="${boxW}" height="${blockH}" rx="${s(20)}" fill="${pillFill}" stroke="${pillStroke}" stroke-opacity="0.72" stroke-width="${s(2)}" />
+      <rect x="${boxX}" y="${boxTop}" width="${boxW}" height="${blockH}" rx="${s(24)}" fill="${pillFill}" stroke="${pillStroke}" stroke-opacity="0.45" stroke-width="${s(2)}" />
       ${linesSvg}
     </svg>
   `);

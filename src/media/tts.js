@@ -1,12 +1,23 @@
 const fs = require('fs');
-const path = require('path');
+const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
 const { runFfmpeg, probeDuration } = require('../engine/ffmpeg');
 const { loadSettings } = require('../config/settingsStore');
 
 /**
  * Motor TTS Neural Multi-Provedor (pt-BR)
- * Prioridade: ElevenLabs (se configurado) -> OpenAI TTS (se configurado) -> Google Neural PT-BR (gratuito) -> Silêncio seguro.
+ * Prioridade no modo 'auto':
+ * 1) ElevenLabs (se configurado)
+ * 2) OpenAI TTS (se configurado)
+ * 3) Microsoft Edge Neural PT-BR (100% gratuito, qualidade de estúdio + Word Timestamps reais!)
+ * 4) Google Translate TTS (fallback)
+ * 5) Silêncio seguro
  */
+
+const EDGE_VOICES_PTBR = [
+  { id: 'pt-BR-AntonioNeural', name: 'Antônio Neural (Masculina Executiva · Autoridade)' },
+  { id: 'pt-BR-FranciscaNeural', name: 'Francisca Neural (Feminina Comercial · Natural)' },
+  { id: 'pt-BR-ThalitaMultilingualNeural', name: 'Thalita Neural (Feminina Dinâmica · Moderna)' }
+];
 
 function splitIntoChunks(text, maxLen = 175) {
   const clean = String(text || '').replace(/[*#_~`]/g, '').replace(/\s+/g, ' ').trim();
@@ -34,6 +45,60 @@ function splitIntoChunks(text, maxLen = 175) {
     }
   }
   return chunks;
+}
+
+/**
+ * Microsoft Edge Neural TTS (Gratuito, qualidade de estúdio + timestamps exatos por palavra).
+ */
+async function synthesizeEdgeNeural(text, voice = 'pt-BR-AntonioNeural', speed = 1.0) {
+  const tts = new MsEdgeTTS();
+  const ratePct = Math.round(((Math.max(0.8, Math.min(1.35, Number(speed) || 1.0)) - 1.0) * 100));
+  const rateStr = `${ratePct >= 0 ? '+' : ''}${ratePct}%`;
+
+  try {
+    await tts.setMetadata(
+      voice || 'pt-BR-AntonioNeural',
+      OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
+      { wordBoundaryEnabled: true }
+    );
+
+    const { audioStream, metadataStream } = tts.toStream(text, { rate: rateStr });
+    const audioChunks = [];
+    const wordTimings = [];
+
+    audioStream.on('data', (chunk) => audioChunks.push(chunk));
+    if (metadataStream) {
+      metadataStream.on('data', (raw) => {
+        try {
+          const parsed = JSON.parse(raw.toString());
+          const items = Array.isArray(parsed?.Metadata) ? parsed.Metadata : [];
+          for (const item of items) {
+            if (item?.Type === 'WordBoundary' && item?.Data?.text?.Text) {
+              const startSec = Number(item.Data.Offset || 0) / 10000000;
+              const durSec = Number(item.Data.Duration || 0) / 10000000;
+              wordTimings.push({
+                word: String(item.Data.text.Text).trim(),
+                start: Number(startSec.toFixed(3)),
+                end: Number((startSec + Math.max(0.08, durSec)).toFixed(3))
+              });
+            }
+          }
+        } catch {}
+      });
+    }
+
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Edge Neural TTS timeout (20s)')), 20000);
+      audioStream.on('end', () => { clearTimeout(timer); resolve(); });
+      audioStream.on('error', (e) => { clearTimeout(timer); reject(e); });
+    });
+
+    const buffer = Buffer.concat(audioChunks);
+    if (buffer.length < 400) throw new Error('Áudio vazio do Edge Neural TTS');
+    return { buffer, wordTimings };
+  } finally {
+    try { tts.close(); } catch {}
+  }
 }
 
 async function synthesizeOpenAi(text, voice = 'onyx', speed = 1.0, apiKey) {
@@ -91,7 +156,7 @@ async function synthesizeGoogleFree(text) {
 }
 
 /**
- * Gera narração em MP3 normalizado (48kHz stereo) e retorna caminho + duração exata.
+ * Gera narração em MP3 normalizado (48kHz stereo) e retorna caminho + duração exata + wordTimings reais.
  */
 async function generateSceneVoiceover(text, outMp3Path, options = {}) {
   const saved = loadSettings();
@@ -101,9 +166,12 @@ async function generateSceneVoiceover(text, outMp3Path, options = {}) {
   const voiceProvider = (options.voiceProvider && options.voiceProvider !== 'auto')
     ? options.voiceProvider
     : (savedTts.provider || 'auto');
-  const voice = options.voice && options.voice !== 'pt-BR' ? options.voice : (savedTts.openaiVoice || 'onyx');
+  const openaiVoice = options.voice && ['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'].includes(options.voice)
+    ? options.voice
+    : (savedTts.openaiVoice || 'onyx');
+  const edgeVoice = (options.edgeVoice || savedTts.edgeVoice || 'pt-BR-AntonioNeural');
   const elevenVoiceId = options.elevenLabsVoiceId || savedTts.elevenLabsVoiceId || process.env.ELEVENLABS_VOICE_ID;
-  const speed = options.speed || 1.0;
+  const speed = options.speed || 1.04;
   const fallbackDurationSec = options.fallbackDurationSec || 4.5;
   const openaiApiKey = options.openaiApiKey || savedTts.openaiApiKey || savedOpenAiFallback || process.env.OPENAI_API_KEY;
   const elevenLabsApiKey = options.elevenLabsApiKey || savedTts.elevenLabsApiKey || process.env.ELEVENLABS_API_KEY;
@@ -112,6 +180,7 @@ async function generateSceneVoiceover(text, outMp3Path, options = {}) {
   const rawPath = outMp3Path.replace(/\.mp3$/i, '_raw.mp3');
   let providerUsed = 'silence';
   let buffer = null;
+  let wordTimings = [];
 
   if (cleanText.length > 0) {
     // 1. ElevenLabs
@@ -127,18 +196,30 @@ async function generateSceneVoiceover(text, outMp3Path, options = {}) {
     // 2. OpenAI TTS
     if (!buffer && (voiceProvider === 'openai' || (voiceProvider === 'auto' && openaiApiKey)) && openaiApiKey) {
       try {
-        buffer = await synthesizeOpenAi(cleanText, voice, speed, openaiApiKey);
+        buffer = await synthesizeOpenAi(cleanText, openaiVoice, speed, openaiApiKey);
         providerUsed = 'openai-tts';
       } catch (err) {
-        console.warn(`⚠️ [TTS] OpenAI TTS falhou (${err.message}). Tentando motor nativo PT-BR...`);
+        console.warn(`⚠️ [TTS] OpenAI TTS falhou (${err.message}). Tentando Edge Neural PT-BR...`);
       }
     }
 
-    // 3. Google Neural PT-BR (gratuito)
+    // 3. Microsoft Edge Neural PT-BR (Gratuito, qualidade de estúdio + Word Timestamps!)
+    if (!buffer && (voiceProvider === 'edge-neural' || voiceProvider === 'auto')) {
+      try {
+        const edgeRes = await synthesizeEdgeNeural(cleanText, edgeVoice, speed);
+        buffer = edgeRes.buffer;
+        wordTimings = edgeRes.wordTimings || [];
+        providerUsed = `edge-neural (${edgeVoice})`;
+      } catch (err) {
+        console.warn(`⚠️ [TTS] Edge Neural falhou (${err.message}). Tentando Google TTS fallback...`);
+      }
+    }
+
+    // 4. Google Translate TTS (fallback gratuito)
     if (!buffer && voiceProvider !== 'none') {
       try {
         buffer = await synthesizeGoogleFree(cleanText);
-        providerUsed = 'google-neural-ptbr';
+        providerUsed = 'google-tts';
       } catch (err) {
         console.warn(`⚠️ [TTS] Google TTS falhou (${err.message}). Gerando faixa silenciosa segura.`);
       }
@@ -147,11 +228,11 @@ async function generateSceneVoiceover(text, outMp3Path, options = {}) {
 
   if (buffer && buffer.length > 400) {
     fs.writeFileSync(rawPath, buffer);
-    // Normaliza áudio para 48kHz stereo com leve ajuste de velocidade (se Google TTS) + 0.35s de respiro final
-    const atempoVal = providerUsed === 'google-neural-ptbr'
+    const atempoVal = providerUsed === 'google-tts'
       ? Math.max(0.85, Math.min(1.35, Number(speed) || 1.04))
       : 1.0;
 
+    // Normalização de loudness (-16 LUFS broadcast social) + 0.35s de respiro final
     const filterChain = atempoVal !== 1.0
       ? `atempo=${atempoVal.toFixed(2)},apad=pad_dur=0.35`
       : `apad=pad_dur=0.35`;
@@ -175,12 +256,13 @@ async function generateSceneVoiceover(text, outMp3Path, options = {}) {
     const duration = await probeDuration(outMp3Path);
     return {
       audioPath: outMp3Path,
-      durationSec: Math.max(2.8, duration || fallbackDurationSec),
-      provider: providerUsed
+      durationSec: Math.max(2.6, duration || fallbackDurationSec),
+      provider: providerUsed,
+      wordTimings
     };
   }
 
-  // Fallback silencioso seguro (nunca quebra o render!)
+  // Fallback silencioso seguro
   const dur = Math.max(3.0, Number(fallbackDurationSec) || 4.5);
   await runFfmpeg([
     '-y',
@@ -195,10 +277,12 @@ async function generateSceneVoiceover(text, outMp3Path, options = {}) {
   return {
     audioPath: outMp3Path,
     durationSec: dur,
-    provider: 'silence-fallback'
+    provider: 'silence-fallback',
+    wordTimings: []
   };
 }
 
 module.exports = {
+  EDGE_VOICES_PTBR,
   generateSceneVoiceover
 };

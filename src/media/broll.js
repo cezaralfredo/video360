@@ -8,7 +8,7 @@ const { selectBestBrollWithJev } = require('../director/jevDecider');
  * Buscador de Mídia por Cena (Upload Próprio + Pixabay HD + Pexels HD + IA Visual + Branded)
  */
 
-async function fetchPixabayVideo(query, destPath, apiKey, scene = {}) {
+async function fetchPixabayVideo(query, destPath, apiKey, scene = {}, preferFastTiny = false) {
   const cleanQ = String(query || 'modern business technology').replace(/[^\w\sÀ-ÿ-]/g, ' ').replace(/\s+/g, ' ').trim();
   const shortQ = cleanQ.split(' ').slice(0, 2).join(' ') || 'business';
   const queriesToTry = [cleanQ.slice(0, 95)];
@@ -30,14 +30,17 @@ async function fetchPixabayVideo(query, destPath, apiKey, scene = {}) {
 
   const chosen = (await selectBestBrollWithJev(scene, hits)) || hits[0];
   const vMap = chosen.videos || {};
-  const videoUrl = vMap.large?.url || vMap.medium?.url || vMap.small?.url || vMap.tiny?.url;
+  // No Preview 480p baixa a variante tiny/small (~1 MB em <1s!); no Final HD baixa large/medium
+  const videoUrl = preferFastTiny
+    ? (vMap.small?.url || vMap.tiny?.url || vMap.medium?.url || vMap.large?.url)
+    : (vMap.large?.url || vMap.medium?.url || vMap.small?.url || vMap.tiny?.url);
   if (!videoUrl) throw new Error('Sem link MP4 no Pixabay');
 
   const dlRes = await fetch(videoUrl);
   if (!dlRes.ok) throw new Error(`Download Pixabay HTTP ${dlRes.status}`);
   const buf = Buffer.from(await dlRes.arrayBuffer());
   fs.writeFileSync(destPath, buf);
-  return { type: 'video', path: destPath, source: 'pixabay-hd' };
+  return { type: 'video', path: destPath, source: preferFastTiny ? 'pixabay-preview' : 'pixabay-hd' };
 }
 
 async function fetchPexelsVideo(query, orientation = 'portrait', destPath, apiKey, scene = {}) {
@@ -290,7 +293,8 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
     sourceImagePath = null,
     useAiVisuals = savedMedia.useAiVisuals !== false,
     pixabayApiKey = savedMedia.pixabayApiKey || process.env.PIXABAY_API_KEY,
-    pexelsApiKey = savedMedia.pexelsApiKey || process.env.PEXELS_API_KEY
+    pexelsApiKey = savedMedia.pexelsApiKey || process.env.PEXELS_API_KEY,
+    preferFastTiny = false
   } = options;
 
   const idx = scene.id || 1;
@@ -317,7 +321,7 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
   // 2A. Pixabay HD Video B-Roll (chave gratuita instantânea em pixabay.com/api/docs)
   if (pixabayApiKey && scene.visualMode !== 'ai_image' && scene.visualMode !== 'source_image') {
     try {
-      return await fetchPixabayVideo(scene.visualQuery || 'modern business technology', vidDest, pixabayApiKey, scene);
+      return await fetchPixabayVideo(scene.visualQuery || 'modern business technology', vidDest, pixabayApiKey, scene, preferFastTiny);
     } catch (err) {
       console.warn(`⚠️ [B-Roll] Pixabay falhou na cena ${idx} (${err.message}). Tentando próximo provedor...`);
     }

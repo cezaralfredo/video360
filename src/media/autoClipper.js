@@ -323,7 +323,7 @@ async function runAutoClipPipeline({
 
     const karaokeSteps = clip.text ? splitNarrationIntoKaraokeSteps(clip.text, actualDur) : [];
     const inputs = ['-i', rawCutPath, '-i', chromePath];
-    const filters = [`[0:v][1:v]overlay=0:0:shortest=1[v1]`];
+    const filters = [`[0:v][1:v]overlay=0:0:eof_action=repeat[v1]`];
     let lastLabel = 'v1';
 
     for (let c = 0; c < karaokeSteps.length; c++) {
@@ -344,7 +344,7 @@ async function runAutoClipPipeline({
       const inIdx = 2 + c;
       const nextLabel = `v${c + 2}`;
       inputs.push('-i', capPath);
-      filters.push(`[${lastLabel}][${inIdx}:v]overlay=0:0:enable='between(t,${st.start},${st.end})'[${nextLabel}]`);
+      filters.push(`[${lastLabel}][${inIdx}:v]overlay=0:0:eof_action=repeat:enable='between(t,${st.start},${st.end})'[${nextLabel}]`);
       lastLabel = nextLabel;
     }
 

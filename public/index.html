@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=1.7.0">
+  <link rel="stylesheet" href="/css/style.css?v=1.8.0">
 </head>
 <body>
   <!-- Tela de Login (ativa quando Proteção de Acesso estiver ligada) -->
@@ -684,20 +684,29 @@
               </div>
             </div>
 
-            <div class="grid-2" style="margin-bottom: 16px;">
+            <div class="grid-3" style="margin-bottom: 16px;">
               <div class="field-group">
                 <label for="cfg-tts-provider">Motor de Locução (TTS)</label>
                 <select id="cfg-tts-provider">
-                  <option value="auto">✨ Automático (Premium se tiver chave, senão PT-BR Nativo)</option>
-                  <option value="google-free">🎙️ Google Neural PT-BR (100% Gratuito)</option>
+                  <option value="auto">✨ Automático (Premium → Edge Neural PT-BR Estúdio)</option>
+                  <option value="edge-neural">🎙️ Microsoft Edge Neural PT-BR (Gratuito · Qualidade Estúdio + Word Sync)</option>
                   <option value="openai">🧠 OpenAI TTS (Onyx / Nova / Alloy)</option>
                   <option value="elevenlabs">🔥 ElevenLabs (Ultra-Realista)</option>
+                  <option value="google-free">🌐 Google TTS Clássico (Fallback)</option>
                 </select>
               </div>
               <div class="field-group">
-                <label for="cfg-whisper-key">🎙️ Whisper API Key p/ Auto-Clipping (Groq / OpenAI)</label>
+                <label for="cfg-tts-edge-voice">🎙️ Voz Neural Brasileira (Gratuita)</label>
+                <select id="cfg-tts-edge-voice">
+                  <option value="pt-BR-AntonioNeural">🎙️ Antônio Neural (Masculina Executiva)</option>
+                  <option value="pt-BR-FranciscaNeural">🎙️ Francisca Neural (Feminina Comercial)</option>
+                  <option value="pt-BR-ThalitaMultilingualNeural">🎙️ Thalita Neural (Feminina Dinâmica)</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="cfg-whisper-key">🎙️ Whisper Key p/ Auto-Clipping</label>
                 <div class="secret-input-wrap">
-                  <input type="password" id="cfg-whisper-key" placeholder="Chave Groq (gsk_...) ou OpenAI (herda da LLM se vazio)">
+                  <input type="password" id="cfg-whisper-key" placeholder="Groq (gsk_...) ou OpenAI">
                   <button type="button" class="btn-eye" data-target="cfg-whisper-key" title="Mostrar/Ocultar">👁️</button>
                 </div>
               </div>
@@ -896,6 +905,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="/js/app.js?v=1.7.0"></script>
+  <script src="/js/app.js?v=1.8.0"></script>
 </body>
 </html>

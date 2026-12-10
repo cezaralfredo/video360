@@ -282,6 +282,7 @@
         if ($('cfg-ai-visual-provider')) $('cfg-ai-visual-provider').value = s.media?.aiVisualProvider || (s.media?.useAiVisuals === false ? 'none' : 'auto');
 
         $('cfg-tts-provider').value = s.tts?.provider || 'auto';
+        if ($('cfg-tts-edge-voice')) $('cfg-tts-edge-voice').value = s.tts?.edgeVoice || 'pt-BR-AntonioNeural';
         $('cfg-tts-openai-key').value = s.tts?.openaiApiKey || '';
         $('cfg-tts-openai-voice').value = s.tts?.openaiVoice || 'onyx';
         $('cfg-tts-eleven-key').value = s.tts?.elevenLabsApiKey || '';
@@ -743,6 +744,7 @@
           },
           tts: {
             provider: $('cfg-tts-provider').value,
+            edgeVoice: $('cfg-tts-edge-voice') ? $('cfg-tts-edge-voice').value : 'pt-BR-AntonioNeural',
             openaiApiKey: $('cfg-tts-openai-key').value.trim(),
             openaiVoice: $('cfg-tts-openai-voice').value,
             elevenLabsApiKey: $('cfg-tts-eleven-key').value.trim(),

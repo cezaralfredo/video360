@@ -10,13 +10,14 @@ const { runFfmpeg } = require('../engine/ffmpeg');
  */
 
 const AUDIO_CACHE_DIR = path.join(__dirname, '..', '..', 'data', 'audio-assets');
+const BUNDLED_MUSIC_DIR = path.join(__dirname, '..', '..', 'assets', 'music');
 fs.mkdirSync(AUDIO_CACHE_DIR, { recursive: true });
 
 const MUSIC_MOODS = [
-  { id: 'corporate-modern', name: 'Corporativo Moderno', icon: '💼', desc: 'Pad harmônico quente em Dó maior com pulso suave' },
-  { id: 'tech-energetic', name: 'Tech Dinâmico', icon: '⚡', desc: 'Textura eletrônica ágil em Lá menor (120 BPM)' },
-  { id: 'cinematic-epic', name: 'Cinematográfico Épico', icon: '🎬', desc: 'Atmosfera profunda em Ré menor com swell amplo' },
-  { id: 'lofi-calm', name: 'Lo-Fi Editorial', icon: '☕', desc: 'Acordes relaxantes filtrados para storytelling' },
+  { id: 'corporate-modern', name: 'Corporativo Moderno (Trilha Real)', icon: '💼', desc: 'Inspired — produção instrumental moderna e positiva' },
+  { id: 'tech-energetic', name: 'Tech Dinâmico (Trilha Real)', icon: '⚡', desc: 'Cloud Dancer — eletrônica ágil e envolvente' },
+  { id: 'cinematic-epic', name: 'Cinematográfico Épico (Trilha Real)', icon: '🎬', desc: 'Industrial Cinematic — tensão e impacto de cinema' },
+  { id: 'lofi-calm', name: 'Lo-Fi Editorial (Trilha Real)', icon: '☕', desc: 'Chill Wave — batida suave e moderna para storytelling' },
   { id: 'none', name: 'Sem Trilha Sonora', icon: '🔇', desc: 'Apenas locução limpa (e SFX se ativado)' }
 ];
 
@@ -53,6 +54,14 @@ const MOOD_EXPRESSIONS = {
 async function ensureMoodTrack(moodId = 'corporate-modern') {
   if (!moodId || moodId === 'none') return null;
   const key = MOOD_EXPRESSIONS[moodId] ? moodId : 'corporate-modern';
+
+  // 1. Prioriza trilha MP3 comercial real embutida em assets/music/
+  const bundledMp3 = path.join(BUNDLED_MUSIC_DIR, `${key}.mp3`);
+  if (fs.existsSync(bundledMp3) && fs.statSync(bundledMp3).size > 20000) {
+    return bundledMp3;
+  }
+
+  // 2. Fallback sintetizado caso o arquivo não exista
   const outPath = path.join(AUDIO_CACHE_DIR, `mood_${key}.wav`);
   if (fs.existsSync(outPath) && fs.statSync(outPath).size > 20000) {
     return outPath;

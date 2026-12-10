@@ -49,6 +49,7 @@ async function renderSingleScene({
   formatSpec,
   visualAsset,
   audioPath,
+  wordTimings = [],
   durationSec,
   blueprint,
   workDir,
@@ -82,13 +83,13 @@ async function renderSingleScene({
   });
   fs.writeFileSync(chromePath, chromeBuf);
 
-  // 2. Legendas sincronizadas no tempo (Karaokê no Final HD, Bloco leve no Draft/Block, ou Sem Legenda se 'none')
+  // 2. Legendas sincronizadas no tempo (Karaokê com Word Timestamps reais do Edge Neural TTS, ou Bloco, ou Sem Legenda)
   const noCaptions = blueprint.captionMode === 'none';
-  const useKaraoke = !noCaptions && !isDraft && blueprint.captionMode !== 'block';
+  const useKaraoke = !noCaptions && blueprint.captionMode !== 'block';
   const chunks = noCaptions
     ? []
     : (useKaraoke
-        ? splitNarrationIntoKaraokeSteps(scene.narration, durationSec)
+        ? splitNarrationIntoKaraokeSteps(scene.narration, durationSec, wordTimings)
         : splitNarrationIntoCaptionChunks(scene.narration, durationSec));
 
   const chunkOverlays = [];
@@ -144,7 +145,8 @@ async function renderSingleScene({
     inputs.push('-i', co.path);
   }
 
-  const filterSteps = [baseFilter, `[v0][2:v]overlay=0:0:shortest=1[v1]`];
+  // IMPORTANTE: [2:v] é um PNG estático de 1 frame — NUNCA usar shortest=1 aqui senão o vídeo trava no 1º frame!
+  const filterSteps = [baseFilter, `[v0][2:v]overlay=0:0:eof_action=repeat[v1]`];
   let lastLabel = 'v1';
 
   for (let i = 0; i < chunkOverlays.length; i++) {
@@ -152,7 +154,7 @@ async function renderSingleScene({
     const nextLabel = `v${i + 2}`;
     const { start, end } = chunkOverlays[i];
     filterSteps.push(
-      `[${lastLabel}][${inputIdx}:v]overlay=0:0:enable='between(t,${start},${end})'[${nextLabel}]`
+      `[${lastLabel}][${inputIdx}:v]overlay=0:0:eof_action=repeat:enable='between(t,${start},${end})'[${nextLabel}]`
     );
     lastLabel = nextLabel;
   }
@@ -165,11 +167,11 @@ async function renderSingleScene({
     '-map', `[${lastLabel}]`,
     '-map', '1:a',
     '-t', durationSec.toFixed(2),
+    '-vsync', 'cfr',
     '-r', String(fps),
     '-c:v', 'libx264',
     '-preset', isDraft ? 'ultrafast' : 'veryfast',
-    ...(isDraft ? ['-tune', 'stillimage'] : []),
-    '-crf', isDraft ? '28' : '22',
+    '-crf', isDraft ? '26' : '21',
     '-pix_fmt', 'yuv420p',
     '-c:a', 'aac',
     '-b:a', isDraft ? '128k' : '192k',
@@ -238,14 +240,14 @@ async function renderVideoProject({
           brandColors: blueprint.brand?.colors,
           sourceImagePath,
           useAiVisuals: isDraft ? false : useAiVisuals,
-          pixabayApiKey: isDraft ? '' : undefined,
-          pexelsApiKey: isDraft ? '' : undefined
+          preferFastTiny: isDraft
         })
       ]);
 
       preparedScenes[i] = {
         scene,
         audioPath: ttsRes.audioPath,
+        wordTimings: ttsRes.wordTimings || [],
         durationSec: ttsRes.durationSec,
         ttsProvider: ttsRes.provider,
         visual: visualRes
@@ -275,7 +277,7 @@ async function renderVideoProject({
           ...baseSpec,
           width: even(baseSpec.width * 0.5),
           height: even(baseSpec.height * 0.5),
-          fps: 15,
+          fps: 20,
           safeTop: Math.round(baseSpec.safeTop * 0.5),
           safeBottom: Math.round(baseSpec.safeBottom * 0.5)
         }
@@ -295,6 +297,7 @@ async function renderVideoProject({
         formatSpec,
         visualAsset: ps.visual,
         audioPath: ps.audioPath,
+        wordTimings: ps.wordTimings || [],
         durationSec: ps.durationSec,
         blueprint,
         workDir,

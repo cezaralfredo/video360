@@ -30,7 +30,8 @@ const DEFAULT_SETTINGS = {
     useAiVisuals: true
   },
   tts: {
-    provider: 'auto', // auto | google-free | openai | elevenlabs
+    provider: 'auto', // auto | edge-neural | google-free | openai | elevenlabs
+    edgeVoice: 'pt-BR-AntonioNeural', // pt-BR-AntonioNeural | pt-BR-FranciscaNeural | pt-BR-ThalitaMultilingualNeural
     openaiApiKey: '',
     openaiVoice: 'onyx',
     elevenLabsApiKey: '',
@@ -120,6 +121,7 @@ function getMaskedSettings() {
     },
     tts: {
       provider: s.tts.provider,
+      edgeVoice: s.tts.edgeVoice || 'pt-BR-AntonioNeural',
       openaiApiKey: maskSecret(s.tts.openaiApiKey),
       hasOpenAiTtsKey: Boolean(s.tts.openaiApiKey || process.env.OPENAI_API_KEY),
       openaiVoice: s.tts.openaiVoice || 'onyx',
@@ -185,6 +187,7 @@ function saveSettings(incoming = {}) {
     },
     tts: {
       provider: (incoming.tts?.provider || existing.tts.provider || 'auto').trim().toLowerCase(),
+      edgeVoice: (incoming.tts?.edgeVoice || existing.tts.edgeVoice || 'pt-BR-AntonioNeural').trim(),
       openaiApiKey: resolveSecret(incoming.tts?.openaiApiKey, existing.tts.openaiApiKey),
       openaiVoice: (incoming.tts?.openaiVoice || existing.tts.openaiVoice || 'onyx').trim(),
       elevenLabsApiKey: resolveSecret(incoming.tts?.elevenLabsApiKey, existing.tts.elevenLabsApiKey),
