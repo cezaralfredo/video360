@@ -94,6 +94,11 @@
         key: 'API Key OpenCode Zen (ou deixe vazio para modelos free como big-pickle)',
         base: 'Padrão: https://opencode.ai/zen/v1'
       },
+      nvidia: {
+        model: 'Ex: meta/llama-3.3-70b-instruct, deepseek-ai/deepseek-r1, qwen/qwen2.5-72b-instruct',
+        key: 'Cole sua NVIDIA NIM API Key (nvapi-...)',
+        base: 'Padrão: https://integrate.api.nvidia.com/v1'
+      },
       gemini: {
         model: 'Ex: gemini-2.0-flash, gemini-2.5-pro',
         key: 'Cole sua Gemini API Key (AIza...)',

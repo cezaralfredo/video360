@@ -102,6 +102,7 @@ function resolveLlmCredentials(options = {}) {
     openai: 'gpt-4o-mini',
     openrouter: 'openai/gpt-4o-mini',
     opencode: 'big-pickle',
+    nvidia: 'meta/llama-3.3-70b-instruct',
     groq: 'llama-3.3-70b-versatile',
     deepseek: 'deepseek-chat',
     anthropic: 'claude-3-5-sonnet-latest'
@@ -114,6 +115,7 @@ function resolveLlmCredentials(options = {}) {
   // Se provider === 'auto' e existe uma apiKey salva na UI, tenta detectar o provedor pelo prefixo da chave
   if (provider === 'auto' && explicitKey) {
     if (explicitKey.startsWith('AIza')) return { provider: 'gemini', apiKey: explicitKey, model: explicitModel || defaultModels.gemini };
+    if (explicitKey.startsWith('nvapi-')) return { provider: 'nvidia', apiKey: explicitKey, model: explicitModel || defaultModels.nvidia };
     if (explicitKey.startsWith('sk-or-')) return { provider: 'openrouter', apiKey: explicitKey, model: explicitModel || defaultModels.openrouter };
     if (explicitKey.startsWith('sk-ant-')) return { provider: 'anthropic', apiKey: explicitKey, model: explicitModel || defaultModels.anthropic };
     if (explicitKey.startsWith('gsk_')) return { provider: 'groq', apiKey: explicitKey, model: explicitModel || defaultModels.groq };
@@ -125,6 +127,7 @@ function resolveLlmCredentials(options = {}) {
     { provider: 'openai', key: process.env.OPENAI_API_KEY, model: defaultModels.openai },
     { provider: 'openrouter', key: process.env.OPENROUTER_API_KEY, model: defaultModels.openrouter },
     { provider: 'opencode', key: process.env.OPENCODE_API_KEY, model: defaultModels.opencode },
+    { provider: 'nvidia', key: process.env.NVIDIA_API_KEY, model: defaultModels.nvidia },
     { provider: 'groq', key: process.env.GROQ_API_KEY, model: defaultModels.groq },
     { provider: 'deepseek', key: process.env.DEEPSEEK_API_KEY, model: defaultModels.deepseek },
     { provider: 'anthropic', key: process.env.ANTHROPIC_API_KEY, model: defaultModels.anthropic }
@@ -209,6 +212,7 @@ async function callDirectorLlm(systemPrompt, userPrompt, llmOptions = {}) {
         openai: 'https://api.openai.com/v1/chat/completions',
         openrouter: 'https://openrouter.ai/api/v1/chat/completions',
         opencode: 'https://opencode.ai/zen/v1/chat/completions',
+        nvidia: 'https://integrate.api.nvidia.com/v1/chat/completions',
         groq: 'https://api.groq.com/openai/v1/chat/completions',
         deepseek: 'https://api.deepseek.com/chat/completions'
       };
@@ -219,7 +223,7 @@ async function callDirectorLlm(systemPrompt, userPrompt, llmOptions = {}) {
 
       const finalModel = provider === 'opencode'
         ? (model || 'big-pickle').replace(/^opencode\//i, '')
-        : (model || 'gpt-4o-mini');
+        : (model || (provider === 'nvidia' ? 'meta/llama-3.3-70b-instruct' : 'gpt-4o-mini'));
 
       const payload = {
         model: finalModel,
@@ -229,8 +233,8 @@ async function callDirectorLlm(systemPrompt, userPrompt, llmOptions = {}) {
           { role: 'user', content: userPrompt }
         ]
       };
-      // OpenCode Zen roteia múltiplos modelos (Claude/Free) que podem recusar response_format
-      if (provider !== 'opencode') {
+      // OpenCode Zen e NVIDIA NIM roteiam múltiplos modelos (Claude/DeepSeek-R1/Free) que podem recusar response_format
+      if (provider !== 'opencode' && provider !== 'nvidia') {
         payload.response_format = { type: 'json_object' };
       }
 
@@ -243,11 +247,12 @@ async function callDirectorLlm(systemPrompt, userPrompt, llmOptions = {}) {
         body: JSON.stringify(payload)
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.error?.message || data?.message || `${provider} HTTP ${res.status}`);
+      if (!res.ok) throw new Error(data?.error?.message || data?.detail || data?.message || `${provider} HTTP ${res.status}`);
       rawText = data?.choices?.[0]?.message?.content || '';
     }
 
-    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+    const cleanedRaw = String(rawText || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    const jsonMatch = cleanedRaw.match(/\{[\s\S]*\}/);
     if (!jsonMatch) throw new Error('Resposta do Diretor IA sem JSON válido.');
     return { parsed: JSON.parse(jsonMatch[0]), engine: `${provider}/${model}` };
   } catch (err) {
