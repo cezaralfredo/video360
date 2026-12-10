@@ -19,6 +19,7 @@ const { runVisualQaAudit } = require('./director/visualQa');
 const { MUSIC_MOODS, TRANSITION_STYLES } = require('./media/audioEngine');
 const { resolveWhisperCredentials } = require('./media/autoClipper');
 const { getStorageSummary, runStorageCleanup } = require('./engine/cleanup');
+const { buildZipFromFiles } = require('./engine/zipBuilder');
 const {
   hashPassword,
   verifySessionCookie,
@@ -216,7 +217,7 @@ app.get('/api/health', (req, res) => {
   res.json({
     ok: ffmpeg.available,
     service: 'video360-studio',
-    version: '2.0.0',
+    version: '2.0.1',
     ffmpeg,
     remotion,
     capabilities: {
@@ -367,13 +368,20 @@ app.delete('/api/brandkit/logo', requireApiKeyIfExternal, (req, res) => {
 // Importar lista de Clientes / Marcas diretamente do Social360 (rede Docker interna ou URL pública)
 app.get('/api/social360/clients', requireApiKeyIfExternal, async (req, res) => {
   const savedUrl = (loadSettings().integration?.social360Url || process.env.SOCIAL360_URL || 'https://social360.anauedesign.com.br').replace(/\/+$/, '');
-  const candidates = [`http://pub_rs:3001/api/clients`, `${savedUrl}/api/clients`];
+  const candidates = [
+    `http://pub_rs:3001/api/internal/brand-clients`,
+    `${savedUrl}/api/internal/brand-clients`,
+    `http://pub_rs:3001/api/clients`
+  ];
+  const headers = {};
+  const vKey = (loadSettings().integration?.apiKey || process.env.VIDEO360_API_KEY || '').trim();
+  if (vKey) headers['X-Video360-Key'] = vKey;
 
   for (const url of candidates) {
     try {
       const controller = new AbortController();
       const t = setTimeout(() => controller.abort(), 5000);
-      const r = await fetch(url, { signal: controller.signal });
+      const r = await fetch(url, { headers, signal: controller.signal });
       clearTimeout(t);
       if (!r.ok) continue;
       const data = await r.json().catch(() => null);
@@ -786,10 +794,13 @@ app.post('/api/projects/:id/send-to-social360', requireApiKeyIfExternal, async (
     }
 
     const baseUrl = (process.env.BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+    const internalBase = `http://video360_studio:${PORT}`;
     const fullOutputs = chosenList.map(o => ({
       ...o,
       absoluteUrl: `${baseUrl}${o.url}`,
-      absoluteThumbUrl: o.thumbUrl ? `${baseUrl}${o.thumbUrl}` : null
+      internalUrl: `${internalBase}${o.url}`,
+      absoluteThumbUrl: o.thumbUrl ? `${baseUrl}${o.thumbUrl}` : null,
+      internalThumbUrl: o.thumbUrl ? `${internalBase}${o.thumbUrl}` : null
     }));
     const primary = fullOutputs.find(o => o.format === '9:16') || fullOutputs[0];
 
@@ -807,31 +818,40 @@ app.post('/api/projects/:id/send-to-social360', requireApiKeyIfExternal, async (
       clientId: project.clientId || null,
       title: project.title,
       primaryVideoUrl: primary.absoluteUrl,
+      internalVideoUrl: primary.internalUrl,
+      internalThumbUrl: primary.internalThumbUrl,
+      blueprint: project.blueprint,
       outputs: fullOutputs,
       renderedAt: new Date().toISOString()
     };
+
+    const reqHeaders = { 'Content-Type': 'application/json' };
+    const vKey = (loadSettings().integration?.apiKey || process.env.VIDEO360_API_KEY || '').trim();
+    if (vKey) reqHeaders['X-Video360-Key'] = vKey;
 
     let lastErr = '';
     for (const target of webhookTargets) {
       try {
         const controller = new AbortController();
-        const t = setTimeout(() => controller.abort(), 8000);
+        const t = setTimeout(() => controller.abort(), 15000);
         const r = await fetch(target, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: reqHeaders,
           body: JSON.stringify(payload),
           signal: controller.signal
         });
         clearTimeout(t);
+        const rData = await r.json().catch(() => ({}));
         if (r.ok) {
           return res.json({
             ok: true,
             target,
+            packageId: rData.packageId || null,
             primaryVideoUrl: primary.absoluteUrl,
-            message: `🚀 Vídeo enviado com sucesso para o Social360 (${target})!`
+            message: rData.message || `🚀 Vídeo enviado com sucesso para o Social360!`
           });
         }
-        lastErr = `${target} retornou HTTP ${r.status}`;
+        lastErr = `${target} retornou HTTP ${r.status}${rData?.error ? ` (${rData.error})` : ''}`;
       } catch (e) {
         lastErr = `${target}: ${e.message}`;
       }
@@ -907,6 +927,40 @@ app.get('/api/projects/:id/events', (req, res) => {
     clearInterval(keepAlive);
     progressBus.off(`project:${projectId}`, handler);
   });
+});
+
+// Download de TODOS os formatos renderizados do projeto em um único arquivo .ZIP (instantâneo)
+app.get('/api/projects/:id/download-all.zip', requireApiKeyIfExternal, (req, res) => {
+  const project = getProjectById(req.params.id);
+  if (!project) return res.status(404).json({ error: 'Projeto não encontrado.' });
+
+  const allOutputs = project.outputs || [];
+  const finals = allOutputs.filter(o => !o.isDraft);
+  const chosen = finals.length > 0 ? finals : allOutputs;
+  if (chosen.length === 0) {
+    return res.status(400).json({ error: 'Nenhum vídeo renderizado neste projeto.' });
+  }
+
+  const projDir = path.join(OUTPUT_DIR, project.id);
+  const entries = [];
+  for (const o of chosen) {
+    const mp4Path = path.join(projDir, path.basename(o.fileName));
+    if (fs.existsSync(mp4Path)) entries.push({ name: path.basename(o.fileName), filePath: mp4Path });
+    if (o.thumbName) {
+      const thPath = path.join(projDir, path.basename(o.thumbName));
+      if (fs.existsSync(thPath)) entries.push({ name: path.basename(o.thumbName), filePath: thPath });
+    }
+  }
+  if (entries.length === 0) {
+    return res.status(404).json({ error: 'Arquivos MP4 não encontrados em disco.' });
+  }
+
+  const slug = String(project.title || 'video360').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'video360';
+  const zipBuf = buildZipFromFiles(entries);
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', `attachment; filename="${slug}-todos-formatos.zip"`);
+  res.setHeader('Content-Length', zipBuf.length);
+  res.send(zipBuf);
 });
 
 // Servir arquivos renderizados (MP4 com suporte a Range streaming + Thumbnails JPG)

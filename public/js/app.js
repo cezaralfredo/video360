@@ -559,6 +559,12 @@
     dlBar.classList.remove('hidden');
     $('btn-download-mp4').href = chosen.url;
     $('btn-download-mp4').download = chosen.fileName;
+    const zipBtn = $('btn-download-all-zip');
+    if (zipBtn) {
+      zipBtn.href = `/api/projects/${encodeURIComponent(p.id)}/download-all.zip`;
+      zipBtn.classList.toggle('hidden', outputs.length < 2);
+      zipBtn.textContent = `📦 Baixar Todos (${outputs.length} · .zip)`;
+    }
     const tagQual = chosen.isDraft
       ? '⚡ Preview 480p'
       : (chosen.clipNumber
