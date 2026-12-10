@@ -8,10 +8,19 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 
 const DEFAULT_SETTINGS = {
   llm: {
-    provider: 'auto', // auto | gemini | openai | openrouter | anthropic | groq | deepseek | ollama | none
+    provider: 'auto', // auto | gemini | openai | openrouter | opencode | nvidia | anthropic | groq | deepseek | ollama | none
     model: '',
     apiKey: '',
     baseUrl: ''
+  },
+  jev: {
+    enabled: false,
+    apiKey: '', // Opcional: herda automaticamente da LLM OpenRouter se preenchida
+    model: 'typesafe/jev-1.14',
+    endpoint: 'https://openrouter.ai/api/alpha/decisions',
+    autoStyleDirection: true,
+    hookQualityGate: true,
+    brollCurator: true
   },
   media: {
     pexelsApiKey: '',
@@ -51,6 +60,7 @@ function loadSettings() {
     const raw = JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8'));
     return {
       llm: { ...DEFAULT_SETTINGS.llm, ...(raw.llm || {}) },
+      jev: { ...DEFAULT_SETTINGS.jev, ...(raw.jev || {}) },
       media: { ...DEFAULT_SETTINGS.media, ...(raw.media || {}) },
       tts: { ...DEFAULT_SETTINGS.tts, ...(raw.tts || {}) },
       integration: { ...DEFAULT_SETTINGS.integration, ...(raw.integration || {}) }
@@ -69,6 +79,16 @@ function getMaskedSettings() {
       baseUrl: s.llm.baseUrl,
       apiKey: maskSecret(s.llm.apiKey),
       hasApiKey: Boolean(s.llm.apiKey)
+    },
+    jev: {
+      enabled: Boolean(s.jev.enabled),
+      apiKey: maskSecret(s.jev.apiKey),
+      hasApiKey: Boolean(s.jev.apiKey || (s.llm.apiKey && (s.llm.provider === 'openrouter' || s.llm.apiKey.startsWith('sk-or-'))) || process.env.OPENROUTER_API_KEY),
+      model: s.jev.model || 'typesafe/jev-1.14',
+      endpoint: s.jev.endpoint || 'https://openrouter.ai/api/alpha/decisions',
+      autoStyleDirection: s.jev.autoStyleDirection !== false,
+      hookQualityGate: s.jev.hookQualityGate !== false,
+      brollCurator: s.jev.brollCurator !== false
     },
     media: {
       pexelsApiKey: maskSecret(s.media.pexelsApiKey),
@@ -108,6 +128,15 @@ function saveSettings(incoming = {}) {
       model: incoming.llm?.model !== undefined ? String(incoming.llm.model).trim() : existing.llm.model,
       baseUrl: incoming.llm?.baseUrl !== undefined ? String(incoming.llm.baseUrl).trim() : existing.llm.baseUrl,
       apiKey: resolveSecret(incoming.llm?.apiKey, existing.llm.apiKey)
+    },
+    jev: {
+      enabled: incoming.jev?.enabled !== undefined ? Boolean(incoming.jev.enabled) : Boolean(existing.jev.enabled),
+      apiKey: resolveSecret(incoming.jev?.apiKey, existing.jev.apiKey),
+      model: incoming.jev?.model !== undefined ? (String(incoming.jev.model).trim() || 'typesafe/jev-1.14') : (existing.jev.model || 'typesafe/jev-1.14'),
+      endpoint: incoming.jev?.endpoint !== undefined ? (String(incoming.jev.endpoint).trim() || 'https://openrouter.ai/api/alpha/decisions') : (existing.jev.endpoint || 'https://openrouter.ai/api/alpha/decisions'),
+      autoStyleDirection: incoming.jev?.autoStyleDirection !== undefined ? Boolean(incoming.jev.autoStyleDirection) : existing.jev.autoStyleDirection !== false,
+      hookQualityGate: incoming.jev?.hookQualityGate !== undefined ? Boolean(incoming.jev.hookQualityGate) : existing.jev.hookQualityGate !== false,
+      brollCurator: incoming.jev?.brollCurator !== undefined ? Boolean(incoming.jev.brollCurator) : existing.jev.brollCurator !== false
     },
     media: {
       pexelsApiKey: resolveSecret(incoming.media?.pexelsApiKey, existing.media.pexelsApiKey),

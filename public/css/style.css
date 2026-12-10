@@ -270,6 +270,58 @@ button:disabled { opacity: 0.55; cursor: wait; }
 }
 .mcp-info-box code { color: var(--accent); font-size: 0.84rem; }
 
+/* Jev System 1 (OpenRouter Decisions API) */
+.jev-toggles-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(99, 102, 241, 0.08);
+  border: 1px solid rgba(99, 102, 241, 0.25);
+}
+.jev-toggles-row code {
+  color: var(--accent);
+  background: rgba(56, 189, 248, 0.12);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.78rem;
+}
+
+.jev-audit-box {
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(99, 102, 241, 0.09);
+  border: 1px solid rgba(99, 102, 241, 0.28);
+}
+.jev-audit-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.jev-audit-content {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.jev-metric-pill {
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.jev-metric-pill.good { border-color: rgba(16, 185, 129, 0.45); color: #34d399; }
+.jev-metric-pill.warn { border-color: rgba(245, 158, 11, 0.45); color: #fbbf24; }
+.jev-metric-pill.info { border-color: rgba(56, 189, 248, 0.45); color: #38bdf8; }
+
 @media (max-width: 1024px) {
   .workspace-shell { grid-template-columns: 1fr; }
   .studio-grid { grid-template-columns: 1fr; }

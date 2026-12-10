@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const sharp = require('sharp');
 const { loadSettings } = require('../config/settingsStore');
+const { selectBestBrollWithJev } = require('../director/jevDecider');
 
 /**
  * Buscador de Mídia por Cena (B-Roll HD + Imagens IA + Fallback Estúdio Branded)
@@ -12,8 +13,8 @@ const { loadSettings } = require('../config/settingsStore');
  * 4) Fundo cinematográfico procedural da marca em Sharp/SVG (100% offline fallback)
  */
 
-async function fetchPexelsVideo(query, orientation = 'portrait', destPath, apiKey) {
-  const url = `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&orientation=${orientation}&per_page=4&size=medium`;
+async function fetchPexelsVideo(query, orientation = 'portrait', destPath, apiKey, scene = {}) {
+  const url = `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&orientation=${orientation}&per_page=6&size=medium`;
   const res = await fetch(url, {
     headers: { 'Authorization': apiKey }
   });
@@ -22,7 +23,7 @@ async function fetchPexelsVideo(query, orientation = 'portrait', destPath, apiKe
   const videos = data?.videos || [];
   if (videos.length === 0) throw new Error('Nenhum vídeo Pexels encontrado');
 
-  const chosen = videos[0];
+  const chosen = (await selectBestBrollWithJev(scene, videos)) || videos[0];
   const files = (chosen.video_files || [])
     .filter(f => f.file_type === 'video/mp4' && f.link)
     .sort((a, b) => Math.abs((a.width || 1080) - 1080) - Math.abs((b.width || 1080) - 1080));
@@ -118,7 +119,7 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
   // 2. Pexels HD Video B-Roll (se chave configurada)
   if (pexelsApiKey && scene.visualMode !== 'ai_image' && scene.visualMode !== 'source_image') {
     try {
-      return await fetchPexelsVideo(scene.visualQuery || 'modern business technology', 'portrait', vidDest, pexelsApiKey);
+      return await fetchPexelsVideo(scene.visualQuery || 'modern business technology', 'portrait', vidDest, pexelsApiKey, scene);
     } catch (err) {
       console.warn(`⚠️ [B-Roll] Pexels falhou na cena ${idx} (${err.message}). Tentando imagem IA...`);
     }

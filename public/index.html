@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=1.2.1">
+  <link rel="stylesheet" href="/css/style.css?v=1.3.0">
 </head>
 <body>
   <header class="topbar">
@@ -71,6 +71,7 @@
             <div class="field-group">
               <label for="in-caption-style">Estilo Visual &amp; Legendas</label>
               <select id="in-caption-style">
+                <option value="auto">⚡ Automático (Jev System 1 escolhe pelo tema)</option>
                 <option value="hormozi-bold" selected>🔥 Hormozi Impact (Montserrat Black + Destaque)</option>
                 <option value="editorial-clean">🌑 Editorial Dark (Clean &amp; Corporativo)</option>
                 <option value="news-alert">🚨 Breaking News (Pílula + Alto Contraste)</option>
@@ -141,6 +142,19 @@
                 <span id="st-project-meta" class="meta-line"></span>
               </div>
               <button id="btn-delete-project" class="btn-danger-sm">Excluir</button>
+            </div>
+
+            <!-- Auditoria System 1 (Jev via OpenRouter) -->
+            <div id="jev-audit-box" class="jev-audit-box">
+              <div class="jev-audit-top">
+                <span class="section-label" style="margin-bottom:0;">⚡ Auditoria Jev (System 1 · OpenRouter)</span>
+                <div style="display:flex; gap:8px;">
+                  <button type="button" id="btn-run-jev-audit" class="btn-ghost-sm">⚡ Auditar Gancho &amp; CTA</button>
+                </div>
+              </div>
+              <div id="jev-audit-content" class="jev-audit-content">
+                <span class="meta-line">Clique em "Auditar Gancho &amp; CTA" para pontuar retenção, CTA e estilo ideal com Jev via OpenRouter.</span>
+              </div>
             </div>
 
             <!-- Chat Copiloto com Agente Diretor -->
@@ -262,6 +276,60 @@
             <div id="llm-test-feedback" class="test-feedback hidden"></div>
           </div>
 
+          <!-- Card 1B: Motor de Decisão Jev (System 1 · OpenRouter Decisions API) -->
+          <div class="panel-card">
+            <div class="panel-header compact">
+              <div>
+                <h2>⚡ Motor de Decisão Jev (System 1 · OpenRouter)</h2>
+                <p>Camada rápida complementar (70–500ms) via <code>POST /api/alpha/decisions</code> para pontuar ganchos, escolher estilo/câmera e curar B-Roll do Pexels.</p>
+              </div>
+              <button type="button" id="btn-test-jev" class="btn-ghost-sm">⚡ Testar Jev ao Vivo</button>
+            </div>
+
+            <div style="margin-bottom: 16px;">
+              <label class="checkbox-inline" style="color: var(--text); font-weight: 600;">
+                <input type="checkbox" id="cfg-jev-enabled">
+                <span>Ativar Motor de Decisão Jev automaticamente na criação de vídeos e curadoria de B-Roll</span>
+              </label>
+            </div>
+
+            <div class="grid-2" style="margin-bottom: 16px;">
+              <div class="field-group">
+                <label for="cfg-jev-model">Modelo Jev no OpenRouter</label>
+                <select id="cfg-jev-model">
+                  <option value="typesafe/jev-1.14">⚡ typesafe/jev-1.14 (Mais recente estável)</option>
+                  <option value="~typesafe/jev-latest">✨ ~typesafe/jev-latest (Alias sempre atualizado)</option>
+                  <option value="typesafe/jev-1.13">🧠 typesafe/jev-1.13 (Clássico)</option>
+                  <option value="parallel/decisions-fast">🚀 parallel/decisions-fast (Alternativa Decisions API)</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="cfg-jev-apikey">OpenRouter API Key (Opcional — herda se LLM for OpenRouter)</label>
+                <div class="secret-input-wrap">
+                  <input type="password" id="cfg-jev-apikey" placeholder="sk-or-... (deixe vazio para herdar da LLM OpenRouter)">
+                  <button type="button" class="btn-eye" data-target="cfg-jev-apikey" title="Mostrar/Ocultar chave">👁️</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="jev-toggles-row">
+              <label class="checkbox-inline">
+                <input type="checkbox" id="cfg-jev-hook-gate" checked>
+                <span>🔥 Gate de Gancho &amp; Auto-Polimento da Cena 1 (<code>score</code> + <code>noul</code>)</span>
+              </label>
+              <label class="checkbox-inline">
+                <input type="checkbox" id="cfg-jev-auto-style" checked>
+                <span>🎨 Direção Automática de Estilo &amp; Câmera (<code>choice</code>)</span>
+              </label>
+              <label class="checkbox-inline">
+                <input type="checkbox" id="cfg-jev-broll" checked>
+                <span>🎞️ Curadoria Semântica de B-Roll Pexels (<code>choice</code>)</span>
+              </label>
+            </div>
+
+            <div id="jev-test-feedback" class="test-feedback hidden"></div>
+          </div>
+
           <!-- Card 2: B-Roll HD & Voz Neural (TTS) -->
           <div class="panel-card">
             <div class="panel-header compact">
@@ -373,6 +441,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="/js/app.js?v=1.2.1"></script>
+  <script src="/js/app.js?v=1.3.0"></script>
 </body>
 </html>

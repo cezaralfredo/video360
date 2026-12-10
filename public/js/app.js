@@ -29,7 +29,8 @@
         const llmLabel = data.capabilities.directorLlmActive
           ? `Diretor IA: ${data.capabilities.directorLlm}`
           : 'Diretor: Nativo (Configure LLM em ⚙️)';
-        pill.textContent = `● Motor Online · ${llmLabel}`;
+        const jevBadge = data.capabilities.jevActive ? ' · ⚡ Jev Ativo' : '';
+        pill.textContent = `● Motor Online · ${llmLabel}${jevBadge}`;
       } else {
         pill.textContent = '● FFmpeg indisponível';
         pill.style.color = '#f87171';
@@ -174,6 +175,13 @@
         $('cfg-llm-baseurl').value = s.llm?.baseUrl || '';
         updateLlmProviderHints();
 
+        $('cfg-jev-enabled').checked = Boolean(s.jev?.enabled);
+        $('cfg-jev-model').value = s.jev?.model || 'typesafe/jev-1.14';
+        $('cfg-jev-apikey').value = s.jev?.apiKey || '';
+        $('cfg-jev-hook-gate').checked = s.jev?.hookQualityGate !== false;
+        $('cfg-jev-auto-style').checked = s.jev?.autoStyleDirection !== false;
+        $('cfg-jev-broll').checked = s.jev?.brollCurator !== false;
+
         $('cfg-pexels-key').value = s.media?.pexelsApiKey || '';
         $('cfg-use-ai-visuals').checked = s.media?.useAiVisuals !== false;
 
@@ -222,6 +230,29 @@
     const badge = $('st-status-badge');
     badge.className = `status-badge ${p.status}`;
     badge.textContent = p.status === 'completed' ? '✓ Renderizado' : (p.status === 'rendering' ? '⏳ Renderizando' : (p.status === 'queued' ? 'Na fila' : (p.status === 'error' ? '✕ Erro' : 'Rascunho')));
+
+    // Auditoria Jev (System 1)
+    const jevBox = $('jev-audit-content');
+    if (jevBox) {
+      const a = bp.jevAudit;
+      if (a) {
+        const hookCls = a.hookScore >= 7 ? 'good' : (a.hookScore >= 5 ? 'warn' : 'warn');
+        const ctaCls = a.ctaScore >= 7 ? 'good' : 'warn';
+        const polishTag = a.autoPolished
+          ? '<span class="jev-metric-pill good">✨ Cena 1 Auto-Polida</span>'
+          : (a.needsHookPolish ? `<span class="jev-metric-pill warn">⚠ Polir Gancho (${a.polishProbability}%)</span>` : '<span class="jev-metric-pill good">✓ Gancho Aprovado</span>');
+        jevBox.innerHTML = `
+          <span class="jev-metric-pill ${hookCls}">🔥 Gancho: ${a.hookScore}/10</span>
+          <span class="jev-metric-pill ${ctaCls}">🎯 CTA: ${a.ctaScore}/10</span>
+          <span class="jev-metric-pill info">🎨 Estilo: ${escapeHtml(a.recommendedCaptionStyle)} (${a.styleConfidence || 0}%)</span>
+          <span class="jev-metric-pill info">🎥 Abertura: ${escapeHtml(a.openingCameraMotion || 'zoom-in')}</span>
+          ${polishTag}
+          <span class="meta-line">${escapeHtml(a.model || 'jev')} · ${a.latencyMs || 0}ms</span>
+        `;
+      } else {
+        jevBox.innerHTML = `<span class="meta-line">Clique em "Auditar Gancho &amp; CTA" para pontuar retenção, CTA e estilo ideal com Jev via OpenRouter.</span>`;
+      }
+    }
 
     // Chat history
     $('chat-messages').innerHTML = (p.chatHistory || []).map(m =>
@@ -380,6 +411,14 @@
             apiKey: $('cfg-llm-apikey').value.trim(),
             baseUrl: $('cfg-llm-baseurl').value.trim()
           },
+          jev: {
+            enabled: $('cfg-jev-enabled').checked,
+            model: $('cfg-jev-model').value,
+            apiKey: $('cfg-jev-apikey').value.trim(),
+            hookQualityGate: $('cfg-jev-hook-gate').checked,
+            autoStyleDirection: $('cfg-jev-auto-style').checked,
+            brollCurator: $('cfg-jev-broll').checked
+          },
           media: {
             pexelsApiKey: $('cfg-pexels-key').value.trim(),
             useAiVisuals: $('cfg-use-ai-visuals').checked
@@ -439,6 +478,62 @@
     } catch (err) {
       fb.className = 'test-feedback error';
       fb.textContent = `✕ Erro de rede: ${err.message}`;
+    }
+  });
+
+  // Testar Motor de Decisão Jev (OpenRouter Decisions API) ao vivo
+  $('btn-test-jev').addEventListener('click', async () => {
+    const fb = $('jev-test-feedback');
+    fb.className = 'test-feedback loading';
+    fb.textContent = '⏳ Enviando decisão de teste para OpenRouter Decisions API (Jev)...';
+    try {
+      const res = await fetch('/api/settings/test-jev', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: $('cfg-jev-model').value,
+          apiKey: $('cfg-jev-apikey').value.trim()
+        })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        fb.className = 'test-feedback success';
+        fb.textContent = `✓ ${data.message}`;
+        showToast(data.message, 'success');
+      } else {
+        fb.className = 'test-feedback error';
+        fb.textContent = `✕ ${data.error}`;
+        showToast(data.error, 'error');
+      }
+    } catch (err) {
+      fb.className = 'test-feedback error';
+      fb.textContent = `✕ Erro de rede: ${err.message}`;
+    }
+  });
+
+  // Auditar projeto aberto no Estúdio com Jev (sob demanda)
+  $('btn-run-jev-audit').addEventListener('click', async () => {
+    if (!state.activeProject) return;
+    const btn = $('btn-run-jev-audit');
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '⚡ Auditando...';
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/jev-audit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ applyRecommended: false })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Falha na auditoria Jev.');
+      state.activeProject = data.project;
+      renderStudio();
+      showToast(`⚡ Jev auditou em ${data.audit.latencyMs}ms — Gancho ${data.audit.hookScore}/10 · CTA ${data.audit.ctaScore}/10`, 'success');
+    } catch (err) {
+      showToast(`✕ ${err.message}`, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
     }
   });
 

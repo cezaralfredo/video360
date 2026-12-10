@@ -13,6 +13,7 @@ const {
   testDirectorLlmConnection
 } = require('./director');
 const { loadSettings, getMaskedSettings, saveSettings, isMaskedValue } = require('./config/settingsStore');
+const { isJevActive, resolveJevConfig, evaluateBlueprintWithJev, testJevConnection } = require('./director/jevDecider');
 const { checkFfmpegAvailable } = require('./engine/ffmpeg');
 const {
   OUTPUT_DIR,
@@ -64,14 +65,17 @@ app.get('/api/health', (req, res) => {
   const ffmpeg = checkFfmpegAvailable();
   const activeLlm = resolveLlmCredentials();
   const saved = loadSettings();
+  const jevCfg = resolveJevConfig();
   res.json({
     ok: ffmpeg.available,
     service: 'video360-studio',
-    version: '1.2.1',
+    version: '1.3.0',
     ffmpeg,
     capabilities: {
       directorLlm: activeLlm ? `${activeLlm.provider} (${activeLlm.model})` : 'native-structured',
       directorLlmActive: Boolean(activeLlm),
+      jevActive: isJevActive(),
+      jevModel: isJevActive() ? jevCfg.model : null,
       pexelsBroll: Boolean(saved.media?.pexelsApiKey || process.env.PEXELS_API_KEY),
       premiumTts: Boolean(saved.tts?.elevenLabsApiKey || saved.tts?.openaiApiKey || process.env.ELEVENLABS_API_KEY || process.env.OPENAI_API_KEY),
       mcpEndpoint: '/mcp'
@@ -107,6 +111,16 @@ app.post('/api/settings/test-llm', requireApiKeyIfExternal, async (req, res) => 
       apiKey: realKey,
       baseUrl: baseUrl !== undefined ? String(baseUrl).trim() : saved.baseUrl
     });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/settings/test-jev', requireApiKeyIfExternal, async (req, res) => {
+  try {
+    const { apiKey, model, endpoint } = req.body || {};
+    const result = await testJevConnection({ apiKey, model, endpoint });
     res.json(result);
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
@@ -235,6 +249,43 @@ app.put('/api/projects/:id/blueprint', requireApiKeyIfExternal, (req, res) => {
   }));
 
   res.json({ ok: true, project: updated });
+});
+
+// Auditoria sob demanda do Blueprint usando Jev (System 1 · OpenRouter Decisions API)
+app.post('/api/projects/:id/jev-audit', requireApiKeyIfExternal, async (req, res) => {
+  try {
+    const project = getProjectById(req.params.id);
+    if (!project) return res.status(404).json({ ok: false, error: 'Projeto não encontrado.' });
+
+    const jevCfg = resolveJevConfig();
+    if (!jevCfg.apiKey) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Configure sua OpenRouter API Key em ⚙️ Configurações & LLMs (no card Jev ou na LLM OpenRouter) para auditar.'
+      });
+    }
+
+    const audit = await evaluateBlueprintWithJev(project.blueprint, { title: project.title }, { enabled: true });
+    if (!audit) {
+      return res.status(502).json({ ok: false, error: 'Jev não retornou avaliação. Verifique sua chave OpenRouter e créditos.' });
+    }
+
+    const applyRecommended = Boolean(req.body?.applyRecommended);
+    const updated = updateProject(project.id, p => {
+      const nextBp = { ...(p.blueprint || {}), jevAudit: audit };
+      if (applyRecommended && audit.recommendedCaptionStyle) {
+        nextBp.captionStyle = audit.recommendedCaptionStyle;
+      }
+      if (applyRecommended && nextBp.scenes?.[0] && audit.openingCameraMotion) {
+        nextBp.scenes[0].cameraMotion = audit.openingCameraMotion;
+      }
+      return { ...p, blueprint: nextBp };
+    });
+
+    res.json({ ok: true, audit, project: updated });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
 });
 
 // Disparar renderização assíncrona multi-formato

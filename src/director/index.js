@@ -1,4 +1,5 @@
 const { loadSettings } = require('../config/settingsStore');
+const { resolveJevConfig, isJevActive, evaluateBlueprintWithJev } = require('./jevDecider');
 
 /**
  * Agente Diretor de Vídeo IA (Video360 Studio)
@@ -515,15 +516,51 @@ REGRAS ESTRITAS:
   }, null, 2);
 
   const llmResult = await callDirectorLlm(systemPrompt, userPrompt, llmOptions);
+  let bp;
   if (llmResult?.parsed && Array.isArray(llmResult.parsed.scenes) && llmResult.parsed.scenes.length >= 3) {
-    const bp = sanitizeBlueprint(llmResult.parsed, brief);
+    bp = sanitizeBlueprint(llmResult.parsed, brief);
     bp.directorEngine = llmResult.engine;
-    return bp;
+  } else {
+    bp = buildFallbackBlueprint(brief);
+    bp.directorEngine = 'native-director';
   }
 
-  const fb = buildFallbackBlueprint(brief);
-  fb.directorEngine = 'native-director';
-  return fb;
+  // Camada System 1 (Jev via OpenRouter Decisions API): auditoria de gancho, estilo e câmera
+  if (isJevActive()) {
+    const jevCfg = resolveJevConfig();
+    const audit = await evaluateBlueprintWithJev(bp, brief);
+    if (audit) {
+      if (jevCfg.autoStyleDirection) {
+        if ((!brief.captionStyle || brief.captionStyle === 'auto') && audit.recommendedCaptionStyle) {
+          bp.captionStyle = audit.recommendedCaptionStyle;
+        }
+        if (bp.scenes?.[0] && audit.openingCameraMotion) {
+          bp.scenes[0].cameraMotion = audit.openingCameraMotion;
+        }
+      }
+
+      // Gate de qualidade de gancho: se gancho fraco e há LLM Diretora ativa, faz 1 rodada automática de polimento
+      if (jevCfg.hookQualityGate && audit.needsHookPolish && bp.directorEngine !== 'native-director' && bp.scenes?.[0]) {
+        const polishRes = await callDirectorLlm(
+          'Você é um especialista em ganchos virais para vídeos curtos (3 primeiros segundos). Reescreva APENAS a Cena 1 para maximizar curiosidade, impacto e retenção. Responda exclusivamente em JSON: {"headline":"máx 65 chars","narration":"90 a 160 chars natural em pt-BR"}',
+          `Título: ${bp.projectTitle}\nCena 1 atual:\nHeadline: ${bp.scenes[0].headline}\nNarração: ${bp.scenes[0].narration}`,
+          llmOptions
+        );
+        if (polishRes?.parsed?.headline && polishRes?.parsed?.narration) {
+          bp.scenes[0].headline = cleanText(polishRes.parsed.headline).slice(0, 75);
+          bp.scenes[0].narration = cleanText(polishRes.parsed.narration);
+          audit.autoPolished = true;
+          audit.status = 'auto_polished';
+        }
+      }
+
+      bp.jevAudit = audit;
+      const polishNote = audit.autoPolished ? ' · Cena 1 otimizada automaticamente!' : '';
+      bp.directorNotes = `${bp.directorNotes || ''} [⚡ Jev System 1 (${audit.latencyMs}ms): Gancho ${audit.hookScore}/10 · CTA ${audit.ctaScore}/10 · Estilo sugerido: ${audit.recommendedCaptionStyle}${polishNote}]`.trim();
+    }
+  }
+
+  return bp;
 }
 
 /**
