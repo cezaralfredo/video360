@@ -7,9 +7,31 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=1.3.0">
+  <link rel="stylesheet" href="/css/style.css?v=1.4.0">
 </head>
 <body>
+  <!-- Tela de Login (ativa quando Proteção de Acesso estiver ligada) -->
+  <div id="auth-gate-overlay" class="auth-overlay hidden">
+    <form id="form-login" class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-logo">🎬</div>
+        <div>
+          <h2>Video360 Studio</h2>
+          <p>Acesso restrito ao painel de direção &amp; LLMs</p>
+        </div>
+      </div>
+      <div class="field-group">
+        <label for="login-user">Usuário</label>
+        <input type="text" id="login-user" value="admin" required autocomplete="username">
+      </div>
+      <div class="field-group">
+        <label for="login-pass">Senha</label>
+        <input type="password" id="login-pass" required autocomplete="current-password" placeholder="Digite sua senha de acesso">
+      </div>
+      <div id="login-error" class="test-feedback error hidden"></div>
+      <button type="submit" id="btn-login-submit" class="btn-primary-lg full-w">🔐 Entrar no Estúdio</button>
+    </form>
+  </div>
   <header class="topbar">
     <div class="brand-wrap">
       <div class="brand-logo">🎬</div>
@@ -48,6 +70,7 @@
       <div class="sidebar-footer">
         <div class="mcp-chip">🔌 MCP: <code>POST /mcp</code></div>
         <div class="mcp-chip">⚡ API: <code>/api/projects/direct</code></div>
+        <button type="button" id="btn-logout" class="btn-ghost-sm hidden" style="margin-top:6px; width:100%;">🚪 Sair do Painel</button>
       </div>
     </aside>
 
@@ -88,6 +111,49 @@
 
           <div class="grid-2">
             <div class="field-group">
+              <label for="in-social360-client">Importar Marca do Social360 (Opcional)</label>
+              <div style="display:flex; gap:8px;">
+                <select id="in-social360-client">
+                  <option value="">✨ Usar Brand Kit padrão do Video360</option>
+                </select>
+                <button type="button" id="btn-sync-social360-clients" class="btn-ghost-sm" title="Sincronizar clientes do Social360">↻</button>
+              </div>
+            </div>
+            <div class="field-group">
+              <label for="in-transition">🎞️ Transição entre Cenas</label>
+              <select id="in-transition">
+                <option value="fade" selected>🎞️ Fade Cinematográfico</option>
+                <option value="smoothleft">➡️ Deslize Suave (Esquerda)</option>
+                <option value="smoothright">⬅️ Deslize Suave (Direita)</option>
+                <option value="wipeleft">⚡ Wipe Editorial</option>
+                <option value="dissolve">✨ Dissolve Dinâmico</option>
+                <option value="circleopen">⭕ Abertura Circular</option>
+                <option value="cut">✂️ Corte Seco (Direto)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="field-group">
+              <label for="in-music-mood">🎵 Trilha Sonora (com Auto-Ducking)</label>
+              <select id="in-music-mood">
+                <option value="corporate-modern" selected>💼 Corporativo Moderno</option>
+                <option value="tech-energetic">⚡ Tech Dinâmico (120 BPM)</option>
+                <option value="cinematic-epic">🎬 Cinematográfico Épico</option>
+                <option value="lofi-calm">☕ Lo-Fi Editorial</option>
+                <option value="none">🔇 Sem Trilha Sonora</option>
+              </select>
+            </div>
+            <div class="field-group" style="justify-content:flex-end;">
+              <label class="checkbox-inline" style="padding:11px 14px; background:var(--bg-input); border:1px solid var(--border); border-radius:9px;">
+                <input type="checkbox" id="in-sfx-enabled" checked>
+                <span>🔊 Ativar SFX Whoosh suave nas trocas de cena</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="field-group">
               <label for="in-brand-name">Marca</label>
               <input type="text" id="in-brand-name" value="Anauê Design" placeholder="Nome da Marca">
             </div>
@@ -117,6 +183,40 @@
                 <span>⬜ 1:1 Quadrado <small>Threads / X</small></span>
               </label>
             </div>
+          </div>
+
+          <!-- Card 4: Segurança & Login do Painel -->
+          <div class="panel-card">
+            <div class="panel-header compact">
+              <div>
+                <h2>🔐 Segurança &amp; Login do Painel</h2>
+                <p>Proteja suas API Keys e projetos exigindo usuário e senha para acessar a interface web (Social360 interno e MCP com X-API-Key continuam funcionando normalmente).</p>
+              </div>
+              <button type="button" id="btn-save-auth" class="btn-ghost-sm">🔐 Salvar Segurança</button>
+            </div>
+
+            <div style="margin-bottom: 14px;">
+              <label class="checkbox-inline" style="color: var(--text); font-weight: 600;">
+                <input type="checkbox" id="cfg-auth-enabled">
+                <span>Exigir login (usuário e senha) para abrir o Video360 Studio</span>
+              </label>
+            </div>
+
+            <div class="grid-2">
+              <div class="field-group">
+                <label for="cfg-auth-user">Usuário Administrador</label>
+                <input type="text" id="cfg-auth-user" value="admin" placeholder="admin">
+              </div>
+              <div class="field-group">
+                <label for="cfg-auth-pass">Definir / Alterar Senha</label>
+                <div class="secret-input-wrap">
+                  <input type="password" id="cfg-auth-pass" placeholder="Mínimo 4 caracteres (deixe vazio para manter atual)">
+                  <button type="button" class="btn-eye" data-target="cfg-auth-pass" title="Mostrar/Ocultar">👁️</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="auth-save-feedback" class="test-feedback hidden"></div>
           </div>
 
           <div class="form-footer-actions">
@@ -168,12 +268,51 @@
             </div>
           </div>
 
-          <!-- Inspetor de Cenas do Blueprint -->
+          <!-- Inspetor de Cenas & Acabamento do Blueprint -->
           <div class="panel-card">
             <div class="panel-header compact">
-              <h3>🎞️ Cenas do Video Blueprint</h3>
+              <h3>🎞️ Cenas &amp; Acabamento (Áudio / Transições)</h3>
               <button id="btn-save-blueprint" class="btn-ghost-sm">💾 Salvar Edições</button>
             </div>
+
+            <div class="studio-finish-bar">
+              <div class="field-group">
+                <label for="st-transition">Transição</label>
+                <select id="st-transition">
+                  <option value="fade">🎞️ Fade</option>
+                  <option value="smoothleft">➡️ Deslize Esq.</option>
+                  <option value="smoothright">⬅️ Deslize Dir.</option>
+                  <option value="wipeleft">⚡ Wipe</option>
+                  <option value="dissolve">✨ Dissolve</option>
+                  <option value="circleopen">⭕ Circular</option>
+                  <option value="cut">✂️ Corte Seco</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="st-music-mood">Trilha Sonora</label>
+                <select id="st-music-mood">
+                  <option value="corporate-modern">💼 Corporativo</option>
+                  <option value="tech-energetic">⚡ Tech Dinâmico</option>
+                  <option value="cinematic-epic">🎬 Épico</option>
+                  <option value="lofi-calm">☕ Lo-Fi</option>
+                  <option value="none">🔇 Sem Trilha</option>
+                </select>
+              </div>
+              <div class="field-group" style="justify-content:flex-end;">
+                <label class="checkbox-inline" style="padding:9px 10px; background:var(--bg-input); border:1px solid var(--border); border-radius:9px;">
+                  <input type="checkbox" id="st-sfx-enabled" checked>
+                  <span>🔊 SFX Whoosh</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="custom-music-row">
+              <input type="file" id="in-project-music" accept="audio/mpeg,audio/wav,audio/mp3,audio/*" class="hidden">
+              <button type="button" id="btn-upload-project-music" class="btn-ghost-sm">🎵 Enviar MP3/WAV Próprio</button>
+              <span id="project-music-badge" class="meta-line">Usando trilha sintetizada do mood selecionado</span>
+              <button type="button" id="btn-remove-project-music" class="btn-danger-sm hidden">✕ Remover MP3</button>
+            </div>
+
             <div id="scenes-editor-list" class="scenes-list"></div>
           </div>
         </div>
@@ -402,6 +541,57 @@
             <div id="pexels-test-feedback" class="test-feedback hidden"></div>
           </div>
 
+          <!-- Card 2B: Brand Kit & Logo PNG da Marca -->
+          <div class="panel-card">
+            <div class="panel-header compact">
+              <div>
+                <h2>🏷️ Brand Kit &amp; Logo PNG da Marca</h2>
+                <p>Personalize a identidade visual padrão aplicada automaticamente nos vídeos (logo transparente no topo + cores da paleta).</p>
+              </div>
+            </div>
+
+            <div class="grid-2" style="margin-bottom: 16px;">
+              <div class="field-group">
+                <label for="cfg-bk-name">Nome Padrão da Marca</label>
+                <input type="text" id="cfg-bk-name" placeholder="Ex: Anauê Design">
+              </div>
+              <div class="field-group">
+                <label for="cfg-bk-handle">@Handle Padrão</label>
+                <input type="text" id="cfg-bk-handle" placeholder="Ex: @anauedesign">
+              </div>
+            </div>
+
+            <div class="grid-3" style="margin-bottom: 16px;">
+              <div class="field-group">
+                <label for="cfg-bk-primary">Cor Primária</label>
+                <input type="color" id="cfg-bk-primary" value="#0052FF" class="color-picker-input">
+              </div>
+              <div class="field-group">
+                <label for="cfg-bk-accent">Cor de Destaque</label>
+                <input type="color" id="cfg-bk-accent" value="#00D2FF" class="color-picker-input">
+              </div>
+              <div class="field-group">
+                <label for="cfg-bk-logo-pos">Posição do Logo PNG</label>
+                <select id="cfg-bk-logo-pos">
+                  <option value="top-left">↖ Topo Esquerdo (Substitui nome)</option>
+                  <option value="top-right">↗ Topo Direito (Substitui contador)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="brand-logo-upload-box">
+              <div id="bk-logo-preview-wrap" class="bk-logo-preview-wrap">
+                <img id="bk-logo-preview" src="" alt="Logo Brand Kit" class="hidden">
+                <span id="bk-logo-empty" class="meta-line">Nenhum logo PNG enviado ainda (usando tipografia da marca).</span>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <input type="file" id="in-bk-logo" accept="image/png,image/webp,image/jpeg" class="hidden">
+                <button type="button" id="btn-upload-bk-logo" class="btn-ghost-sm">📤 Enviar Logo PNG</button>
+                <button type="button" id="btn-remove-bk-logo" class="btn-danger-sm hidden">✕ Remover Logo</button>
+              </div>
+            </div>
+          </div>
+
           <!-- Card 3: Integração Social360 & Servidor MCP -->
           <div class="panel-card">
             <div class="panel-header compact">
@@ -431,6 +621,40 @@
             </div>
           </div>
 
+          <!-- Card 4: Segurança & Login do Painel -->
+          <div class="panel-card">
+            <div class="panel-header compact">
+              <div>
+                <h2>🔐 Segurança &amp; Login do Painel</h2>
+                <p>Proteja suas API Keys e projetos exigindo usuário e senha para acessar a interface web (Social360 interno e MCP com X-API-Key continuam funcionando normalmente).</p>
+              </div>
+              <button type="button" id="btn-save-auth" class="btn-ghost-sm">🔐 Salvar Segurança</button>
+            </div>
+
+            <div style="margin-bottom: 14px;">
+              <label class="checkbox-inline" style="color: var(--text); font-weight: 600;">
+                <input type="checkbox" id="cfg-auth-enabled">
+                <span>Exigir login (usuário e senha) para abrir o Video360 Studio</span>
+              </label>
+            </div>
+
+            <div class="grid-2">
+              <div class="field-group">
+                <label for="cfg-auth-user">Usuário Administrador</label>
+                <input type="text" id="cfg-auth-user" value="admin" placeholder="admin">
+              </div>
+              <div class="field-group">
+                <label for="cfg-auth-pass">Definir / Alterar Senha</label>
+                <div class="secret-input-wrap">
+                  <input type="password" id="cfg-auth-pass" placeholder="Mínimo 4 caracteres (deixe vazio para manter atual)">
+                  <button type="button" class="btn-eye" data-target="cfg-auth-pass" title="Mostrar/Ocultar">👁️</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="auth-save-feedback" class="test-feedback hidden"></div>
+          </div>
+
           <div class="form-footer-actions">
             <button type="button" id="btn-settings-back" class="btn-ghost-sm">← Voltar ao Estúdio</button>
             <button type="submit" id="btn-save-settings" class="btn-primary-lg">💾 Salvar Configurações</button>
@@ -441,6 +665,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="/js/app.js?v=1.3.0"></script>
+  <script src="/js/app.js?v=1.4.0"></script>
 </body>
 </html>

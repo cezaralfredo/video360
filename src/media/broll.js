@@ -110,6 +110,17 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
   const imgDest = path.join(workDir, `scene_${idx}_visual.jpg`);
   const vidDest = path.join(workDir, `scene_${idx}_broll.mp4`);
 
+  // 0. Mídia própria enviada pelo usuário para esta cena (prioridade absoluta!)
+  if (scene.customMediaPath && fs.existsSync(scene.customMediaPath)) {
+    const isVid = scene.customMediaType === 'video' || /\.(mp4|mov|webm|mkv)$/i.test(scene.customMediaPath);
+    if (isVid) {
+      fs.copyFileSync(scene.customMediaPath, vidDest);
+      return { type: 'video', path: vidDest, source: 'user-upload-video' };
+    }
+    await sharp(scene.customMediaPath).jpeg({ quality: 92 }).toFile(imgDest);
+    return { type: 'image', path: imgDest, source: 'user-upload-image' };
+  }
+
   // 1. Se a cena 1 (hook) recebeu uma imagem de capa real do Social360 / usuário
   if (idx === 1 && sourceImagePath && fs.existsSync(sourceImagePath)) {
     fs.copyFileSync(sourceImagePath, imgDest);

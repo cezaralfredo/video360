@@ -313,13 +313,26 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
     ? raw.captionStyle
     : (validStyles.includes(fallbackMeta.captionStyle) ? fallbackMeta.captionStyle : 'hormozi-bold');
 
-  const brandName = cleanText(raw.brand?.name || fallbackMeta.brandName || 'Anauê Design');
-  const brandHandle = cleanText(raw.brand?.handle || fallbackMeta.brandHandle || '@anauedesign');
+  const savedBrandKit = loadSettings().brandKit || {};
+  const brandName = cleanText(raw.brand?.name || fallbackMeta.brandName || savedBrandKit.name || 'Anauê Design');
+  const brandHandle = cleanText(raw.brand?.handle || fallbackMeta.brandHandle || savedBrandKit.handle || '@anauedesign');
   const brandColors = Array.isArray(raw.brand?.colors) && raw.brand.colors.length >= 2
     ? raw.brand.colors
     : (Array.isArray(fallbackMeta.brandColors) && fallbackMeta.brandColors.length >= 2
         ? fallbackMeta.brandColors
-        : ['#0052FF', '#0A0E17', '#00D2FF']);
+        : [savedBrandKit.primaryColor || '#0052FF', '#0A0E17', savedBrandKit.accentColor || '#00D2FF']);
+  const brandLogoPath = raw.brand?.logoPath !== undefined ? raw.brand.logoPath : (fallbackMeta.brandLogoPath || savedBrandKit.logoPath || '');
+  const brandLogoPosition = raw.brand?.logoPosition || fallbackMeta.brandLogoPosition || savedBrandKit.logoPosition || 'top-left';
+
+  const validTransitions = ['fade', 'smoothleft', 'smoothright', 'wipeleft', 'dissolve', 'circleopen', 'cut'];
+  const transition = validTransitions.includes(raw.transition)
+    ? raw.transition
+    : (validTransitions.includes(fallbackMeta.transition) ? fallbackMeta.transition : 'fade');
+
+  const validMoods = ['corporate-modern', 'tech-energetic', 'cinematic-epic', 'lofi-calm', 'none'];
+  const musicMood = validMoods.includes(raw.audio?.musicMood)
+    ? raw.audio.musicMood
+    : (validMoods.includes(fallbackMeta.musicMood) ? fallbackMeta.musicMood : 'corporate-modern');
 
   const rawScenes = Array.isArray(raw.scenes) ? raw.scenes : [];
   const scenes = rawScenes
@@ -335,33 +348,43 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
         headline: headline.slice(0, 88),
         narration: narration || headline,
         visualQuery: cleanText(s.visualQuery || s.brollQuery || 'modern business technology studio lighting'),
-        visualMode: s.visualMode || 'auto', // 'auto' | 'broll' | 'ai_image' | 'source_image'
+        visualMode: s.visualMode || 'auto', // 'auto' | 'broll' | 'ai_image' | 'source_image' | 'user_upload'
         cameraMotion: CAMERA_MOTIONS.includes(s.cameraMotion) ? s.cameraMotion : CAMERA_MOTIONS[idx % 4],
-        durationSec: estimatedDuration
+        durationSec: estimatedDuration,
+        customMediaPath: s.customMediaPath || null,
+        customMediaType: s.customMediaType || null,
+        customMediaName: s.customMediaName || null
       };
     })
     .filter(s => s.headline.length >= 3 && s.narration.length >= 6)
     .slice(0, 8);
 
   return {
-    version: '1.0',
+    version: '1.1',
     projectTitle: cleanText(raw.projectTitle || fallbackMeta.title || 'Vídeo Estratégico'),
     brand: {
       name: brandName,
       handle: brandHandle,
-      colors: brandColors
+      colors: brandColors,
+      logoPath: brandLogoPath || '',
+      logoPosition: brandLogoPosition
     },
     formats,
     captionStyle,
+    transition,
     pace: raw.pace || fallbackMeta.pace || 'dynamic',
     audio: {
       voiceProvider: raw.audio?.voiceProvider || fallbackMeta.voiceProvider || 'auto',
       voice: raw.audio?.voice || fallbackMeta.voice || 'pt-BR',
       speed: Math.max(0.8, Math.min(1.4, Number(raw.audio?.speed || fallbackMeta.speed) || 1.0)),
-      musicMood: raw.audio?.musicMood || 'corporate-modern',
-      musicVolume: Math.max(0, Math.min(0.4, Number(raw.audio?.musicVolume ?? 0.14)))
+      musicMood,
+      musicVolume: Math.max(0, Math.min(0.45, Number(raw.audio?.musicVolume ?? fallbackMeta.musicVolume ?? 0.16))),
+      sfxEnabled: raw.audio?.sfxEnabled !== undefined ? Boolean(raw.audio.sfxEnabled) : (fallbackMeta.sfxEnabled !== false),
+      customMusicPath: raw.audio?.customMusicPath || fallbackMeta.customMusicPath || null,
+      customMusicName: raw.audio?.customMusicName || fallbackMeta.customMusicName || null
     },
     scenes,
+    jevAudit: raw.jevAudit || null,
     directorNotes: cleanText(raw.directorNotes || 'Roteiro estruturado com gancho inicial, desenvolvimento objetivo e chamada para ação final.')
   };
 }
@@ -645,6 +668,17 @@ Responda EXCLUSIVAMENTE em JSON no formato:
     updated.audio.speed = 0.95;
     changes.push('ritmo mais calmo');
   }
+
+  // Trilha sonora e transições no fallback determinístico
+  if (lower.includes('sem música') || lower.includes('sem musica') || lower.includes('sem trilha')) { updated.audio.musicMood = 'none'; changes.push('trilha sonora desativada'); }
+  else if (lower.includes('épico') || lower.includes('epico') || lower.includes('cinematogr')) { updated.audio.musicMood = 'cinematic-epic'; changes.push('trilha Cinematográfica Épica'); }
+  else if (lower.includes('tech') || lower.includes('eletrôn') || lower.includes('eletron')) { updated.audio.musicMood = 'tech-energetic'; changes.push('trilha Tech Dinâmico'); }
+  else if (lower.includes('lofi') || lower.includes('lo-fi') || lower.includes('calma')) { updated.audio.musicMood = 'lofi-calm'; changes.push('trilha Lo-Fi Editorial'); }
+
+  if (lower.includes('corte seco')) { updated.transition = 'cut'; changes.push('transição Corte Seco'); }
+  else if (lower.includes('wipe')) { updated.transition = 'wipeleft'; changes.push('transição Wipe Editorial'); }
+  else if (lower.includes('desliz') || lower.includes('slide')) { updated.transition = 'smoothleft'; changes.push('transição Deslize Suave'); }
+  else if (lower.includes('dissolve')) { updated.transition = 'dissolve'; changes.push('transição Dissolve'); }
 
   // Remover cena específica (ex: "remova a cena 4")
   const rmMatch = lower.match(/(?:remov|exclu|cort|tir).*cena\s*(\d+)/);

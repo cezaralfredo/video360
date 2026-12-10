@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const express = require('express');
 const cors = require('cors');
+const multer = require('multer');
 const {
   VIDEO_FORMATS,
   CAPTION_STYLES,
@@ -14,6 +15,16 @@ const {
 } = require('./director');
 const { loadSettings, getMaskedSettings, saveSettings, isMaskedValue } = require('./config/settingsStore');
 const { isJevActive, resolveJevConfig, evaluateBlueprintWithJev, testJevConnection } = require('./director/jevDecider');
+const { MUSIC_MOODS, TRANSITION_STYLES } = require('./media/audioEngine');
+const {
+  hashPassword,
+  verifySessionCookie,
+  setSessionCookie,
+  clearSessionCookie,
+  isAuthActive,
+  checkCredentials,
+  requireAuthOrApiKey
+} = require('./auth/authMiddleware');
 const { checkFfmpegAvailable } = require('./engine/ffmpeg');
 const {
   OUTPUT_DIR,
@@ -36,27 +47,138 @@ app.use(cors());
 app.use(express.json({ limit: '15mb' }));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
+// Diretórios de upload persistentes (dentro do volume /app/data)
+const UPLOADS_DIR = path.join(__dirname, '..', 'data', 'uploads');
+const BRANDKIT_DIR = path.join(UPLOADS_DIR, 'brandkit');
+fs.mkdirSync(BRANDKIT_DIR, { recursive: true });
+
+const uploadMedia = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => {
+      const safeId = String(req.params.id || 'common').replace(/[^a-zA-Z0-9_-]/g, '');
+      const dir = path.join(UPLOADS_DIR, 'projects', safeId);
+      fs.mkdirSync(dir, { recursive: true });
+      cb(null, dir);
+    },
+    filename: (req, file, cb) => {
+      const ext = path.extname(file.originalname || '').toLowerCase().replace(/[^.a-z0-9]/g, '') || '.bin';
+      cb(null, `upload_${Date.now()}_${Math.random().toString(36).slice(2, 7)}${ext}`);
+    }
+  }),
+  limits: { fileSize: 120 * 1024 * 1024 } // 120 MB
+});
+
+const uploadLogo = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => cb(null, BRANDKIT_DIR),
+    filename: (req, file, cb) => {
+      const ext = path.extname(file.originalname || '').toLowerCase().replace(/[^.a-z0-9]/g, '') || '.png';
+      cb(null, `brand_logo_${Date.now()}${ext}`);
+    }
+  }),
+  limits: { fileSize: 10 * 1024 * 1024 } // 10 MB
+});
+
 /**
- * Autenticação de API para integrações externas (Social360 / MCP) quando VIDEO360_API_KEY estiver configurada.
- * Chamadas da própria interface Web (mesma origem) passam normalmente.
+ * Autenticação de API: combina proteção de sessão do painel (quando ativada) + X-API-Key para chamadas externas.
  */
 function requireApiKeyIfExternal(req, res, next) {
-  const savedKey = (loadSettings().integration?.apiKey || '').trim();
-  const activeKey = savedKey || API_KEY;
-  if (!activeKey || activeKey === 'troque-por-uma-chave-forte-aqui') return next();
-  const origin = req.headers.origin || '';
-  const host = req.get('host') || '';
-  const referer = req.headers.referer || '';
-  const isSameOriginUi = (origin && origin.includes(host)) || (referer && referer.includes(host));
-  if (isSameOriginUi) return next();
+  return requireAuthOrApiKey(req, res, () => {
+    const savedKey = (loadSettings().integration?.apiKey || '').trim();
+    const activeKey = savedKey || API_KEY;
+    if (!activeKey || activeKey === 'troque-por-uma-chave-forte-aqui') return next();
+    const origin = req.headers.origin || '';
+    const host = req.get('host') || '';
+    const referer = req.headers.referer || '';
+    const isSameOriginUi = (origin && origin.includes(host)) || (referer && referer.includes(host));
+    if (isSameOriginUi || verifySessionCookie(req)) return next();
 
-  const headerKey = (req.headers['x-api-key'] || '').trim() ||
-    ((req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim()) ||
-    (req.query.apiKey || '').trim();
+    const headerKey = (req.headers['x-api-key'] || '').trim() ||
+      ((req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim()) ||
+      (req.query.apiKey || '').trim();
 
-  if (headerKey === activeKey) return next();
-  return res.status(401).json({ error: 'API Key inválida ou ausente (envie header X-API-Key).' });
+    if (headerKey === activeKey) return next();
+    return res.status(401).json({ error: 'API Key inválida ou ausente (envie header X-API-Key).' });
+  });
 }
+
+// ---------------------------------------------------------------------------
+// 0. AUTENTICAÇÃO DO PAINEL (LOGIN / LOGOUT / CONFIGURAÇÃO DE SENHA)
+// ---------------------------------------------------------------------------
+app.get('/api/auth/status', (req, res) => {
+  const s = loadSettings();
+  const active = isAuthActive();
+  const session = verifySessionCookie(req);
+  res.json({
+    ok: true,
+    authActive: active,
+    authenticated: active ? Boolean(session) : true,
+    username: session?.u || s.auth?.username || process.env.ADMIN_USER || 'admin',
+    hasPassword: Boolean(s.auth?.passwordHash || process.env.ADMIN_PASSWORD)
+  });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const { username, password } = req.body || {};
+  if (!isAuthActive()) {
+    return res.json({ ok: true, authenticated: true, message: 'Proteção por senha ainda não está ativada.' });
+  }
+  if (!checkCredentials(username, password)) {
+    return res.status(401).json({ ok: false, error: 'Usuário ou senha inválidos.' });
+  }
+  setSessionCookie(res, String(username || 'admin').trim(), req);
+  res.json({ ok: true, authenticated: true, username: String(username || 'admin').trim() });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  clearSessionCookie(res);
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/configure', requireApiKeyIfExternal, (req, res) => {
+  try {
+    const { enabled, username, newPassword } = req.body || {};
+    const existing = loadSettings().auth || {};
+    const nextUser = String(username || existing.username || 'admin').trim() || 'admin';
+    let nextHash = existing.passwordHash || '';
+
+    if (newPassword && String(newPassword).trim().length > 0) {
+      if (String(newPassword).trim().length < 4) {
+        return res.status(400).json({ ok: false, error: 'A senha precisa ter pelo menos 4 caracteres.' });
+      }
+      nextHash = hashPassword(String(newPassword).trim());
+    }
+
+    const willEnable = enabled !== undefined ? Boolean(enabled) : Boolean(existing.enabled);
+    if (willEnable && !nextHash && !process.env.ADMIN_PASSWORD) {
+      return res.status(400).json({ ok: false, error: 'Defina uma senha para ativar a proteção de login do painel.' });
+    }
+
+    saveSettings({
+      auth: {
+        enabled: willEnable,
+        username: nextUser,
+        passwordHash: nextHash
+      }
+    });
+
+    // Mantém a sessão atual autenticada imediatamente para não derrubar quem acabou de salvar
+    if (willEnable) {
+      setSessionCookie(res, nextUser, req);
+    }
+
+    res.json({
+      ok: true,
+      authActive: isAuthActive(),
+      username: nextUser,
+      message: willEnable
+        ? `🔐 Login do painel ativado para o usuário "${nextUser}"!`
+        : 'Proteção de login desativada.'
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
 
 // ---------------------------------------------------------------------------
 // 1. HEALTH, METADADOS & CONFIGURAÇÕES (LLMs, MÍDIA, VOZ & MCP)
@@ -69,13 +191,15 @@ app.get('/api/health', (req, res) => {
   res.json({
     ok: ffmpeg.available,
     service: 'video360-studio',
-    version: '1.3.0',
+    version: '1.4.0',
     ffmpeg,
     capabilities: {
       directorLlm: activeLlm ? `${activeLlm.provider} (${activeLlm.model})` : 'native-structured',
       directorLlmActive: Boolean(activeLlm),
       jevActive: isJevActive(),
       jevModel: isJevActive() ? jevCfg.model : null,
+      authActive: isAuthActive(),
+      brandKitLogo: Boolean(saved.brandKit?.logoPath && fs.existsSync(saved.brandKit.logoPath)),
       pexelsBroll: Boolean(saved.media?.pexelsApiKey || process.env.PEXELS_API_KEY),
       premiumTts: Boolean(saved.tts?.elevenLabsApiKey || saved.tts?.openaiApiKey || process.env.ELEVENLABS_API_KEY || process.env.OPENAI_API_KEY),
       mcpEndpoint: '/mcp'
@@ -154,8 +278,67 @@ app.post('/api/settings/test-pexels', requireApiKeyIfExternal, async (req, res) 
 app.get('/api/config/options', (req, res) => {
   res.json({
     formats: Object.values(VIDEO_FORMATS),
-    captionStyles: CAPTION_STYLES
+    captionStyles: CAPTION_STYLES,
+    musicMoods: MUSIC_MOODS,
+    transitionStyles: TRANSITION_STYLES
   });
+});
+
+// Brand Kit: Upload / Servir / Remover Logo PNG da Marca
+app.get('/api/brandkit/logo', (req, res) => {
+  const logoPath = loadSettings().brandKit?.logoPath;
+  if (!logoPath || !fs.existsSync(logoPath)) return res.status(404).end();
+  res.sendFile(logoPath);
+});
+
+app.post('/api/brandkit/logo', requireApiKeyIfExternal, uploadLogo.single('logo'), (req, res) => {
+  if (!req.file) return res.status(400).json({ ok: false, error: 'Envie um arquivo PNG, JPG ou WebP.' });
+  const prev = loadSettings().brandKit?.logoPath;
+  if (prev && prev !== req.file.path && fs.existsSync(prev)) {
+    try { fs.unlinkSync(prev); } catch {}
+  }
+  saveSettings({ brandKit: { logoPath: req.file.path } });
+  res.json({ ok: true, logoUrl: `/api/brandkit/logo?t=${Date.now()}`, message: 'Logo PNG do Brand Kit atualizado!' });
+});
+
+app.delete('/api/brandkit/logo', requireApiKeyIfExternal, (req, res) => {
+  const prev = loadSettings().brandKit?.logoPath;
+  if (prev && fs.existsSync(prev)) {
+    try { fs.unlinkSync(prev); } catch {}
+  }
+  saveSettings({ brandKit: { logoPath: '' } });
+  res.json({ ok: true, message: 'Logo do Brand Kit removido.' });
+});
+
+// Importar lista de Clientes / Marcas diretamente do Social360 (rede Docker interna ou URL pública)
+app.get('/api/social360/clients', requireApiKeyIfExternal, async (req, res) => {
+  const savedUrl = (loadSettings().integration?.social360Url || process.env.SOCIAL360_URL || 'https://social360.anauedesign.com.br').replace(/\/+$/, '');
+  const candidates = [`http://pub_rs:3001/api/clients`, `${savedUrl}/api/clients`];
+
+  for (const url of candidates) {
+    try {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 5000);
+      const r = await fetch(url, { signal: controller.signal });
+      clearTimeout(t);
+      if (!r.ok) continue;
+      const data = await r.json().catch(() => null);
+      const list = Array.isArray(data) ? data : (Array.isArray(data?.clients) ? data.clients : []);
+      if (list.length > 0) {
+        const mapped = list.map(c => ({
+          id: c.id || c.slug || c.name,
+          name: c.name || c.brandName || c.id,
+          handle: c.handle || c.instagramHandle || (c.social?.instagram ? `@${String(c.social.instagram).replace(/^@/, '')}` : ''),
+          colors: Array.isArray(c.colors) && c.colors.length >= 2
+            ? c.colors
+            : [c.primaryColor || c.brandColors?.[0] || '#0052FF', '#0A0E17', c.accentColor || c.brandColors?.[1] || '#00D2FF']
+        }));
+        return res.json({ ok: true, source: url, clients: mapped });
+      }
+    } catch {}
+  }
+
+  res.json({ ok: false, clients: [], error: 'Não foi possível listar clientes do Social360 automaticamente.' });
 });
 
 // ---------------------------------------------------------------------------
@@ -286,6 +469,106 @@ app.post('/api/projects/:id/jev-audit', requireApiKeyIfExternal, async (req, res
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
+});
+
+// Upload de Mídia Própria (Vídeo MP4/MOV/WebM ou Foto JPG/PNG/WebP) para uma cena específica
+app.post('/api/projects/:id/scenes/:sceneIndex/media', requireApiKeyIfExternal, uploadMedia.single('media'), (req, res) => {
+  const project = getProjectById(req.params.id);
+  if (!project) return res.status(404).json({ ok: false, error: 'Projeto não encontrado.' });
+  if (!req.file) return res.status(400).json({ ok: false, error: 'Nenhum arquivo de mídia recebido.' });
+
+  const idx = parseInt(req.params.sceneIndex, 10);
+  const scenes = project.blueprint?.scenes || [];
+  if (Number.isNaN(idx) || idx < 0 || idx >= scenes.length) {
+    return res.status(400).json({ ok: false, error: 'Índice de cena inválido.' });
+  }
+
+  const isVideo = (req.file.mimetype || '').startsWith('video/') || /\.(mp4|mov|webm|mkv)$/i.test(req.file.originalname || '');
+  const updated = updateProject(project.id, p => {
+    const nextScenes = (p.blueprint?.scenes || []).map((sc, i) => {
+      if (i !== idx) return sc;
+      if (sc.customMediaPath && sc.customMediaPath !== req.file.path && fs.existsSync(sc.customMediaPath)) {
+        try { fs.unlinkSync(sc.customMediaPath); } catch {}
+      }
+      return {
+        ...sc,
+        visualMode: 'user_upload',
+        customMediaPath: req.file.path,
+        customMediaType: isVideo ? 'video' : 'image',
+        customMediaName: req.file.originalname || path.basename(req.file.path)
+      };
+    });
+    return { ...p, blueprint: { ...p.blueprint, scenes: nextScenes } };
+  });
+
+  res.json({ ok: true, project: updated, message: `Mídia própria anexada à Cena ${idx + 1}!` });
+});
+
+app.delete('/api/projects/:id/scenes/:sceneIndex/media', requireApiKeyIfExternal, (req, res) => {
+  const project = getProjectById(req.params.id);
+  if (!project) return res.status(404).json({ ok: false, error: 'Projeto não encontrado.' });
+
+  const idx = parseInt(req.params.sceneIndex, 10);
+  const updated = updateProject(project.id, p => {
+    const nextScenes = (p.blueprint?.scenes || []).map((sc, i) => {
+      if (i !== idx) return sc;
+      if (sc.customMediaPath && fs.existsSync(sc.customMediaPath)) {
+        try { fs.unlinkSync(sc.customMediaPath); } catch {}
+      }
+      return { ...sc, visualMode: 'auto', customMediaPath: null, customMediaType: null, customMediaName: null };
+    });
+    return { ...p, blueprint: { ...p.blueprint, scenes: nextScenes } };
+  });
+
+  res.json({ ok: true, project: updated, message: `Mídia própria removida da Cena ${idx + 1}.` });
+});
+
+// Upload / Remoção de Trilha Sonora Customizada (MP3/WAV) para o projeto
+app.post('/api/projects/:id/music', requireApiKeyIfExternal, uploadMedia.single('music'), (req, res) => {
+  const project = getProjectById(req.params.id);
+  if (!project) return res.status(404).json({ ok: false, error: 'Projeto não encontrado.' });
+  if (!req.file) return res.status(400).json({ ok: false, error: 'Envie um arquivo MP3 ou WAV.' });
+
+  const updated = updateProject(project.id, p => {
+    const prev = p.blueprint?.audio?.customMusicPath;
+    if (prev && prev !== req.file.path && fs.existsSync(prev)) {
+      try { fs.unlinkSync(prev); } catch {}
+    }
+    return {
+      ...p,
+      blueprint: {
+        ...p.blueprint,
+        audio: {
+          ...(p.blueprint?.audio || {}),
+          customMusicPath: req.file.path,
+          customMusicName: req.file.originalname || path.basename(req.file.path)
+        }
+      }
+    };
+  });
+
+  res.json({ ok: true, project: updated, message: 'Trilha sonora customizada anexada ao projeto!' });
+});
+
+app.delete('/api/projects/:id/music', requireApiKeyIfExternal, (req, res) => {
+  const project = getProjectById(req.params.id);
+  if (!project) return res.status(404).json({ ok: false, error: 'Projeto não encontrado.' });
+
+  const updated = updateProject(project.id, p => {
+    const prev = p.blueprint?.audio?.customMusicPath;
+    if (prev && fs.existsSync(prev)) {
+      try { fs.unlinkSync(prev); } catch {}
+    }
+    return {
+      ...p,
+      blueprint: {
+        ...p.blueprint,
+        audio: { ...(p.blueprint?.audio || {}), customMusicPath: null, customMusicName: null }
+      }
+    };
+  });
+
+  res.json({ ok: true, project: updated, message: 'Trilha customizada removida (voltando ao mood padrão).' });
 });
 
 // Disparar renderização assíncrona multi-formato

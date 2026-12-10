@@ -3,7 +3,10 @@
     projects: [],
     activeProject: null,
     activeOutputFormat: null,
-    eventSource: null
+    eventSource: null,
+    social360Clients: [],
+    selectedBrandColors: null,
+    authActive: false
   };
 
   const $ = (id) => document.getElementById(id);
@@ -18,6 +21,57 @@
 
   function escapeHtml(s) {
     return String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+  }
+
+  async function checkAuthStatus() {
+    try {
+      const res = await fetch('/api/auth/status');
+      const data = await res.json();
+      state.authActive = Boolean(data.authActive);
+      const logoutBtn = $('btn-logout');
+      if (logoutBtn) logoutBtn.classList.toggle('hidden', !state.authActive);
+      if (data.authActive && !data.authenticated) {
+        $('auth-gate-overlay').classList.remove('hidden');
+        return false;
+      }
+      $('auth-gate-overlay').classList.add('hidden');
+      return true;
+    } catch {
+      return true;
+    }
+  }
+
+  async function loadSocial360Clients(showFeedback = false) {
+    const sel = $('in-social360-client');
+    if (!sel) return;
+    try {
+      const res = await fetch('/api/social360/clients');
+      const data = await res.json();
+      if (data.ok && Array.isArray(data.clients) && data.clients.length > 0) {
+        state.social360Clients = data.clients;
+        sel.innerHTML = `<option value="">✨ Usar Brand Kit padrão do Video360</option>` +
+          data.clients.map((c, idx) => `<option value="${idx}">🏷️ ${escapeHtml(c.name)} ${c.handle ? `(${escapeHtml(c.handle)})` : ''}</option>`).join('');
+        if (showFeedback) showToast(`✓ ${data.clients.length} cliente(s) importado(s) do Social360!`, 'success');
+      } else if (showFeedback) {
+        showToast(data.error || 'Nenhum cliente retornado pelo Social360.', 'info');
+      }
+    } catch (err) {
+      if (showFeedback) showToast(`Erro ao sincronizar Social360: ${err.message}`, 'error');
+    }
+  }
+
+  async function applyBrandKitDefaultsToBrief() {
+    try {
+      const res = await fetch('/api/settings');
+      if (!res.ok) return;
+      const data = await res.json();
+      const bk = data.settings?.brandKit;
+      if (bk) {
+        if (bk.name) $('in-brand-name').value = bk.name;
+        if (bk.handle) $('in-brand-handle').value = bk.handle;
+        state.selectedBrandColors = [bk.primaryColor || '#0052FF', '#0A0E17', bk.accentColor || '#00D2FF'];
+      }
+    } catch {}
   }
 
   async function loadHealth() {
@@ -193,6 +247,31 @@
 
         $('cfg-social360-url').value = s.integration?.social360Url || 'https://social360.anauedesign.com.br';
         $('cfg-api-key').value = s.integration?.apiKey || '';
+
+        // Brand Kit
+        $('cfg-bk-name').value = s.brandKit?.name || 'Anauê Design';
+        $('cfg-bk-handle').value = s.brandKit?.handle || '@anauedesign';
+        $('cfg-bk-primary').value = s.brandKit?.primaryColor || '#0052FF';
+        $('cfg-bk-accent').value = s.brandKit?.accentColor || '#00D2FF';
+        $('cfg-bk-logo-pos').value = s.brandKit?.logoPosition || 'top-left';
+        const img = $('bk-logo-preview');
+        const empty = $('bk-logo-empty');
+        const rmBtn = $('btn-remove-bk-logo');
+        if (s.brandKit?.hasLogo) {
+          img.src = `${s.brandKit.logoUrl}?t=${Date.now()}`;
+          img.classList.remove('hidden');
+          empty.classList.add('hidden');
+          rmBtn.classList.remove('hidden');
+        } else {
+          img.classList.add('hidden');
+          empty.classList.remove('hidden');
+          rmBtn.classList.add('hidden');
+        }
+
+        // Segurança & Auth
+        $('cfg-auth-enabled').checked = Boolean(s.auth?.enabled);
+        $('cfg-auth-user').value = s.auth?.username || 'admin';
+        $('cfg-auth-pass').value = '';
       }
     } catch (err) {
       showToast(`Erro ao carregar configurações: ${err.message}`, 'error');
@@ -260,7 +339,23 @@
     ).join('');
     $('chat-messages').scrollTop = $('chat-messages').scrollHeight;
 
-    // Scenes editor
+    // Controles de Acabamento (Transição, Trilha, SFX e MP3 customizado)
+    if ($('st-transition')) $('st-transition').value = bp.transition || 'fade';
+    if ($('st-music-mood')) $('st-music-mood').value = bp.audio?.musicMood || 'corporate-modern';
+    if ($('st-sfx-enabled')) $('st-sfx-enabled').checked = bp.audio?.sfxEnabled !== false;
+    const musicBadge = $('project-music-badge');
+    const rmMusicBtn = $('btn-remove-project-music');
+    if (musicBadge && rmMusicBtn) {
+      if (bp.audio?.customMusicName) {
+        musicBadge.textContent = `🎵 MP3 próprio ativo: ${bp.audio.customMusicName}`;
+        rmMusicBtn.classList.remove('hidden');
+      } else {
+        musicBadge.textContent = `Usando trilha sintetizada (${bp.audio?.musicMood || 'corporate-modern'}) com auto-ducking`;
+        rmMusicBtn.classList.add('hidden');
+      }
+    }
+
+    // Scenes editor (com upload de Foto/Vídeo próprio por cena)
     $('scenes-editor-list').innerHTML = (bp.scenes || []).map((s, idx) => `
       <div class="scene-card" data-scene-idx="${idx}">
         <div class="scene-card-top">
@@ -270,8 +365,69 @@
         <input type="text" class="sc-headline" value="${escapeHtml(s.headline)}" placeholder="Manchete na tela">
         <textarea class="sc-narration" rows="2" placeholder="Texto falado pela locução">${escapeHtml(s.narration)}</textarea>
         <input type="text" class="sc-visual" value="${escapeHtml(s.visualQuery)}" placeholder="Busca visual / B-roll (inglês)">
+        <div class="scene-media-bar">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <input type="file" class="sc-media-file hidden" accept="video/*,image/*">
+            <button type="button" class="btn-ghost-sm btn-upload-scene-media">📎 Enviar Foto/Vídeo Próprio</button>
+            ${s.customMediaName
+              ? `<span class="scene-media-badge">${s.customMediaType === 'video' ? '📹' : '🖼️'} ${escapeHtml(s.customMediaName)}</span>
+                 <button type="button" class="btn-danger-sm btn-remove-scene-media" title="Remover mídia própria">✕</button>`
+              : `<span class="meta-line">Automático (Pexels / IA Visual)</span>`}
+          </div>
+        </div>
       </div>
     `).join('');
+
+    // Listeners de upload/remoção de mídia própria por cena
+    document.querySelectorAll('#scenes-editor-list .scene-card').forEach(card => {
+      const idx = Number(card.getAttribute('data-scene-idx'));
+      const fileInput = card.querySelector('.sc-media-file');
+      const upBtn = card.querySelector('.btn-upload-scene-media');
+      const rmBtn = card.querySelector('.btn-remove-scene-media');
+
+      if (upBtn && fileInput) {
+        upBtn.addEventListener('click', () => fileInput.click());
+        fileInput.addEventListener('change', async () => {
+          const file = fileInput.files?.[0];
+          if (!file || !state.activeProject) return;
+          upBtn.disabled = true;
+          upBtn.textContent = '⏳ Enviando...';
+          try {
+            const fd = new FormData();
+            fd.append('media', file);
+            const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/scenes/${idx}/media`, {
+              method: 'POST',
+              body: fd
+            });
+            const data = await res.json();
+            if (!res.ok || !data.ok) throw new Error(data.error || 'Erro ao enviar mídia.');
+            state.activeProject = data.project;
+            renderStudio();
+            showToast(`✓ ${data.message}`, 'success');
+          } catch (err) {
+            showToast(`✕ ${err.message}`, 'error');
+            upBtn.disabled = false;
+            upBtn.textContent = '📎 Enviar Foto/Vídeo Próprio';
+          }
+        });
+      }
+
+      if (rmBtn) {
+        rmBtn.addEventListener('click', async () => {
+          if (!state.activeProject) return;
+          try {
+            const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/scenes/${idx}/media`, { method: 'DELETE' });
+            const data = await res.json();
+            if (!res.ok || !data.ok) throw new Error(data.error);
+            state.activeProject = data.project;
+            renderStudio();
+            showToast('Mídia própria removida da cena.', 'info');
+          } catch (err) {
+            showToast(err.message, 'error');
+          }
+        });
+      }
+    });
 
     renderOutputsPlayer();
   }
@@ -433,6 +589,13 @@
           integration: {
             social360Url: $('cfg-social360-url').value.trim(),
             apiKey: $('cfg-api-key').value.trim()
+          },
+          brandKit: {
+            name: $('cfg-bk-name').value.trim(),
+            handle: $('cfg-bk-handle').value.trim(),
+            primaryColor: $('cfg-bk-primary').value,
+            accentColor: $('cfg-bk-accent').value,
+            logoPosition: $('cfg-bk-logo-pos').value
           }
         })
       });
@@ -583,7 +746,11 @@
           instruction: $('in-instruction').value.trim(),
           brandName: $('in-brand-name').value.trim(),
           brandHandle: $('in-brand-handle').value.trim(),
+          brandColors: state.selectedBrandColors || undefined,
           captionStyle: $('in-caption-style').value,
+          transition: $('in-transition')?.value || 'fade',
+          musicMood: $('in-music-mood')?.value || 'corporate-modern',
+          sfxEnabled: $('in-sfx-enabled') ? $('in-sfx-enabled').checked : true,
           formats,
           autoRender: $('in-auto-render').checked
         })
@@ -633,6 +800,11 @@
   $('btn-save-blueprint').addEventListener('click', async () => {
     if (!state.activeProject) return;
     const bp = JSON.parse(JSON.stringify(state.activeProject.blueprint));
+    if ($('st-transition')) bp.transition = $('st-transition').value;
+    bp.audio = bp.audio || {};
+    if ($('st-music-mood')) bp.audio.musicMood = $('st-music-mood').value;
+    if ($('st-sfx-enabled')) bp.audio.sfxEnabled = $('st-sfx-enabled').checked;
+
     document.querySelectorAll('#scenes-editor-list .scene-card').forEach(card => {
       const idx = Number(card.getAttribute('data-scene-idx'));
       if (bp.scenes[idx]) {
@@ -698,6 +870,157 @@
     showCreateView();
   });
 
-  loadHealth();
-  loadProjects();
+  // Login / Logout / Segurança
+  $('form-login').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = $('login-error');
+    errEl.classList.add('hidden');
+    const btn = $('btn-login-submit');
+    btn.disabled = true;
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: $('login-user').value.trim(),
+          password: $('login-pass').value
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Falha no login.');
+      $('login-pass').value = '';
+      $('auth-gate-overlay').classList.add('hidden');
+      await bootstrapApp();
+      showToast('🔐 Login realizado com sucesso!', 'success');
+    } catch (err) {
+      errEl.textContent = `✕ ${err.message}`;
+      errEl.classList.remove('hidden');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('btn-logout').addEventListener('click', async () => {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    $('auth-gate-overlay').classList.remove('hidden');
+    showToast('Sessão encerrada.', 'info');
+  });
+
+  $('btn-save-auth').addEventListener('click', async () => {
+    const fb = $('auth-save-feedback');
+    fb.className = 'test-feedback loading';
+    fb.textContent = '⏳ Salvando configurações de segurança...';
+    try {
+      const res = await fetch('/api/auth/configure', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          enabled: $('cfg-auth-enabled').checked,
+          username: $('cfg-auth-user').value.trim(),
+          newPassword: $('cfg-auth-pass').value
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Erro ao salvar segurança.');
+      $('cfg-auth-pass').value = '';
+      fb.className = 'test-feedback success';
+      fb.textContent = `✓ ${data.message}`;
+      showToast(data.message, 'success');
+      await checkAuthStatus();
+    } catch (err) {
+      fb.className = 'test-feedback error';
+      fb.textContent = `✕ ${err.message}`;
+      showToast(err.message, 'error');
+    }
+  });
+
+  // Upload / Remoção de Logo PNG do Brand Kit
+  $('btn-upload-bk-logo').addEventListener('click', () => $('in-bk-logo').click());
+  $('in-bk-logo').addEventListener('change', async () => {
+    const file = $('in-bk-logo').files?.[0];
+    if (!file) return;
+    const fd = new FormData();
+    fd.append('logo', file);
+    try {
+      const res = await fetch('/api/brandkit/logo', { method: 'POST', body: fd });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error);
+      showToast(`✓ ${data.message}`, 'success');
+      await showSettingsView();
+    } catch (err) {
+      showToast(`✕ ${err.message}`, 'error');
+    } finally {
+      $('in-bk-logo').value = '';
+    }
+  });
+
+  $('btn-remove-bk-logo').addEventListener('click', async () => {
+    const res = await fetch('/api/brandkit/logo', { method: 'DELETE' });
+    if (res.ok) {
+      showToast('Logo do Brand Kit removido.', 'info');
+      await showSettingsView();
+    }
+  });
+
+  // Upload / Remoção de Trilha MP3 customizada do Projeto
+  $('btn-upload-project-music').addEventListener('click', () => $('in-project-music').click());
+  $('in-project-music').addEventListener('change', async () => {
+    const file = $('in-project-music').files?.[0];
+    if (!file || !state.activeProject) return;
+    const fd = new FormData();
+    fd.append('music', file);
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/music`, { method: 'POST', body: fd });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error);
+      state.activeProject = data.project;
+      renderStudio();
+      showToast(`✓ ${data.message}`, 'success');
+    } catch (err) {
+      showToast(`✕ ${err.message}`, 'error');
+    } finally {
+      $('in-project-music').value = '';
+    }
+  });
+
+  $('btn-remove-project-music').addEventListener('click', async () => {
+    if (!state.activeProject) return;
+    const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/music`, { method: 'DELETE' });
+    const data = await res.json();
+    if (res.ok && data.ok) {
+      state.activeProject = data.project;
+      renderStudio();
+      showToast('Trilha MP3 removida.', 'info');
+    }
+  });
+
+  // Sincronização de Clientes do Social360 no Novo Briefing
+  $('btn-sync-social360-clients').addEventListener('click', () => loadSocial360Clients(true));
+  $('in-social360-client').addEventListener('change', (e) => {
+    const idx = e.target.value;
+    if (idx === '') {
+      applyBrandKitDefaultsToBrief();
+      return;
+    }
+    const c = state.social360Clients[Number(idx)];
+    if (c) {
+      $('in-brand-name').value = c.name || '';
+      $('in-brand-handle').value = c.handle || '';
+      state.selectedBrandColors = c.colors || null;
+      showToast(`🏷️ Marca "${c.name}" aplicada ao briefing!`, 'info');
+    }
+  });
+
+  async function bootstrapApp() {
+    await loadHealth();
+    const ok = await checkAuthStatus();
+    if (!ok) return;
+    await Promise.all([
+      loadProjects(),
+      applyBrandKitDefaultsToBrief(),
+      loadSocial360Clients(false)
+    ]);
+  }
+
+  bootstrapApp();
 })();

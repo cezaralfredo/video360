@@ -37,6 +37,20 @@ const DEFAULT_SETTINGS = {
   integration: {
     social360Url: process.env.SOCIAL360_URL || 'https://social360.anauedesign.com.br',
     apiKey: ''
+  },
+  brandKit: {
+    name: 'Anauê Design',
+    handle: '@anauedesign',
+    primaryColor: '#0052FF',
+    accentColor: '#00D2FF',
+    logoPath: '',
+    logoPosition: 'top-left' // top-left | top-right
+  },
+  auth: {
+    enabled: Boolean(process.env.ADMIN_PASSWORD),
+    username: process.env.ADMIN_USER || 'admin',
+    passwordHash: '',
+    sessionSecret: ''
   }
 };
 
@@ -63,7 +77,9 @@ function loadSettings() {
       jev: { ...DEFAULT_SETTINGS.jev, ...(raw.jev || {}) },
       media: { ...DEFAULT_SETTINGS.media, ...(raw.media || {}) },
       tts: { ...DEFAULT_SETTINGS.tts, ...(raw.tts || {}) },
-      integration: { ...DEFAULT_SETTINGS.integration, ...(raw.integration || {}) }
+      integration: { ...DEFAULT_SETTINGS.integration, ...(raw.integration || {}) },
+      brandKit: { ...DEFAULT_SETTINGS.brandKit, ...(raw.brandKit || {}) },
+      auth: { ...DEFAULT_SETTINGS.auth, ...(raw.auth || {}) }
     };
   } catch {
     return JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
@@ -109,6 +125,20 @@ function getMaskedSettings() {
       social360Url: s.integration.social360Url,
       apiKey: maskSecret(s.integration.apiKey),
       hasApiKey: Boolean(s.integration.apiKey || process.env.VIDEO360_API_KEY)
+    },
+    brandKit: {
+      name: s.brandKit.name || 'Anauê Design',
+      handle: s.brandKit.handle || '@anauedesign',
+      primaryColor: s.brandKit.primaryColor || '#0052FF',
+      accentColor: s.brandKit.accentColor || '#00D2FF',
+      hasLogo: Boolean(s.brandKit.logoPath && fs.existsSync(s.brandKit.logoPath)),
+      logoUrl: (s.brandKit.logoPath && fs.existsSync(s.brandKit.logoPath)) ? '/api/brandkit/logo' : '',
+      logoPosition: s.brandKit.logoPosition || 'top-left'
+    },
+    auth: {
+      enabled: Boolean(s.auth.enabled || process.env.ADMIN_PASSWORD),
+      username: s.auth.username || process.env.ADMIN_USER || 'admin',
+      hasPassword: Boolean(s.auth.passwordHash || process.env.ADMIN_PASSWORD)
     }
   };
 }
@@ -153,6 +183,20 @@ function saveSettings(incoming = {}) {
     integration: {
       social360Url: incoming.integration?.social360Url !== undefined ? String(incoming.integration.social360Url).trim() : existing.integration.social360Url,
       apiKey: resolveSecret(incoming.integration?.apiKey, existing.integration.apiKey)
+    },
+    brandKit: {
+      name: incoming.brandKit?.name !== undefined ? String(incoming.brandKit.name).trim() : existing.brandKit.name,
+      handle: incoming.brandKit?.handle !== undefined ? String(incoming.brandKit.handle).trim() : existing.brandKit.handle,
+      primaryColor: incoming.brandKit?.primaryColor !== undefined ? String(incoming.brandKit.primaryColor).trim() : existing.brandKit.primaryColor,
+      accentColor: incoming.brandKit?.accentColor !== undefined ? String(incoming.brandKit.accentColor).trim() : existing.brandKit.accentColor,
+      logoPath: incoming.brandKit?.logoPath !== undefined ? String(incoming.brandKit.logoPath).trim() : existing.brandKit.logoPath,
+      logoPosition: incoming.brandKit?.logoPosition !== undefined ? String(incoming.brandKit.logoPosition).trim() : existing.brandKit.logoPosition
+    },
+    auth: {
+      enabled: incoming.auth?.enabled !== undefined ? Boolean(incoming.auth.enabled) : Boolean(existing.auth.enabled),
+      username: incoming.auth?.username !== undefined ? (String(incoming.auth.username).trim() || 'admin') : existing.auth.username,
+      passwordHash: incoming.auth?.passwordHash !== undefined ? String(incoming.auth.passwordHash).trim() : existing.auth.passwordHash,
+      sessionSecret: incoming.auth?.sessionSecret !== undefined ? String(incoming.auth.sessionSecret).trim() : existing.auth.sessionSecret
     },
     updatedAt: new Date().toISOString()
   };

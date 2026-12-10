@@ -2,9 +2,11 @@ const fs = require('fs');
 const path = require('path');
 const sharp = require('sharp');
 const { VIDEO_FORMATS } = require('../director');
-const { runFfmpeg } = require('./ffmpeg');
+const { runFfmpeg, getMediaDuration } = require('./ffmpeg');
 const { generateSceneVoiceover } = require('../media/tts');
 const { resolveSceneVisual } = require('../media/broll');
+const { mixBackgroundMusicAndSfx } = require('../media/audioEngine');
+const { loadSettings } = require('../config/settingsStore');
 const {
   splitNarrationIntoCaptionChunks,
   renderSceneChromeOverlay,
@@ -54,7 +56,11 @@ async function renderSingleScene({
   const { width, height, fps, safeTop, safeBottom } = formatSpec;
   const totalFrames = Math.max(30, Math.ceil(durationSec * fps));
 
-  // 1. Overlay fixo da cena (barra de progresso + marca + badge + manchete)
+  const savedBrandKit = loadSettings().brandKit || {};
+  const brandLogoPath = blueprint.brand?.logoPath || savedBrandKit.logoPath || null;
+  const brandLogoPosition = blueprint.brand?.logoPosition || savedBrandKit.logoPosition || 'top-left';
+
+  // 1. Overlay fixo da cena (barra de progresso + marca/logo PNG + badge + manchete)
   const chromePath = path.join(workDir, `chrome_${formatSpec.id.replace(':', 'x')}_${sceneIndex}.png`);
   const chromeBuf = await renderSceneChromeOverlay({
     width,
@@ -68,6 +74,8 @@ async function renderSingleScene({
     brandName: blueprint.brand?.name,
     brandHandle: blueprint.brand?.handle,
     brandColors: blueprint.brand?.colors,
+    brandLogoPath,
+    brandLogoPosition,
     captionStyle: blueprint.captionStyle
   });
   fs.writeFileSync(chromePath, chromeBuf);
@@ -254,23 +262,108 @@ async function renderVideoProject({
       });
     }
 
-    // Concatenação limpa das cenas em MP4 final otimizado para web/redes (+faststart)
-    const concatListPath = path.join(workDir, `concat_${fmtSlug}.txt`);
-    const concatText = sceneFiles.map(fp => `file '${fp.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n');
-    fs.writeFileSync(concatListPath, concatText, 'utf8');
-
+    // Junção cinematográfica com xfade (ou concat direto quando 'cut' / 1 cena)
+    const rawMergedPath = path.join(workDir, `merged_${fmtSlug}.mp4`);
     const finalMp4Name = `video_${fmtSlug}.mp4`;
     const finalMp4Path = path.join(outputDir, finalMp4Name);
 
-    await runFfmpeg([
-      '-y',
-      '-f', 'concat',
-      '-safe', '0',
-      '-i', concatListPath,
-      '-c', 'copy',
-      '-movflags', '+faststart',
-      finalMp4Path
-    ]);
+    const transitionStyle = blueprint.transition || 'fade';
+    const xfadeDur = 0.35;
+    const segDurations = [];
+    for (let si = 0; si < sceneFiles.length; si++) {
+      const d = await getMediaDuration(sceneFiles[si]);
+      segDurations.push(d || preparedScenes[si].durationSec || 5);
+    }
+
+    const canXfade = transitionStyle !== 'cut' && sceneFiles.length >= 2 && segDurations.every(d => d >= 1.2);
+    const transitionOffsets = [];
+    let mergedDuration = segDurations.reduce((a, b) => a + b, 0);
+
+    if (canXfade) {
+      try {
+        const xfInputs = [];
+        sceneFiles.forEach(fp => xfInputs.push('-i', fp));
+
+        const vFilters = [];
+        const aFilters = [];
+        let prevV = '0:v';
+        let prevA = '0:a';
+        let accDur = segDurations[0];
+
+        for (let i = 1; i < sceneFiles.length; i++) {
+          const offset = Math.max(0.2, Number((accDur - xfadeDur).toFixed(3)));
+          transitionOffsets.push(offset);
+          const nextV = i === sceneFiles.length - 1 ? 'vout' : `xv${i}`;
+          const nextA = i === sceneFiles.length - 1 ? 'aout' : `xa${i}`;
+
+          vFilters.push(`[${prevV}][${i}:v]xfade=transition=${transitionStyle}:duration=${xfadeDur}:offset=${offset}[${nextV}]`);
+          aFilters.push(`[${prevA}][${i}:a]acrossfade=d=${xfadeDur}:c1=tri:c2=tri[${nextA}]`);
+
+          prevV = nextV;
+          prevA = nextA;
+          accDur = accDur + segDurations[i] - xfadeDur;
+        }
+        mergedDuration = accDur;
+
+        await runFfmpeg([
+          '-y',
+          ...xfInputs,
+          '-filter_complex', [...vFilters, ...aFilters].join(';'),
+          '-map', '[vout]',
+          '-map', '[aout]',
+          '-c:v', 'libx264',
+          '-preset', 'veryfast',
+          '-crf', '22',
+          '-pix_fmt', 'yuv420p',
+          '-c:a', 'aac',
+          '-b:a', '192k',
+          '-ar', '48000',
+          '-ac', '2',
+          '-movflags', '+faststart',
+          rawMergedPath
+        ]);
+      } catch (xfErr) {
+        console.warn(`⚠️ [Renderer] xfade (${transitionStyle}) falhou (${xfErr.message}), usando concat direto.`);
+        transitionOffsets.length = 0;
+        let acc = 0;
+        for (let i = 0; i < segDurations.length - 1; i++) {
+          acc += segDurations[i];
+          transitionOffsets.push(acc);
+        }
+        const concatListPath = path.join(workDir, `concat_${fmtSlug}.txt`);
+        const concatText = sceneFiles.map(fp => `file '${fp.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n');
+        fs.writeFileSync(concatListPath, concatText, 'utf8');
+        await runFfmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', concatListPath, '-c', 'copy', '-movflags', '+faststart', rawMergedPath]);
+      }
+    } else {
+      let acc = 0;
+      for (let i = 0; i < segDurations.length - 1; i++) {
+        acc += segDurations[i];
+        transitionOffsets.push(acc);
+      }
+      const concatListPath = path.join(workDir, `concat_${fmtSlug}.txt`);
+      const concatText = sceneFiles.map(fp => `file '${fp.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n');
+      fs.writeFileSync(concatListPath, concatText, 'utf8');
+      await runFfmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', concatListPath, '-c', 'copy', '-movflags', '+faststart', rawMergedPath]);
+    }
+
+    // Mixagem final de Trilha Sonora (auto-ducking) + SFX whoosh de transição
+    onProgress({
+      percent: Math.min(96, 44 + Math.round(((fIdx + 0.92) / formats.length) * 50)),
+      stage: 'mixing_audio',
+      message: `Mixando trilha sonora (${blueprint.audio?.musicMood || 'corporate-modern'}) e SFX em ${fmtId}...`
+    });
+
+    await mixBackgroundMusicAndSfx({
+      inputVideoPath: rawMergedPath,
+      outputVideoPath: finalMp4Path,
+      durationSec: Number(mergedDuration.toFixed(2)),
+      transitionOffsets,
+      musicMood: blueprint.audio?.musicMood || 'corporate-modern',
+      musicVolume: blueprint.audio?.musicVolume ?? 0.16,
+      sfxEnabled: blueprint.audio?.sfxEnabled !== false,
+      customMusicPath: blueprint.audio?.customMusicPath || null
+    });
 
     // Extrai thumbnail do primeiro segundo
     const thumbName = `thumb_${fmtSlug}.jpg`;

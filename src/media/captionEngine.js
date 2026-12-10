@@ -76,8 +76,12 @@ async function renderSceneChromeOverlay({
   brandName,
   brandHandle,
   brandColors = ['#0052FF', '#0A0E17', '#00D2FF'],
+  brandLogoPath = null,
+  brandLogoPosition = 'top-left',
   captionStyle = 'hormozi-bold'
 }) {
+  const fs = require('fs');
+  const hasLogo = Boolean(brandLogoPath && fs.existsSync(brandLogoPath));
   const isLandscape = width > height;
   const accent = brandColors[2] || brandColors[0] || '#00D2FF';
   const cleanBrand = escapeXml((brandName || 'VIDEO360').toUpperCase());
@@ -152,8 +156,8 @@ async function renderSceneChromeOverlay({
       <rect x="${padX}" y="${topBarY - 22}" width="${filledW}" height="6" rx="3" fill="${badgeBg === 'rgba(243, 226, 155, 0.22)' ? '#F3E29B' : badgeBg}" />
 
       <!-- Marca + Contador -->
-      <text x="${padX}" y="${topBarY + 14}" font-family="${FONT_SANS}" font-weight="800" font-size="20" fill="#FFFFFF" letter-spacing="2.2" filter="url(#vShadow)">${cleanBrand}</text>
-      <text x="${width - padX}" y="${topBarY + 14}" text-anchor="end" font-family="${FONT_SANS}" font-weight="700" font-size="18" fill="#E2E8F0" filter="url(#vShadow)">${String(sceneIndex).padStart(2, '0')} / ${String(totalScenes).padStart(2, '0')}</text>
+      ${hasLogo && brandLogoPosition === 'top-left' ? '' : `<text x="${padX}" y="${topBarY + 14}" font-family="${FONT_SANS}" font-weight="800" font-size="20" fill="#FFFFFF" letter-spacing="2.2" filter="url(#vShadow)">${cleanBrand}</text>`}
+      ${hasLogo && brandLogoPosition === 'top-right' ? '' : `<text x="${width - padX}" y="${topBarY + 14}" text-anchor="end" font-family="${FONT_SANS}" font-weight="700" font-size="18" fill="#E2E8F0" filter="url(#vShadow)">${String(sceneIndex).padStart(2, '0')} / ${String(totalScenes).padStart(2, '0')}</text>`}
 
       <!-- Badge da cena -->
       <rect x="${badgeX}" y="${badgeY}" width="${badgeW}" height="40" rx="20" fill="${badgeBg}" />
@@ -166,6 +170,29 @@ async function renderSceneChromeOverlay({
       ${cleanHandle ? `<text x="${width / 2}" y="${height - Math.max(48, safeBottom - 110)}" text-anchor="middle" font-family="${FONT_SANS}" font-weight="700" font-size="20" fill="#FFFFFF" fill-opacity="0.88" letter-spacing="1" filter="url(#vShadow)">${cleanHandle}</text>` : ''}
     </svg>
   `);
+
+  if (hasLogo) {
+    try {
+      const maxLogoH = isLandscape ? 46 : 52;
+      const maxLogoW = isLandscape ? 230 : 210;
+      const logoResized = await sharp(brandLogoPath)
+        .resize(maxLogoW, maxLogoH, { fit: 'inside', withoutEnlargement: false })
+        .png()
+        .toBuffer();
+      const meta = await sharp(logoResized).metadata();
+      const lw = meta.width || 120;
+      const lh = meta.height || maxLogoH;
+      const left = brandLogoPosition === 'top-right' ? Math.max(padX, width - padX - lw) : padX;
+      const top = Math.max(8, Math.round(topBarY - 6));
+
+      return sharp(svg)
+        .composite([{ input: logoResized, left, top }])
+        .png()
+        .toBuffer();
+    } catch (err) {
+      console.warn(`⚠️ [BrandKit] Falha ao compor logo PNG: ${err.message}`);
+    }
+  }
 
   return sharp(svg).png().toBuffer();
 }
@@ -246,6 +273,29 @@ async function renderCaptionChunkOverlay({
       ${linesSvg}
     </svg>
   `);
+
+  if (hasLogo) {
+    try {
+      const maxLogoH = isLandscape ? 46 : 52;
+      const maxLogoW = isLandscape ? 230 : 210;
+      const logoResized = await sharp(brandLogoPath)
+        .resize(maxLogoW, maxLogoH, { fit: 'inside', withoutEnlargement: false })
+        .png()
+        .toBuffer();
+      const meta = await sharp(logoResized).metadata();
+      const lw = meta.width || 120;
+      const lh = meta.height || maxLogoH;
+      const left = brandLogoPosition === 'top-right' ? Math.max(padX, width - padX - lw) : padX;
+      const top = Math.max(8, Math.round(topBarY - 6));
+
+      return sharp(svg)
+        .composite([{ input: logoResized, left, top }])
+        .png()
+        .toBuffer();
+    } catch (err) {
+      console.warn(`⚠️ [BrandKit] Falha ao compor logo PNG: ${err.message}`);
+    }
+  }
 
   return sharp(svg).png().toBuffer();
 }
