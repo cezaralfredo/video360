@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=1.4.0">
+  <link rel="stylesheet" href="/css/style.css?v=1.5.0">
 </head>
 <body>
   <!-- Tela de Login (ativa quando Proteção de Acesso estiver ligada) -->
@@ -144,11 +144,12 @@
                 <option value="none">🔇 Sem Trilha Sonora</option>
               </select>
             </div>
-            <div class="field-group" style="justify-content:flex-end;">
-              <label class="checkbox-inline" style="padding:11px 14px; background:var(--bg-input); border:1px solid var(--border); border-radius:9px;">
-                <input type="checkbox" id="in-sfx-enabled" checked>
-                <span>🔊 Ativar SFX Whoosh suave nas trocas de cena</span>
-              </label>
+            <div class="field-group">
+              <label for="in-caption-mode">🗣️ Modo de Legenda</label>
+              <select id="in-caption-mode">
+                <option value="karaoke" selected>🎤 Karaokê Palavra-por-Palavra (Estilo Captions / OpusClip)</option>
+                <option value="block">💬 Blocos Clássicos</option>
+              </select>
             </div>
           </div>
 
@@ -220,10 +221,16 @@
           </div>
 
           <div class="form-footer-actions">
-            <label class="checkbox-inline">
-              <input type="checkbox" id="in-auto-render">
-              <span>Já renderizar MP4 automaticamente após criar o Blueprint</span>
-            </label>
+            <div style="display:flex; flex-direction:column; gap:8px;">
+              <label class="checkbox-inline">
+                <input type="checkbox" id="in-sfx-enabled" checked>
+                <span>🔊 Ativar SFX Whoosh suave nas trocas de cena</span>
+              </label>
+              <label class="checkbox-inline">
+                <input type="checkbox" id="in-auto-render">
+                <span>Já renderizar MP4 automaticamente após criar o Blueprint</span>
+              </label>
+            </div>
             <button type="submit" id="btn-submit-direct" class="btn-primary-lg">
               🎬 Criar Blueprint com Agente Diretor
             </button>
@@ -272,7 +279,12 @@
           <div class="panel-card">
             <div class="panel-header compact">
               <h3>🎞️ Cenas &amp; Acabamento (Áudio / Transições)</h3>
-              <button id="btn-save-blueprint" class="btn-ghost-sm">💾 Salvar Edições</button>
+              <div class="version-toolbar">
+                <button type="button" id="btn-undo-bp" class="btn-ghost-sm" title="Desfazer (Undo)" disabled>↩️ Desfazer</button>
+                <button type="button" id="btn-redo-bp" class="btn-ghost-sm" title="Refazer (Redo)" disabled>↪️ Refazer</button>
+                <select id="st-version-select" class="version-select" title="Histórico de versões do Blueprint"></select>
+                <button id="btn-save-blueprint" class="btn-ghost-sm">💾 Salvar</button>
+              </div>
             </div>
 
             <div class="studio-finish-bar">
@@ -298,15 +310,20 @@
                   <option value="none">🔇 Sem Trilha</option>
                 </select>
               </div>
-              <div class="field-group" style="justify-content:flex-end;">
-                <label class="checkbox-inline" style="padding:9px 10px; background:var(--bg-input); border:1px solid var(--border); border-radius:9px;">
-                  <input type="checkbox" id="st-sfx-enabled" checked>
-                  <span>🔊 SFX Whoosh</span>
-                </label>
+              <div class="field-group">
+                <label for="st-caption-mode">Legenda</label>
+                <select id="st-caption-mode">
+                  <option value="karaoke">🎤 Karaokê</option>
+                  <option value="block">💬 Blocos</option>
+                </select>
               </div>
             </div>
 
             <div class="custom-music-row">
+              <label class="checkbox-inline" style="margin-right: 6px;">
+                <input type="checkbox" id="st-sfx-enabled" checked>
+                <span>🔊 SFX</span>
+              </label>
               <input type="file" id="in-project-music" accept="audio/mpeg,audio/wav,audio/mp3,audio/*" class="hidden">
               <button type="button" id="btn-upload-project-music" class="btn-ghost-sm">🎵 Enviar MP3/WAV Próprio</button>
               <span id="project-music-badge" class="meta-line">Usando trilha sintetizada do mood selecionado</span>
@@ -326,8 +343,11 @@
             </div>
 
             <div class="render-cta-row">
-              <button id="btn-render-now" class="btn-primary-lg full-w">
-                🚀 Renderizar Vídeo(s) MP4 Agora
+              <button id="btn-render-draft" type="button" class="btn-draft-lg">
+                ⚡ Preview Rápido (480p)
+              </button>
+              <button id="btn-render-now" type="button" class="btn-primary-lg">
+                🚀 Render Final HD (1080p)
               </button>
             </div>
 
@@ -665,6 +685,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="/js/app.js?v=1.4.0"></script>
+  <script src="/js/app.js?v=1.5.0"></script>
 </body>
 </html>

@@ -34,7 +34,11 @@ const {
   listProjects,
   updateProject,
   deleteProject,
-  enqueueRenderJob
+  enqueueRenderJob,
+  appendBlueprintHistory,
+  undoProjectBlueprint,
+  redoProjectBlueprint,
+  restoreProjectVersion
 } = require('./engine/jobQueue');
 const { handleMcpJsonRpc } = require('./mcp/handler');
 
@@ -191,7 +195,7 @@ app.get('/api/health', (req, res) => {
   res.json({
     ok: ffmpeg.available,
     service: 'video360-studio',
-    version: '1.4.0',
+    version: '1.5.0',
     ffmpeg,
     capabilities: {
       directorLlm: activeLlm ? `${activeLlm.provider} (${activeLlm.model})` : 'native-structured',
@@ -396,16 +400,20 @@ app.post('/api/projects/:id/revise', requireApiKeyIfExternal, async (req, res) =
     const rev = await reviseVideoBlueprint(project.blueprint, instruction, llm || {});
     const now = new Date().toISOString();
 
-    const updated = updateProject(project.id, p => ({
-      ...p,
-      title: rev.blueprint.projectTitle || p.title,
-      blueprint: rev.blueprint,
-      chatHistory: [
-        ...(p.chatHistory || []),
-        { role: 'user', text: String(instruction).trim(), at: now },
-        { role: 'director', text: rev.reply, at: now }
-      ]
-    }));
+    const updated = updateProject(project.id, p => {
+      const hist = appendBlueprintHistory(p, rev.blueprint, `Chat: ${String(instruction).trim().slice(0, 40)}`);
+      return {
+        ...p,
+        title: rev.blueprint.projectTitle || p.title,
+        blueprint: rev.blueprint,
+        ...hist,
+        chatHistory: [
+          ...(p.chatHistory || []),
+          { role: 'user', text: String(instruction).trim(), at: now },
+          { role: 'director', text: rev.reply, at: now }
+        ]
+      };
+    });
 
     res.json({ ok: true, reply: rev.reply, engine: rev.engine, project: updated });
   } catch (err) {
@@ -425,13 +433,45 @@ app.put('/api/projects/:id/blueprint', requireApiKeyIfExternal, (req, res) => {
     brandColors: project.blueprint?.brand?.colors
   });
 
-  const updated = updateProject(project.id, p => ({
-    ...p,
-    title: nextBp.projectTitle || p.title,
-    blueprint: nextBp
-  }));
+  const updated = updateProject(project.id, p => {
+    const hist = appendBlueprintHistory(p, nextBp, 'Edição manual no Estúdio');
+    return {
+      ...p,
+      title: nextBp.projectTitle || p.title,
+      blueprint: nextBp,
+      ...hist
+    };
+  });
 
   res.json({ ok: true, project: updated });
+});
+
+// Versionamento do Blueprint: Undo / Redo / Restaurar Versão
+app.post('/api/projects/:id/undo', requireApiKeyIfExternal, (req, res) => {
+  try {
+    const project = undoProjectBlueprint(req.params.id);
+    res.json({ ok: true, project, message: '↩️ Alteração desfeita!' });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/projects/:id/redo', requireApiKeyIfExternal, (req, res) => {
+  try {
+    const project = redoProjectBlueprint(req.params.id);
+    res.json({ ok: true, project, message: '↪️ Alteração refeita!' });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/projects/:id/restore-version', requireApiKeyIfExternal, (req, res) => {
+  try {
+    const project = restoreProjectVersion(req.params.id, req.body?.index);
+    res.json({ ok: true, project, message: '🕒 Versão restaurada com sucesso!' });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
 });
 
 // Auditoria sob demanda do Blueprint usando Jev (System 1 · OpenRouter Decisions API)
@@ -571,13 +611,15 @@ app.delete('/api/projects/:id/music', requireApiKeyIfExternal, (req, res) => {
   res.json({ ok: true, project: updated, message: 'Trilha customizada removida (voltando ao mood padrão).' });
 });
 
-// Disparar renderização assíncrona multi-formato
+// Disparar renderização assíncrona multi-formato (suporta quality: 'draft' 480p rápido ou 'final' 1080p HD)
 app.post('/api/projects/:id/render', requireApiKeyIfExternal, (req, res) => {
   try {
+    const quality = req.body?.quality === 'draft' ? 'draft' : 'final';
     const project = enqueueRenderJob(req.params.id, {
-      useAiVisuals: req.body?.useAiVisuals !== false
+      useAiVisuals: req.body?.useAiVisuals !== false,
+      quality
     });
-    res.json({ ok: true, project });
+    res.json({ ok: true, quality, project });
   } catch (err) {
     res.status(400).json({ ok: false, error: err.message });
   }

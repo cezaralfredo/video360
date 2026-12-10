@@ -9,6 +9,7 @@ const { mixBackgroundMusicAndSfx } = require('../media/audioEngine');
 const { loadSettings } = require('../config/settingsStore');
 const {
   splitNarrationIntoCaptionChunks,
+  splitNarrationIntoKaraokeSteps,
   renderSceneChromeOverlay,
   renderCaptionChunkOverlay
 } = require('../media/captionEngine');
@@ -51,10 +52,11 @@ async function renderSingleScene({
   durationSec,
   blueprint,
   workDir,
-  outSceneMp4
+  outSceneMp4,
+  isDraft = false
 }) {
   const { width, height, fps, safeTop, safeBottom } = formatSpec;
-  const totalFrames = Math.max(30, Math.ceil(durationSec * fps));
+  const totalFrames = Math.max(20, Math.ceil(durationSec * fps));
 
   const savedBrandKit = loadSettings().brandKit || {};
   const brandLogoPath = blueprint.brand?.logoPath || savedBrandKit.logoPath || null;
@@ -80,8 +82,12 @@ async function renderSingleScene({
   });
   fs.writeFileSync(chromePath, chromeBuf);
 
-  // 2. Blocos de legendas sincronizados no tempo
-  const chunks = splitNarrationIntoCaptionChunks(scene.narration, durationSec);
+  // 2. Legendas sincronizadas no tempo (Karaokê palavra-por-palavra no Final HD, ou Bloco leve no Draft/Block)
+  const useKaraoke = !isDraft && blueprint.captionMode !== 'block';
+  const chunks = useKaraoke
+    ? splitNarrationIntoKaraokeSteps(scene.narration, durationSec)
+    : splitNarrationIntoCaptionChunks(scene.narration, durationSec);
+
   const chunkOverlays = [];
   for (let c = 0; c < chunks.length; c++) {
     const ch = chunks[c];
@@ -91,6 +97,9 @@ async function renderSingleScene({
       height,
       safeBottom,
       text: ch.text,
+      words: ch.words,
+      activeWordIdx: ch.activeWordIdx,
+      activeWordEndIdx: ch.activeWordEndIdx,
       brandColors: blueprint.brand?.colors,
       captionStyle: blueprint.captionStyle
     });
@@ -106,15 +115,15 @@ async function renderSingleScene({
     inputs.push('-stream_loop', '-1', '-t', durationSec.toFixed(2), '-i', visualAsset.path);
     baseFilter = `[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=${fps},setsar=1[v0]`;
   } else {
-    // Pré-redimensiona a imagem para evitar estouro de memória em zoompan
+    const scaleMult = isDraft ? 1.0 : 1.18;
     const preppedImg = path.join(workDir, `prep_${formatSpec.id.replace(':', 'x')}_${sceneIndex}.jpg`);
     await sharp(visualAsset.path)
-      .resize(Math.round(width * 1.18), Math.round(height * 1.18), { fit: 'cover', position: 'center' })
-      .jpeg({ quality: 90 })
+      .resize(Math.round(width * scaleMult), Math.round(height * scaleMult), { fit: 'cover', position: 'center' })
+      .jpeg({ quality: isDraft ? 78 : 90 })
       .toFile(preppedImg);
 
     inputs.push('-loop', '1', '-t', durationSec.toFixed(2), '-i', preppedImg);
-    const kb = buildKenBurnsFilter(scene.cameraMotion, width, height, fps, totalFrames);
+    const kb = buildKenBurnsFilter(isDraft ? 'static' : scene.cameraMotion, width, height, fps, totalFrames);
     baseFilter = `[0:v]${kb},setsar=1[v0]`;
   }
 
@@ -149,11 +158,11 @@ async function renderSingleScene({
     '-t', durationSec.toFixed(2),
     '-r', String(fps),
     '-c:v', 'libx264',
-    '-preset', 'veryfast',
-    '-crf', '22',
+    '-preset', isDraft ? 'ultrafast' : 'veryfast',
+    '-crf', isDraft ? '28' : '22',
     '-pix_fmt', 'yuv420p',
     '-c:a', 'aac',
-    '-b:a', '192k',
+    '-b:a', isDraft ? '128k' : '192k',
     '-ar', '48000',
     '-ac', '2',
     outSceneMp4
@@ -172,10 +181,12 @@ async function renderVideoProject({
   outputDir,
   sourceImagePath = null,
   useAiVisuals = true,
+  quality = 'final', // 'final' (1080p Full HD) | 'draft' (Preview Rápido 480p)
   onProgress = () => {}
 }) {
+  const isDraft = quality === 'draft';
   fs.mkdirSync(outputDir, { recursive: true });
-  const workDir = path.join(outputDir, 'work');
+  const workDir = path.join(outputDir, isDraft ? 'work_draft' : 'work');
   fs.mkdirSync(workDir, { recursive: true });
 
   const scenes = blueprint.scenes || [];
@@ -183,10 +194,17 @@ async function renderVideoProject({
     throw new Error('O Video Blueprint não possui cenas para renderizar.');
   }
 
-  const formats = (blueprint.formats || ['9:16']).filter(f => VIDEO_FORMATS[f]);
+  let formats = (blueprint.formats || ['9:16']).filter(f => VIDEO_FORMATS[f]);
   if (formats.length === 0) formats.push('9:16');
+  if (isDraft) formats = [formats[0]]; // Draft renderiza apenas o formato principal em alta velocidade
 
-  onProgress({ percent: 8, stage: 'preparing_media', message: `Preparando narração neural e mídia para ${scenes.length} cenas...` });
+  onProgress({
+    percent: 8,
+    stage: 'preparing_media',
+    message: isDraft
+      ? `⚡ Preview Rápido 480p: preparando narração para ${scenes.length} cenas...`
+      : `Preparando narração neural e mídia HD para ${scenes.length} cenas...`
+  });
 
   // Etapa 1: Gerar áudios TTS + resolver visuais uma única vez (reaproveitados em todos os formatos!)
   const preparedScenes = [];
@@ -204,7 +222,8 @@ async function renderVideoProject({
       resolveSceneVisual(scene, workDir, {
         brandColors: blueprint.brand?.colors,
         sourceImagePath,
-        useAiVisuals
+        useAiVisuals: isDraft ? false : useAiVisuals,
+        pexelsApiKey: isDraft ? '' : undefined
       })
     ]);
 
@@ -230,7 +249,20 @@ async function renderVideoProject({
   // Etapa 2: Renderizar cada formato solicitado (9:16, 16:9, 4:5, 1:1)
   for (let fIdx = 0; fIdx < formats.length; fIdx++) {
     const fmtId = formats[fIdx];
-    const formatSpec = VIDEO_FORMATS[fmtId];
+    const baseSpec = VIDEO_FORMATS[fmtId];
+    // No modo Preview Rápido 480p, reduz dimensões para 50% (números pares p/ H.264) e 20fps
+    const even = (n) => Math.max(2, Math.floor(n / 2) * 2);
+    const formatSpec = isDraft
+      ? {
+          ...baseSpec,
+          width: even(baseSpec.width * 0.5),
+          height: even(baseSpec.height * 0.5),
+          fps: 20,
+          safeTop: Math.round(baseSpec.safeTop * 0.5),
+          safeBottom: Math.round(baseSpec.safeBottom * 0.5)
+        }
+      : baseSpec;
+
     const fmtSlug = fmtId.replace(':', 'x');
     const sceneFiles = [];
 
@@ -248,7 +280,8 @@ async function renderVideoProject({
         durationSec: ps.durationSec,
         blueprint,
         workDir,
-        outSceneMp4
+        outSceneMp4,
+        isDraft
       });
 
       sceneFiles.push(outSceneMp4);
@@ -258,16 +291,18 @@ async function renderVideoProject({
       onProgress({
         percent: pct,
         stage: 'rendering',
-        message: `Renderizando ${fmtId} — Cena ${sIdx + 1}/${preparedScenes.length}...`
+        message: isDraft
+          ? `⚡ Preview 480p (${fmtId}) — Cena ${sIdx + 1}/${preparedScenes.length}...`
+          : `Renderizando ${fmtId} HD — Cena ${sIdx + 1}/${preparedScenes.length}...`
       });
     }
 
-    // Junção cinematográfica com xfade (ou concat direto quando 'cut' / 1 cena)
+    // Junção cinematográfica com xfade (no Draft usa concat direto para velocidade máxima)
     const rawMergedPath = path.join(workDir, `merged_${fmtSlug}.mp4`);
-    const finalMp4Name = `video_${fmtSlug}.mp4`;
+    const finalMp4Name = isDraft ? `preview_draft_${fmtSlug}.mp4` : `video_${fmtSlug}.mp4`;
     const finalMp4Path = path.join(outputDir, finalMp4Name);
 
-    const transitionStyle = blueprint.transition || 'fade';
+    const transitionStyle = isDraft ? 'cut' : (blueprint.transition || 'fade');
     const xfadeDur = 0.35;
     const segDurations = [];
     for (let si = 0; si < sceneFiles.length; si++) {
@@ -366,7 +401,7 @@ async function renderVideoProject({
     });
 
     // Extrai thumbnail do primeiro segundo
-    const thumbName = `thumb_${fmtSlug}.jpg`;
+    const thumbName = isDraft ? `thumb_draft_${fmtSlug}.jpg` : `thumb_${fmtSlug}.jpg`;
     const thumbPath = path.join(outputDir, thumbName);
     try {
       await runFfmpeg([
@@ -382,7 +417,9 @@ async function renderVideoProject({
     const stat = fs.statSync(finalMp4Path);
     renderedOutputs.push({
       format: fmtId,
-      name: formatSpec.name,
+      name: isDraft ? `⚡ Preview 480p (${fmtId})` : formatSpec.name,
+      isDraft,
+      quality: isDraft ? 'draft' : 'final',
       width: formatSpec.width,
       height: formatSpec.height,
       fileName: finalMp4Name,
@@ -391,7 +428,7 @@ async function renderVideoProject({
       thumbUrl: fs.existsSync(thumbPath) ? `/api/projects/${projectId}/files/${thumbName}` : null,
       sizeBytes: stat.size,
       sizeMb: Number((stat.size / (1024 * 1024)).toFixed(2)),
-      durationSec: totalDurationSec
+      durationSec: Number(mergedDuration.toFixed(2))
     });
   }
 

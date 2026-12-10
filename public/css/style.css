@@ -354,13 +354,58 @@ button:disabled { opacity: 0.55; cursor: wait; }
 .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
 .studio-finish-bar {
   display: grid;
-  grid-template-columns: 1fr 1fr auto;
+  grid-template-columns: repeat(3, 1fr);
   gap: 12px;
   margin-bottom: 12px;
   padding: 12px;
   border-radius: 10px;
   background: rgba(15, 23, 42, 0.55);
   border: 1px solid var(--border);
+}
+
+/* Versionamento Undo/Redo e Botões Render Draft/Final */
+.version-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.version-select {
+  width: auto !important;
+  max-width: 175px;
+  padding: 6px 10px !important;
+  font-size: 0.78rem !important;
+  border-radius: 8px !important;
+}
+
+.render-cta-row {
+  display: grid;
+  grid-template-columns: 0.92fr 1.08fr;
+  gap: 10px;
+}
+.btn-draft-lg {
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: 9px;
+  padding: 12px 14px;
+  font-family: var(--font-display);
+  font-size: 0.88rem;
+  font-weight: 700;
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+  cursor: pointer;
+  transition: all 0.16s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.btn-draft-lg:hover {
+  background: rgba(245, 158, 11, 0.24);
+  transform: translateY(-1px);
+}
+.output-tab.draft-tab {
+  border-color: rgba(245, 158, 11, 0.4);
+  color: #fbbf24;
 }
 .custom-music-row {
   display: flex;

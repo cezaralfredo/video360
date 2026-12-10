@@ -33,6 +33,10 @@ function saveProjects(projects) {
   fs.renameSync(tmpPath, STORE_PATH);
 }
 
+function cloneJson(obj) {
+  return JSON.parse(JSON.stringify(obj));
+}
+
 function createProjectRecord({ blueprint, sourceImageUrl = null, webhookUrl = null, social360PackageId = null, clientId = null }) {
   const id = `vid_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
   const now = new Date().toISOString();
@@ -42,6 +46,15 @@ function createProjectRecord({ blueprint, sourceImageUrl = null, webhookUrl = nu
     status: 'draft', // draft | queued | rendering | completed | error
     progress: { percent: 0, stage: 'draft', message: 'Blueprint pronto para revisão ou renderização.' },
     blueprint,
+    blueprintHistory: [
+      {
+        version: 1,
+        label: 'Versão inicial',
+        savedAt: now,
+        blueprint: cloneJson(blueprint)
+      }
+    ],
+    historyCursor: 0,
     sourceImageUrl,
     webhookUrl,
     social360PackageId,
@@ -83,6 +96,100 @@ function updateProject(id, updater) {
   projects[idx] = updated;
   saveProjects(projects);
   return updated;
+}
+
+/**
+ * Registra uma nova versão no histórico de Undo/Redo do Blueprint (mantém até 20 versões).
+ */
+function appendBlueprintHistory(project, nextBlueprint, label = 'Edição no Blueprint') {
+  const now = new Date().toISOString();
+  let history = Array.isArray(project.blueprintHistory) ? [...project.blueprintHistory] : [];
+  let cursor = typeof project.historyCursor === 'number' ? project.historyCursor : (history.length - 1);
+
+  if (history.length === 0 && project.blueprint) {
+    history.push({
+      version: 1,
+      label: 'Versão anterior',
+      savedAt: project.createdAt || now,
+      blueprint: cloneJson(project.blueprint)
+    });
+    cursor = 0;
+  }
+
+  // Se o usuário fez Undo e depois editou, descarta o ramo futuro (comportamento padrão de Undo/Redo)
+  if (cursor >= 0 && cursor < history.length - 1) {
+    history = history.slice(0, cursor + 1);
+  }
+
+  const nextVer = (history[history.length - 1]?.version || 0) + 1;
+  history.push({
+    version: nextVer,
+    label: String(label || 'Edição').slice(0, 64),
+    savedAt: now,
+    blueprint: cloneJson(nextBlueprint)
+  });
+
+  if (history.length > 20) {
+    history = history.slice(history.length - 20);
+  }
+
+  return {
+    blueprintHistory: history,
+    historyCursor: history.length - 1
+  };
+}
+
+function undoProjectBlueprint(projectId) {
+  const project = getProjectById(projectId);
+  if (!project) throw new Error('Projeto não encontrado.');
+  const history = Array.isArray(project.blueprintHistory) ? project.blueprintHistory : [];
+  const cursor = typeof project.historyCursor === 'number' ? project.historyCursor : (history.length - 1);
+  if (history.length <= 1 || cursor <= 0) {
+    throw new Error('Já está na primeira versão do Blueprint.');
+  }
+  const nextCursor = cursor - 1;
+  const snap = history[nextCursor];
+  return updateProject(projectId, p => ({
+    ...p,
+    title: snap.blueprint.projectTitle || p.title,
+    blueprint: cloneJson(snap.blueprint),
+    historyCursor: nextCursor
+  }));
+}
+
+function redoProjectBlueprint(projectId) {
+  const project = getProjectById(projectId);
+  if (!project) throw new Error('Projeto não encontrado.');
+  const history = Array.isArray(project.blueprintHistory) ? project.blueprintHistory : [];
+  const cursor = typeof project.historyCursor === 'number' ? project.historyCursor : (history.length - 1);
+  if (cursor >= history.length - 1) {
+    throw new Error('Já está na versão mais recente do Blueprint.');
+  }
+  const nextCursor = cursor + 1;
+  const snap = history[nextCursor];
+  return updateProject(projectId, p => ({
+    ...p,
+    title: snap.blueprint.projectTitle || p.title,
+    blueprint: cloneJson(snap.blueprint),
+    historyCursor: nextCursor
+  }));
+}
+
+function restoreProjectVersion(projectId, targetIndex) {
+  const project = getProjectById(projectId);
+  if (!project) throw new Error('Projeto não encontrado.');
+  const history = Array.isArray(project.blueprintHistory) ? project.blueprintHistory : [];
+  const idx = Number(targetIndex);
+  if (Number.isNaN(idx) || idx < 0 || idx >= history.length) {
+    throw new Error('Versão solicitada não existe no histórico.');
+  }
+  const snap = history[idx];
+  return updateProject(projectId, p => ({
+    ...p,
+    title: snap.blueprint.projectTitle || p.title,
+    blueprint: cloneJson(snap.blueprint),
+    historyCursor: idx
+  }));
 }
 
 function deleteProject(id) {
@@ -207,29 +314,47 @@ async function processNextJob() {
 
     const sourceImagePath = options.sourceImagePath || await downloadSourceImageIfNeeded(project.sourceImageUrl, projDir);
 
+    const quality = options.quality === 'draft' ? 'draft' : 'final';
     const result = await renderVideoProject({
       projectId,
       blueprint: project.blueprint,
       outputDir: projDir,
       sourceImagePath,
       useAiVisuals: options.useAiVisuals !== false,
+      quality,
       onProgress: (prog) => {
         updateProject(projectId, p => ({ ...p, progress: prog }));
         emitProjectEvent(projectId, 'progress', prog);
       }
     });
 
-    const finished = updateProject(projectId, p => ({
-      ...p,
-      status: 'completed',
-      outputs: result.outputs,
-      totalDurationSec: result.totalDurationSec,
-      progress: { percent: 100, stage: 'completed', message: 'Renderização concluída com sucesso!' },
-      error: null
-    }));
+    const finished = updateProject(projectId, p => {
+      let nextOutputs;
+      if (quality === 'draft') {
+        // Mantém MP4s finais já renderizados e coloca/atualiza o preview draft no início
+        const finals = (p.outputs || []).filter(o => !o.isDraft);
+        nextOutputs = [...result.outputs, ...finals];
+      } else {
+        nextOutputs = result.outputs;
+      }
+      return {
+        ...p,
+        status: 'completed',
+        outputs: nextOutputs,
+        totalDurationSec: result.totalDurationSec,
+        progress: {
+          percent: 100,
+          stage: 'completed',
+          message: quality === 'draft' ? '⚡ Preview Rápido 480p pronto!' : '🚀 Renderização HD 1080p concluída!'
+        },
+        error: null
+      };
+    });
 
-    emitProjectEvent(projectId, 'done', { project: finished });
-    await notifyCompletionWebhook(finished);
+    emitProjectEvent(projectId, 'done', { project: finished, quality });
+    if (quality === 'final') {
+      await notifyCompletionWebhook(finished);
+    }
   } catch (err) {
     console.error(`❌ [Render Worker] Erro no projeto ${projectId}:`, err.message);
     const failed = updateProject(projectId, p => ({
@@ -255,5 +380,9 @@ module.exports = {
   listProjects,
   updateProject,
   deleteProject,
-  enqueueRenderJob
+  enqueueRenderJob,
+  appendBlueprintHistory,
+  undoProjectBlueprint,
+  redoProjectBlueprint,
+  restoreProjectVersion
 };

@@ -334,6 +334,8 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
     ? raw.audio.musicMood
     : (validMoods.includes(fallbackMeta.musicMood) ? fallbackMeta.musicMood : 'corporate-modern');
 
+  const captionMode = (raw.captionMode === 'block' || fallbackMeta.captionMode === 'block') ? 'block' : 'karaoke';
+
   const rawScenes = Array.isArray(raw.scenes) ? raw.scenes : [];
   const scenes = rawScenes
     .filter(s => s && typeof s === 'object')
@@ -371,6 +373,7 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
     },
     formats,
     captionStyle,
+    captionMode,
     transition,
     pace: raw.pace || fallbackMeta.pace || 'dynamic',
     audio: {
@@ -679,6 +682,9 @@ Responda EXCLUSIVAMENTE em JSON no formato:
   else if (lower.includes('wipe')) { updated.transition = 'wipeleft'; changes.push('transição Wipe Editorial'); }
   else if (lower.includes('desliz') || lower.includes('slide')) { updated.transition = 'smoothleft'; changes.push('transição Deslize Suave'); }
   else if (lower.includes('dissolve')) { updated.transition = 'dissolve'; changes.push('transição Dissolve'); }
+
+  if (lower.includes('karaok') || lower.includes('palavra por palavra')) { updated.captionMode = 'karaoke'; changes.push('legenda Karaokê palavra-por-palavra'); }
+  else if (lower.includes('legenda em bloco') || lower.includes('bloco fixo')) { updated.captionMode = 'block'; changes.push('legenda em bloco clássico'); }
 
   // Remover cena específica (ex: "remova a cena 4")
   const rmMatch = lower.match(/(?:remov|exclu|cort|tir).*cena\s*(\d+)/);
