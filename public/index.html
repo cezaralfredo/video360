@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=1.6.3">
+  <link rel="stylesheet" href="/css/style.css?v=1.6.4">
 </head>
 <body>
   <!-- Tela de Login (ativa quando Proteção de Acesso estiver ligada) -->
@@ -275,11 +275,31 @@
               🎬 Criar Blueprint com Agente Diretor
             </button>
           </div>
+
+          <div id="direct-progress-banner" class="direct-progress-banner hidden">
+            <div class="direct-spinner"></div>
+            <div>
+              <strong id="direct-progress-title">🧠 Agente Diretor trabalhando no seu roteiro...</strong>
+              <p id="direct-progress-sub">Lendo briefing/links, estruturando cenas, ritmo e prompts visuais... (<span id="direct-timer">0s</span>)</p>
+            </div>
+          </div>
         </form>
       </section>
 
       <!-- VIEW 2: Estúdio do Projeto (Chat Diretor + Cenas + Player Multi-Formato) -->
       <section id="view-studio" class="studio-grid hidden">
+        <!-- Guia de Próximos Passos (visível enquanto o projeto está em rascunho) -->
+        <div id="studio-next-steps" class="next-steps-banner hidden">
+          <div class="next-steps-head">
+            <strong>✅ Blueprint criado com sucesso! Próximos passos:</strong>
+          </div>
+          <div class="next-steps-grid">
+            <div class="ns-item"><span>1</span> Revise as cenas à esquerda (ou peça mudanças no <strong>Chat Diretor</strong>)</div>
+            <div class="ns-item"><span>2</span> Opcional: envie foto/vídeo próprio na cena ou rode <strong>⚡ Auditar Gancho</strong></div>
+            <div class="ns-item"><span>3</span> Clique em <strong>⚡ Preview 480p</strong> ou <strong>🚀 Render Final HD</strong> à direita para gerar o MP4</div>
+          </div>
+        </div>
+
         <!-- Coluna Esquerda: Chat Diretor + Cenas -->
         <div class="studio-col">
           <div class="panel-card">
@@ -866,6 +886,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="/js/app.js?v=1.6.3"></script>
+  <script src="/js/app.js?v=1.6.4"></script>
 </body>
 </html>

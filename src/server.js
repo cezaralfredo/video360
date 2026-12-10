@@ -214,7 +214,7 @@ app.get('/api/health', (req, res) => {
   res.json({
     ok: ffmpeg.available,
     service: 'video360-studio',
-    version: '1.6.3',
+    version: '1.6.4',
     ffmpeg,
     capabilities: {
       directorLlm: activeLlm ? `${activeLlm.provider} (${activeLlm.model})` : 'native-structured',

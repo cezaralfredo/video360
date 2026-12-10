@@ -68,6 +68,58 @@ function cleanText(raw) {
 }
 
 /**
+ * Se o usuário colar uma ou mais URLs nas instruções do briefing (ex: uma página de serviço ou artigo),
+ * busca o HTML real da página e extrai o texto principal limpo para o Agente Diretor usar como roteiro fiel.
+ */
+async function extractContextFromUrlsInBrief(text) {
+  if (!text) return '';
+  const urls = [...new Set(String(text).match(/https?:\/\/[^\s"'<>]+/gi) || [])].slice(0, 2);
+  if (urls.length === 0) return '';
+
+  const extracted = [];
+  for (const rawUrl of urls) {
+    const url = rawUrl.replace(/[.,;!?)]+$/, '');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'Video360Studio/1.6 (+https://video360.anauedesign.com.br)' },
+        signal: controller.signal
+      });
+      if (!res.ok) continue;
+      const ctype = res.headers.get('content-type') || '';
+      if (!ctype.includes('text/html') && !ctype.includes('text/plain')) continue;
+      const html = await res.text();
+      const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const pageTitle = titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim() : '';
+      const stripped = html
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+        .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+        .replace(/<(header|footer|nav)[\s\S]*?<\/\1>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;/gi, "'")
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      if (stripped.length >= 60) {
+        extracted.push(`FONTE WEB (${url})${pageTitle ? ` — ${pageTitle}` : ''}:\n${stripped.slice(0, 4200)}`);
+        console.log(`🌐 [Agente Diretor] Conteúdo extraído de ${url} (${stripped.length} chars)`);
+      }
+    } catch (err) {
+      console.warn(`⚠️ [Agente Diretor] Não foi possível ler URL ${url}: ${err.message}`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return extracted.join('\n\n');
+}
+
+/**
  * Detecta o melhor provedor LLM disponível: opções diretas -> settings.json (UI) -> variáveis de ambiente.
  */
 function resolveLlmCredentials(options = {}) {
@@ -528,10 +580,16 @@ async function directVideoBlueprint(brief = {}, llmOptions = {}) {
   const minChars = Math.max(45, Math.round(targetWordsPerScene * 4.5));
   const maxChars = Math.max(95, Math.round(targetWordsPerScene * 7.2));
 
+  // Lê automaticamente conteúdo real caso o usuário cole URLs nas instruções ou script
+  const extractedWebContent = await extractContextFromUrlsInBrief(
+    `${brief.instruction || ''} ${brief.script || ''} ${brief.sourceUrl || ''}`
+  );
+
   const systemPrompt = `Você é um Diretor de Vídeo Sênior e Roteirista de Alta Retenção (Reels, TikTok, Shorts e LinkedIn/YouTube).
 Sua missão é transformar o briefing abaixo em um Video Blueprint JSON impecável, com ritmo cinematográfico, gancho irresistível nos primeiros 3 segundos e narração natural em Português do Brasil (pt-BR).
 
 REGRAS ESTRITAS:
+- Se houver "extractedWebContent" (texto extraído de URL fornecida pelo usuário), use EXCLUSIVAMENTE os fatos, serviços e diferenciais reais dessa página como base principal do roteiro!
 - DURAÇÃO TOTAL ALVO DO VÍDEO: aproximadamente ${targetDur} segundos (~${avgSceneSec}s por cena).
 - Crie exatamente ${sceneCount} cenas (Cena 1: hook forte; Cenas intermediárias: insights claros e concretos; Cena ${sceneCount}: CTA engajador).
 - Cada "headline" deve ser curta e impactante para leitura rápida na tela (máx 65 caracteres, sem markdown, frase completa).
@@ -562,6 +620,7 @@ REGRAS ESTRITAS:
   const userPrompt = JSON.stringify({
     title: brief.title || brief.article?.title || brief.topic || '',
     instruction: brief.instruction || brief.topic || '',
+    extractedWebContent: extractedWebContent || undefined,
     description: brief.description || brief.article?.description || '',
     keyPoints: brief.keyPoints || brief.article?.bulletPoints || [],
     script: brief.script || '',

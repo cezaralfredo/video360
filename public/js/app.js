@@ -327,6 +327,7 @@
       setSidebarNavActive('project');
       renderStudio();
       renderProjectsList();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       if (state.activeProject.status === 'queued' || state.activeProject.status === 'rendering') {
         subscribeToProjectEvents(state.activeProject.id);
       }
@@ -346,6 +347,13 @@
     const badge = $('st-status-badge');
     badge.className = `status-badge ${p.status}`;
     badge.textContent = p.status === 'completed' ? '✓ Renderizado' : (p.status === 'rendering' ? '⏳ Renderizando' : (p.status === 'queued' ? 'Na fila' : (p.status === 'error' ? '✕ Erro' : 'Rascunho')));
+
+    // Guia de Próximos Passos (visível enquanto ainda não renderizou nenhum MP4)
+    const nsBanner = $('studio-next-steps');
+    if (nsBanner) {
+      const hasOutputs = Array.isArray(p.outputs) && p.outputs.length > 0;
+      nsBanner.classList.toggle('hidden', hasOutputs || p.status === 'rendering' || p.status === 'queued');
+    }
 
     // Auditoria Jev (System 1)
     const jevBox = $('jev-audit-content');
@@ -859,6 +867,24 @@
     btn.disabled = true;
     btn.textContent = '🧠 Agente Diretor criando roteiro...';
 
+    const banner = $('direct-progress-banner');
+    const timerEl = $('direct-timer');
+    const subEl = $('direct-progress-sub');
+    let sec = 0;
+    let tick = null;
+    if (banner) {
+      banner.classList.remove('hidden');
+      const hasUrl = /https?:\/\//i.test($('in-instruction').value);
+      if (subEl) {
+        subEl.innerHTML = `${hasUrl ? '🌐 Lendo conteúdo da URL fornecida, ' : ''}estruturando cenas, ritmo e prompts visuais... (<span id="direct-timer">0s</span>)`;
+      }
+      tick = setInterval(() => {
+        sec++;
+        const t = $('direct-timer');
+        if (t) t.textContent = `${sec}s`;
+      }, 1000);
+    }
+
     const formats = Array.from(document.querySelectorAll('input[name="formats"]:checked')).map(el => el.value);
     if (formats.length === 0) formats.push('9:16');
 
@@ -885,12 +911,14 @@
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Falha ao criar Blueprint.');
 
-      showToast('🎬 Blueprint criado pelo Agente Diretor!', 'success');
+      showToast('🎬 Blueprint criado! Revise as cenas e clique em Preview ou Render Final.', 'success');
       await loadProjects();
       await openProject(data.project.id);
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
+      if (tick) clearInterval(tick);
+      if (banner) banner.classList.add('hidden');
       btn.disabled = false;
       btn.textContent = orig;
     }
