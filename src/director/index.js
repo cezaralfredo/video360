@@ -182,7 +182,7 @@ async function callDirectorLlm(systemPrompt, userPrompt, llmOptions = {}) {
         },
         body: JSON.stringify({
           model: model || 'claude-3-5-sonnet-latest',
-          max_tokens: 2400,
+          max_tokens: 4096,
           system: systemPrompt,
           messages: [{ role: 'user', content: userPrompt }]
         })
@@ -345,7 +345,12 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
     ? raw.audio.musicMood
     : (validMoods.includes(fallbackMeta.musicMood) ? fallbackMeta.musicMood : 'corporate-modern');
 
-  const captionMode = (raw.captionMode === 'block' || fallbackMeta.captionMode === 'block') ? 'block' : 'karaoke';
+  const validCaptionModes = ['karaoke', 'block', 'none'];
+  const captionMode = validCaptionModes.includes(raw.captionMode)
+    ? raw.captionMode
+    : (validCaptionModes.includes(fallbackMeta.captionMode) ? fallbackMeta.captionMode : 'karaoke');
+
+  const targetDurationSec = Math.max(10, Math.min(300, Number(raw.targetDurationSec || fallbackMeta.targetDurationSec) || 30));
 
   const rawScenes = Array.isArray(raw.scenes) ? raw.scenes : [];
   const scenes = rawScenes
@@ -353,7 +358,7 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
     .map((s, idx) => {
       const narration = cleanText(s.narration || s.speech || s.text || s.headline || '');
       const headline = cleanText(s.headline || s.caption || narration.slice(0, 62));
-      const estimatedDuration = Math.max(3, Math.min(12, Number(s.durationSec) || Math.ceil((narration.split(/\s+/).length / 2.5) + 0.8)));
+      const estimatedDuration = Math.max(3, Math.min(28, Number(s.durationSec) || Math.ceil((narration.split(/\s+/).length / 2.5) + 0.8)));
       return {
         id: idx + 1,
         role: s.role || (idx === 0 ? 'hook' : (idx === rawScenes.length - 1 ? 'cta' : 'insight')),
@@ -370,7 +375,7 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
       };
     })
     .filter(s => s.headline.length >= 3 && s.narration.length >= 6)
-    .slice(0, 8);
+    .slice(0, 15);
 
   return {
     version: '1.1',
@@ -385,6 +390,7 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
     formats,
     captionStyle,
     captionMode,
+    targetDurationSec,
     transition,
     pace: raw.pace || fallbackMeta.pace || 'dynamic',
     audio: {
@@ -509,14 +515,28 @@ function buildFallbackBlueprint(brief = {}) {
  * Agente Diretor: cria o Video Blueprint completo a partir de um briefing ou pacote do Social360.
  */
 async function directVideoBlueprint(brief = {}, llmOptions = {}) {
+  const targetDur = Math.max(10, Math.min(300, Number(brief.targetDurationSec) || 30));
+  const sceneCount = targetDur <= 18 ? 3
+    : (targetDur <= 35 ? 5
+      : (targetDur <= 55 ? 6
+        : (targetDur <= 80 ? 7
+          : (targetDur <= 110 ? 8
+            : (targetDur <= 160 ? 10
+              : (targetDur <= 220 ? 12 : 15))))));
+  const avgSceneSec = Number((targetDur / sceneCount).toFixed(1));
+  const targetWordsPerScene = Math.max(10, Math.round(avgSceneSec * 2.4));
+  const minChars = Math.max(45, Math.round(targetWordsPerScene * 4.5));
+  const maxChars = Math.max(95, Math.round(targetWordsPerScene * 7.2));
+
   const systemPrompt = `Você é um Diretor de Vídeo Sênior e Roteirista de Alta Retenção (Reels, TikTok, Shorts e LinkedIn/YouTube).
 Sua missão é transformar o briefing abaixo em um Video Blueprint JSON impecável, com ritmo cinematográfico, gancho irresistível nos primeiros 3 segundos e narração natural em Português do Brasil (pt-BR).
 
 REGRAS ESTRITAS:
-- Crie exatamente 5 cenas (Cena 1: hook forte; Cenas 2, 3 e 4: insights claros e concretos; Cena 5: CTA engajador).
+- DURAÇÃO TOTAL ALVO DO VÍDEO: aproximadamente ${targetDur} segundos (~${avgSceneSec}s por cena).
+- Crie exatamente ${sceneCount} cenas (Cena 1: hook forte; Cenas intermediárias: insights claros e concretos; Cena ${sceneCount}: CTA engajador).
 - Cada "headline" deve ser curta e impactante para leitura rápida na tela (máx 65 caracteres, sem markdown, frase completa).
-- Cada "narration" deve ser natural para locução em voz alta (1 a 2 frases fechadas, 90 a 180 caracteres, sem emojis e sem links).
-- Cada "visualQuery" deve ser em INGLÊS (4 a 8 palavras descrevendo uma cena física/cinematográfica para busca de B-Roll HD no Pexels ou geração por IA, sem texto na imagem).
+- Cada "narration" deve ser natural para locução em voz alta (~${targetWordsPerScene} palavras, entre ${minChars} e ${maxChars} caracteres, sem emojis e sem links) para que a soma das cenas fique próxima de ${targetDur} segundos.
+- Cada "visualQuery" deve ser em INGLÊS (4 a 8 palavras descrevendo uma cena física/cinematográfica para busca de B-Roll HD ou geração por IA, sem texto na imagem).
 - "cameraMotion" deve ser um entre: "zoom-in", "zoom-out", "pan-left", "pan-right".
 - Responda EXCLUSIVAMENTE com um objeto JSON válido seguindo o schema:
 {
@@ -524,7 +544,7 @@ REGRAS ESTRITAS:
   "formats": ["9:16"],
   "captionStyle": "hormozi-bold | editorial-clean | news-alert | luxury-gold | viral-hook",
   "pace": "fast | dynamic | calm",
-  "audio": { "speed": 1.05, "musicMood": "corporate-modern", "musicVolume": 0.14 },
+  "audio": { "speed": 1.05, "musicMood": "corporate-modern", "musicVolume": 0.16 },
   "scenes": [
     {
       "role": "hook | insight | cta",
@@ -533,7 +553,7 @@ REGRAS ESTRITAS:
       "narration": "Texto falado pela locução",
       "visualQuery": "cinematic english visual scene description",
       "cameraMotion": "zoom-in",
-      "durationSec": 5
+      "durationSec": ${avgSceneSec}
     }
   ],
   "directorNotes": "Explicação breve das escolhas criativas do diretor."
@@ -549,6 +569,9 @@ REGRAS ESTRITAS:
     brandHandle: brief.brandHandle || '@anauedesign',
     requestedFormats: brief.formats || ['9:16'],
     requestedCaptionStyle: brief.captionStyle || 'hormozi-bold',
+    requestedCaptionMode: brief.captionMode || 'karaoke',
+    targetDurationSec: targetDur,
+    targetScenesCount: sceneCount,
     goal: brief.goal || 'autoridade e retenção'
   }, null, 2);
 
@@ -694,7 +717,8 @@ Responda EXCLUSIVAMENTE em JSON no formato:
   else if (lower.includes('desliz') || lower.includes('slide')) { updated.transition = 'smoothleft'; changes.push('transição Deslize Suave'); }
   else if (lower.includes('dissolve')) { updated.transition = 'dissolve'; changes.push('transição Dissolve'); }
 
-  if (lower.includes('karaok') || lower.includes('palavra por palavra')) { updated.captionMode = 'karaoke'; changes.push('legenda Karaokê palavra-por-palavra'); }
+  if (lower.includes('sem legenda') || lower.includes('tirar legenda') || lower.includes('remover legenda')) { updated.captionMode = 'none'; changes.push('legendas desativadas (sem legenda)'); }
+  else if (lower.includes('karaok') || lower.includes('palavra por palavra')) { updated.captionMode = 'karaoke'; changes.push('legenda Karaokê palavra-por-palavra'); }
   else if (lower.includes('legenda em bloco') || lower.includes('bloco fixo')) { updated.captionMode = 'block'; changes.push('legenda em bloco clássico'); }
 
   // Remover cena específica (ex: "remova a cena 4")

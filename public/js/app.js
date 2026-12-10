@@ -874,6 +874,7 @@
           brandColors: state.selectedBrandColors || undefined,
           captionStyle: $('in-caption-style').value,
           captionMode: $('in-caption-mode')?.value || 'karaoke',
+          targetDurationSec: Math.max(10, Math.min(300, Number($('in-target-duration')?.value) || 30)),
           transition: $('in-transition')?.value || 'fade',
           musicMood: $('in-music-mood')?.value || 'corporate-modern',
           sfxEnabled: $('in-sfx-enabled') ? $('in-sfx-enabled').checked : true,
@@ -1283,6 +1284,23 @@
       showToast('Trilha MP3 removida.', 'info');
     }
   });
+
+  // Sincronização entre Preset de Duração e Campo Numérico Livre (10s a 300s)
+  if ($('in-target-duration-preset') && $('in-target-duration')) {
+    $('in-target-duration-preset').addEventListener('change', (e) => {
+      if (e.target.value !== 'custom') {
+        $('in-target-duration').value = e.target.value;
+      } else {
+        $('in-target-duration').focus();
+      }
+    });
+    $('in-target-duration').addEventListener('input', (e) => {
+      const val = String(e.target.value || '').trim();
+      const sel = $('in-target-duration-preset');
+      const hasOption = Array.from(sel.options).some(o => o.value === val);
+      sel.value = hasOption ? val : 'custom';
+    });
+  }
 
   // Sincronização de Clientes do Social360 no Novo Briefing
   $('btn-sync-social360-clients').addEventListener('click', () => loadSocial360Clients(true));

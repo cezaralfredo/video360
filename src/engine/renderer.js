@@ -82,11 +82,14 @@ async function renderSingleScene({
   });
   fs.writeFileSync(chromePath, chromeBuf);
 
-  // 2. Legendas sincronizadas no tempo (Karaokê palavra-por-palavra no Final HD, ou Bloco leve no Draft/Block)
-  const useKaraoke = !isDraft && blueprint.captionMode !== 'block';
-  const chunks = useKaraoke
-    ? splitNarrationIntoKaraokeSteps(scene.narration, durationSec)
-    : splitNarrationIntoCaptionChunks(scene.narration, durationSec);
+  // 2. Legendas sincronizadas no tempo (Karaokê no Final HD, Bloco leve no Draft/Block, ou Sem Legenda se 'none')
+  const noCaptions = blueprint.captionMode === 'none';
+  const useKaraoke = !noCaptions && !isDraft && blueprint.captionMode !== 'block';
+  const chunks = noCaptions
+    ? []
+    : (useKaraoke
+        ? splitNarrationIntoKaraokeSteps(scene.narration, durationSec)
+        : splitNarrationIntoCaptionChunks(scene.narration, durationSec));
 
   const chunkOverlays = [];
   for (let c = 0; c < chunks.length; c++) {

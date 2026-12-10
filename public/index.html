@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=1.6.2">
+  <link rel="stylesheet" href="/css/style.css?v=1.6.3">
 </head>
 <body>
   <!-- Tela de Login (ativa quando Proteção de Acesso estiver ligada) -->
@@ -137,7 +137,7 @@
             </div>
           </div>
 
-          <div class="grid-2">
+          <div class="grid-3">
             <div class="field-group">
               <label for="in-music-mood">🎵 Trilha Sonora (com Auto-Ducking)</label>
               <select id="in-music-mood">
@@ -151,9 +151,28 @@
             <div class="field-group">
               <label for="in-caption-mode">🗣️ Modo de Legenda</label>
               <select id="in-caption-mode">
-                <option value="karaoke" selected>🎤 Karaokê Palavra-por-Palavra (Estilo Captions / OpusClip)</option>
+                <option value="karaoke" selected>🎤 Karaokê Palavra-por-Palavra</option>
                 <option value="block">💬 Blocos Clássicos</option>
+                <option value="none">🚫 Sem Legenda</option>
               </select>
+            </div>
+            <div class="field-group">
+              <label for="in-target-duration">⏱️ Duração Alvo (10s a 300s · máx. 5 min)</label>
+              <div class="duration-input-row">
+                <select id="in-target-duration-preset" title="Atalhos de duração">
+                  <option value="15">⚡ 15s</option>
+                  <option value="30" selected>📱 30s</option>
+                  <option value="45">🎯 45s</option>
+                  <option value="60">🎬 60s</option>
+                  <option value="90">📺 90s</option>
+                  <option value="120">🎥 2 min</option>
+                  <option value="180">🎞️ 3 min</option>
+                  <option value="300">📽️ 5 min (Máx.)</option>
+                  <option value="custom">✏️ Livre</option>
+                </select>
+                <input type="number" id="in-target-duration" min="10" max="300" step="1" value="30" title="Digite a duração desejada em segundos (mín. 10s, máx. 300s)">
+                <span class="duration-unit">seg</span>
+              </div>
             </div>
           </div>
 
@@ -336,6 +355,7 @@
                 <select id="st-caption-mode">
                   <option value="karaoke">🎤 Karaokê</option>
                   <option value="block">💬 Blocos</option>
+                  <option value="none">🚫 Sem Legenda</option>
                 </select>
               </div>
             </div>
@@ -846,6 +866,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="/js/app.js?v=1.6.2"></script>
+  <script src="/js/app.js?v=1.6.3"></script>
 </body>
 </html>
