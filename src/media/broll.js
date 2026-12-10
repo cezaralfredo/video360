@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const sharp = require('sharp');
+const { loadSettings } = require('../config/settingsStore');
 
 /**
  * Buscador de Mídia por Cena (B-Roll HD + Imagens IA + Fallback Estúdio Branded)
@@ -96,11 +97,12 @@ async function createBrandedBackdropImage(destPath, colors = ['#0052FF', '#0A0E1
  * Resolve e baixa/gera a mídia visual de uma cena específica.
  */
 async function resolveSceneVisual(scene, workDir, options = {}) {
+  const savedMedia = loadSettings().media || {};
   const {
     brandColors = ['#0052FF', '#0A0E17', '#00D2FF'],
     sourceImagePath = null,
-    useAiVisuals = true,
-    pexelsApiKey = process.env.PEXELS_API_KEY
+    useAiVisuals = savedMedia.useAiVisuals !== false,
+    pexelsApiKey = savedMedia.pexelsApiKey || process.env.PEXELS_API_KEY
   } = options;
 
   const idx = scene.id || 1;

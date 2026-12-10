@@ -8,8 +8,11 @@ const {
   CAPTION_STYLES,
   directVideoBlueprint,
   reviseVideoBlueprint,
-  sanitizeBlueprint
+  sanitizeBlueprint,
+  resolveLlmCredentials,
+  testDirectorLlmConnection
 } = require('./director');
+const { loadSettings, getMaskedSettings, saveSettings, isMaskedValue } = require('./config/settingsStore');
 const { checkFfmpegAvailable } = require('./engine/ffmpeg');
 const {
   OUTPUT_DIR,
@@ -37,7 +40,9 @@ app.use(express.static(path.join(__dirname, '..', 'public')));
  * Chamadas da própria interface Web (mesma origem) passam normalmente.
  */
 function requireApiKeyIfExternal(req, res, next) {
-  if (!API_KEY || API_KEY === 'troque-por-uma-chave-forte-aqui') return next();
+  const savedKey = (loadSettings().integration?.apiKey || '').trim();
+  const activeKey = savedKey || API_KEY;
+  if (!activeKey || activeKey === 'troque-por-uma-chave-forte-aqui') return next();
   const origin = req.headers.origin || '';
   const host = req.get('host') || '';
   const referer = req.headers.referer || '';
@@ -48,35 +53,88 @@ function requireApiKeyIfExternal(req, res, next) {
     ((req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim()) ||
     (req.query.apiKey || '').trim();
 
-  if (headerKey === API_KEY) return next();
+  if (headerKey === activeKey) return next();
   return res.status(401).json({ error: 'API Key inválida ou ausente (envie header X-API-Key).' });
 }
 
 // ---------------------------------------------------------------------------
-// 1. HEALTH & METADADOS
+// 1. HEALTH, METADADOS & CONFIGURAÇÕES (LLMs, MÍDIA, VOZ & MCP)
 // ---------------------------------------------------------------------------
 app.get('/api/health', (req, res) => {
   const ffmpeg = checkFfmpegAvailable();
-  const llmConfigured = Boolean(
-    process.env.GEMINI_API_KEY ||
-    process.env.OPENAI_API_KEY ||
-    process.env.OPENROUTER_API_KEY ||
-    process.env.GROQ_API_KEY ||
-    process.env.DEEPSEEK_API_KEY ||
-    process.env.ANTHROPIC_API_KEY
-  );
+  const activeLlm = resolveLlmCredentials();
+  const saved = loadSettings();
   res.json({
     ok: ffmpeg.available,
     service: 'video360-studio',
-    version: '1.0.0',
+    version: '1.1.0',
     ffmpeg,
     capabilities: {
-      directorLlm: llmConfigured ? 'ai-llm' : 'native-structured',
-      pexelsBroll: Boolean(process.env.PEXELS_API_KEY),
-      premiumTts: Boolean(process.env.ELEVENLABS_API_KEY || process.env.OPENAI_API_KEY),
+      directorLlm: activeLlm ? `${activeLlm.provider} (${activeLlm.model})` : 'native-structured',
+      directorLlmActive: Boolean(activeLlm),
+      pexelsBroll: Boolean(saved.media?.pexelsApiKey || process.env.PEXELS_API_KEY),
+      premiumTts: Boolean(saved.tts?.elevenLabsApiKey || saved.tts?.openaiApiKey || process.env.ELEVENLABS_API_KEY || process.env.OPENAI_API_KEY),
       mcpEndpoint: '/mcp'
     }
   });
+});
+
+app.get('/api/settings', requireApiKeyIfExternal, (req, res) => {
+  res.json({ ok: true, settings: getMaskedSettings() });
+});
+
+app.post('/api/settings', requireApiKeyIfExternal, (req, res) => {
+  try {
+    saveSettings(req.body || {});
+    res.json({
+      ok: true,
+      settings: getMaskedSettings(),
+      message: 'Configurações de LLMs, Mídia e Voz salvas com sucesso!'
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/settings/test-llm', requireApiKeyIfExternal, async (req, res) => {
+  try {
+    const saved = loadSettings().llm || {};
+    const { provider, model, apiKey, baseUrl } = req.body || {};
+    const realKey = (!apiKey || isMaskedValue(apiKey)) ? saved.apiKey : String(apiKey).trim();
+    const result = await testDirectorLlmConnection({
+      provider: provider || saved.provider || 'auto',
+      model: model !== undefined ? String(model).trim() : saved.model,
+      apiKey: realKey,
+      baseUrl: baseUrl !== undefined ? String(baseUrl).trim() : saved.baseUrl
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/settings/test-pexels', requireApiKeyIfExternal, async (req, res) => {
+  try {
+    const savedKey = loadSettings().media?.pexelsApiKey || process.env.PEXELS_API_KEY || '';
+    const incoming = req.body?.pexelsApiKey;
+    const realKey = (!incoming || isMaskedValue(incoming)) ? savedKey : String(incoming).trim();
+    if (!realKey) {
+      return res.json({ ok: false, error: 'Informe sua Pexels API Key (gratuita em pexels.com/api) para testar.' });
+    }
+    const r = await fetch('https://api.pexels.com/videos/search?query=technology&per_page=1', {
+      headers: { 'Authorization': realKey }
+    });
+    const data = await r.json().catch(() => null);
+    if (r.ok && data) {
+      return res.json({
+        ok: true,
+        message: `Pexels B-Roll HD conectado! (${data.total_results || 0} vídeos disponíveis para busca)`
+      });
+    }
+    return res.json({ ok: false, error: `Pexels retornou HTTP ${r.status}: ${data?.error || 'Chave inválida'}` });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
 });
 
 app.get('/api/config/options', (req, res) => {

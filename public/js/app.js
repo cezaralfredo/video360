@@ -26,7 +26,10 @@
       const data = await res.json();
       const pill = $('health-pill');
       if (data.ok) {
-        pill.textContent = `● Motor Online · Diretor: ${data.capabilities.directorLlm === 'ai-llm' ? 'LLM Ativo' : 'Nativo'}`;
+        const llmLabel = data.capabilities.directorLlmActive
+          ? `Diretor IA: ${data.capabilities.directorLlm}`
+          : 'Diretor: Nativo (Configure LLM em ⚙️)';
+        pill.textContent = `● Motor Online · ${llmLabel}`;
       } else {
         pill.textContent = '● FFmpeg indisponível';
         pill.style.color = '#f87171';
@@ -76,7 +79,42 @@
     state.activeProject = null;
     $('view-create').classList.remove('hidden');
     $('view-studio').classList.add('hidden');
+    $('view-settings').classList.add('hidden');
     renderProjectsList();
+  }
+
+  async function showSettingsView() {
+    if (state.eventSource) { state.eventSource.close(); state.eventSource = null; }
+    $('view-create').classList.add('hidden');
+    $('view-studio').classList.add('hidden');
+    $('view-settings').classList.remove('hidden');
+    $('cfg-mcp-endpoint-url').textContent = `${window.location.origin}/mcp`;
+
+    try {
+      const res = await fetch('/api/settings');
+      const data = await res.json();
+      if (data.ok && data.settings) {
+        const s = data.settings;
+        $('cfg-llm-provider').value = s.llm?.provider || 'auto';
+        $('cfg-llm-model').value = s.llm?.model || '';
+        $('cfg-llm-apikey').value = s.llm?.apiKey || '';
+        $('cfg-llm-baseurl').value = s.llm?.baseUrl || '';
+
+        $('cfg-pexels-key').value = s.media?.pexelsApiKey || '';
+        $('cfg-use-ai-visuals').checked = s.media?.useAiVisuals !== false;
+
+        $('cfg-tts-provider').value = s.tts?.provider || 'auto';
+        $('cfg-tts-openai-key').value = s.tts?.openaiApiKey || '';
+        $('cfg-tts-openai-voice').value = s.tts?.openaiVoice || 'onyx';
+        $('cfg-tts-eleven-key').value = s.tts?.elevenLabsApiKey || '';
+        $('cfg-tts-eleven-voice').value = s.tts?.elevenLabsVoiceId || '';
+
+        $('cfg-social360-url').value = s.integration?.social360Url || 'https://social360.anauedesign.com.br';
+        $('cfg-api-key').value = s.integration?.apiKey || '';
+      }
+    } catch (err) {
+      showToast(`Erro ao carregar configurações: ${err.message}`, 'error');
+    }
   }
 
   async function openProject(id) {
@@ -86,6 +124,7 @@
       if (!res.ok) throw new Error(data.error || 'Projeto não encontrado.');
       state.activeProject = data.project;
       $('view-create').classList.add('hidden');
+      $('view-settings').classList.add('hidden');
       $('view-studio').classList.remove('hidden');
       renderStudio();
       renderProjectsList();
@@ -213,7 +252,144 @@
 
   // Event Listeners
   $('btn-new-project').addEventListener('click', showCreateView);
+  $('btn-open-settings').addEventListener('click', showSettingsView);
+  $('btn-settings-back').addEventListener('click', () => {
+    if (state.activeProject) {
+      $('view-settings').classList.add('hidden');
+      $('view-studio').classList.remove('hidden');
+    } else {
+      showCreateView();
+    }
+  });
   $('btn-refresh-list').addEventListener('click', loadProjects);
+
+  // Botões olho (mostrar/ocultar API Keys)
+  document.querySelectorAll('.btn-eye').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const input = $(btn.getAttribute('data-target'));
+      if (!input) return;
+      input.type = input.type === 'password' ? 'text' : 'password';
+    });
+  });
+
+  // Copiar Endpoint MCP
+  $('btn-copy-mcp-url').addEventListener('click', async () => {
+    const url = $('cfg-mcp-endpoint-url').textContent;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast('🔗 Endpoint MCP copiado!', 'success');
+    } catch {
+      showToast(url, 'info');
+    }
+  });
+
+  // Salvar Configurações
+  $('form-settings').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('btn-save-settings');
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Salvando...';
+
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          llm: {
+            provider: $('cfg-llm-provider').value,
+            model: $('cfg-llm-model').value.trim(),
+            apiKey: $('cfg-llm-apikey').value.trim(),
+            baseUrl: $('cfg-llm-baseurl').value.trim()
+          },
+          media: {
+            pexelsApiKey: $('cfg-pexels-key').value.trim(),
+            useAiVisuals: $('cfg-use-ai-visuals').checked
+          },
+          tts: {
+            provider: $('cfg-tts-provider').value,
+            openaiApiKey: $('cfg-tts-openai-key').value.trim(),
+            openaiVoice: $('cfg-tts-openai-voice').value,
+            elevenLabsApiKey: $('cfg-tts-eleven-key').value.trim(),
+            elevenLabsVoiceId: $('cfg-tts-eleven-voice').value.trim()
+          },
+          integration: {
+            social360Url: $('cfg-social360-url').value.trim(),
+            apiKey: $('cfg-api-key').value.trim()
+          }
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Falha ao salvar configurações.');
+      showToast(`✓ ${data.message}`, 'success');
+      await loadHealth();
+      await showSettingsView();
+    } catch (err) {
+      showToast(`✕ ${err.message}`, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  });
+
+  // Testar Conexão LLM ao vivo
+  $('btn-test-llm').addEventListener('click', async () => {
+    const fb = $('llm-test-feedback');
+    fb.className = 'test-feedback loading';
+    fb.textContent = '⏳ Enviando ping para o motor LLM configurado...';
+    try {
+      const res = await fetch('/api/settings/test-llm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: $('cfg-llm-provider').value,
+          model: $('cfg-llm-model').value.trim(),
+          apiKey: $('cfg-llm-apikey').value.trim(),
+          baseUrl: $('cfg-llm-baseurl').value.trim()
+        })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        fb.className = 'test-feedback success';
+        fb.textContent = `✓ ${data.message}`;
+        showToast(data.message, 'success');
+      } else {
+        fb.className = 'test-feedback error';
+        fb.textContent = `✕ ${data.error}`;
+        showToast(data.error, 'error');
+      }
+    } catch (err) {
+      fb.className = 'test-feedback error';
+      fb.textContent = `✕ Erro de rede: ${err.message}`;
+    }
+  });
+
+  // Testar Pexels B-Roll ao vivo
+  $('btn-test-pexels').addEventListener('click', async () => {
+    const fb = $('pexels-test-feedback');
+    fb.className = 'test-feedback loading';
+    fb.textContent = '⏳ Testando chave da Pexels Video API...';
+    try {
+      const res = await fetch('/api/settings/test-pexels', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pexelsApiKey: $('cfg-pexels-key').value.trim() })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        fb.className = 'test-feedback success';
+        fb.textContent = `✓ ${data.message}`;
+        showToast(data.message, 'success');
+      } else {
+        fb.className = 'test-feedback error';
+        fb.textContent = `✕ ${data.error}`;
+        showToast(data.error, 'error');
+      }
+    } catch (err) {
+      fb.className = 'test-feedback error';
+      fb.textContent = `✕ Erro: ${err.message}`;
+    }
+  });
 
   $('form-direct-video').addEventListener('submit', async (e) => {
     e.preventDefault();

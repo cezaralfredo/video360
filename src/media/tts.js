@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { runFfmpeg, probeDuration } = require('../engine/ffmpeg');
+const { loadSettings } = require('../config/settingsStore');
 
 /**
  * Motor TTS Neural Multi-Provedor (pt-BR)
@@ -93,14 +94,19 @@ async function synthesizeGoogleFree(text) {
  * Gera narração em MP3 normalizado (48kHz stereo) e retorna caminho + duração exata.
  */
 async function generateSceneVoiceover(text, outMp3Path, options = {}) {
-  const {
-    voiceProvider = 'auto',
-    voice = 'pt-BR',
-    speed = 1.0,
-    fallbackDurationSec = 4.5,
-    openaiApiKey = process.env.OPENAI_API_KEY,
-    elevenLabsApiKey = process.env.ELEVENLABS_API_KEY
-  } = options;
+  const saved = loadSettings();
+  const savedTts = saved.tts || {};
+  const savedOpenAiFallback = saved.llm?.provider === 'openai' ? saved.llm?.apiKey : '';
+
+  const voiceProvider = (options.voiceProvider && options.voiceProvider !== 'auto')
+    ? options.voiceProvider
+    : (savedTts.provider || 'auto');
+  const voice = options.voice && options.voice !== 'pt-BR' ? options.voice : (savedTts.openaiVoice || 'onyx');
+  const elevenVoiceId = options.elevenLabsVoiceId || savedTts.elevenLabsVoiceId || process.env.ELEVENLABS_VOICE_ID;
+  const speed = options.speed || 1.0;
+  const fallbackDurationSec = options.fallbackDurationSec || 4.5;
+  const openaiApiKey = options.openaiApiKey || savedTts.openaiApiKey || savedOpenAiFallback || process.env.OPENAI_API_KEY;
+  const elevenLabsApiKey = options.elevenLabsApiKey || savedTts.elevenLabsApiKey || process.env.ELEVENLABS_API_KEY;
 
   const cleanText = String(text || '').replace(/[*#_~`]/g, '').trim();
   const rawPath = outMp3Path.replace(/\.mp3$/i, '_raw.mp3');
@@ -111,7 +117,7 @@ async function generateSceneVoiceover(text, outMp3Path, options = {}) {
     // 1. ElevenLabs
     if (!buffer && (voiceProvider === 'elevenlabs' || (voiceProvider === 'auto' && elevenLabsApiKey)) && elevenLabsApiKey) {
       try {
-        buffer = await synthesizeElevenLabs(cleanText, voice, elevenLabsApiKey);
+        buffer = await synthesizeElevenLabs(cleanText, elevenVoiceId, elevenLabsApiKey);
         providerUsed = 'elevenlabs';
       } catch (err) {
         console.warn(`⚠️ [TTS] ElevenLabs falhou (${err.message}). Tentando próximo motor...`);

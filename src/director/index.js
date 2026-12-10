@@ -1,3 +1,5 @@
+const { loadSettings } = require('../config/settingsStore');
+
 /**
  * Agente Diretor de Vídeo IA (Video360 Studio)
  * Transforma briefings, artigos do Social360 ou instruções em linguagem natural
@@ -65,32 +67,64 @@ function cleanText(raw) {
 }
 
 /**
- * Detecta o melhor provedor LLM disponível a partir de opções ou variáveis de ambiente.
+ * Detecta o melhor provedor LLM disponível: opções diretas -> settings.json (UI) -> variáveis de ambiente.
  */
 function resolveLlmCredentials(options = {}) {
-  const provider = (options.provider || 'auto').toLowerCase();
-  const explicitKey = (options.apiKey || '').trim();
+  const saved = loadSettings().llm || {};
+  const provider = (options.provider || saved.provider || 'auto').toLowerCase();
+  const explicitKey = (options.apiKey || saved.apiKey || '').trim();
+  const explicitModel = (options.model || saved.model || '').trim();
+  const explicitBaseUrl = (options.baseUrl || saved.baseUrl || '').trim();
 
-  if (provider !== 'auto' && provider !== 'none' && explicitKey) {
-    return { provider, apiKey: explicitKey, model: options.model || null };
+  if (provider === 'none') return null;
+
+  if (provider === 'ollama') {
+    return {
+      provider: 'ollama',
+      apiKey: explicitKey || 'ollama',
+      model: explicitModel || 'llama3.2',
+      baseUrl: explicitBaseUrl || process.env.OLLAMA_BASE_URL || 'http://host.docker.internal:11434'
+    };
+  }
+
+  const defaultModels = {
+    gemini: 'gemini-2.0-flash',
+    openai: 'gpt-4o-mini',
+    openrouter: 'openai/gpt-4o-mini',
+    groq: 'llama-3.3-70b-versatile',
+    deepseek: 'deepseek-chat',
+    anthropic: 'claude-3-5-sonnet-latest'
+  };
+
+  if (provider !== 'auto' && explicitKey) {
+    return { provider, apiKey: explicitKey, model: explicitModel || defaultModels[provider] || 'gpt-4o-mini', baseUrl: explicitBaseUrl };
+  }
+
+  // Se provider === 'auto' e existe uma apiKey salva na UI, tenta detectar o provedor pelo prefixo da chave
+  if (provider === 'auto' && explicitKey) {
+    if (explicitKey.startsWith('AIza')) return { provider: 'gemini', apiKey: explicitKey, model: explicitModel || defaultModels.gemini };
+    if (explicitKey.startsWith('sk-or-')) return { provider: 'openrouter', apiKey: explicitKey, model: explicitModel || defaultModels.openrouter };
+    if (explicitKey.startsWith('sk-ant-')) return { provider: 'anthropic', apiKey: explicitKey, model: explicitModel || defaultModels.anthropic };
+    if (explicitKey.startsWith('gsk_')) return { provider: 'groq', apiKey: explicitKey, model: explicitModel || defaultModels.groq };
+    if (explicitKey.startsWith('sk-')) return { provider: 'openai', apiKey: explicitKey, model: explicitModel || defaultModels.openai };
   }
 
   const envMap = [
-    { provider: 'gemini', key: process.env.GEMINI_API_KEY, model: 'gemini-2.0-flash' },
-    { provider: 'openai', key: process.env.OPENAI_API_KEY, model: 'gpt-4o-mini' },
-    { provider: 'openrouter', key: process.env.OPENROUTER_API_KEY, model: 'openai/gpt-4o-mini' },
-    { provider: 'groq', key: process.env.GROQ_API_KEY, model: 'llama-3.3-70b-versatile' },
-    { provider: 'deepseek', key: process.env.DEEPSEEK_API_KEY, model: 'deepseek-chat' },
-    { provider: 'anthropic', key: process.env.ANTHROPIC_API_KEY, model: 'claude-3-5-sonnet-latest' }
+    { provider: 'gemini', key: process.env.GEMINI_API_KEY, model: defaultModels.gemini },
+    { provider: 'openai', key: process.env.OPENAI_API_KEY, model: defaultModels.openai },
+    { provider: 'openrouter', key: process.env.OPENROUTER_API_KEY, model: defaultModels.openrouter },
+    { provider: 'groq', key: process.env.GROQ_API_KEY, model: defaultModels.groq },
+    { provider: 'deepseek', key: process.env.DEEPSEEK_API_KEY, model: defaultModels.deepseek },
+    { provider: 'anthropic', key: process.env.ANTHROPIC_API_KEY, model: defaultModels.anthropic }
   ];
 
-  if (provider !== 'auto' && provider !== 'none') {
+  if (provider !== 'auto') {
     const match = envMap.find(e => e.provider === provider && e.key);
-    if (match) return { provider: match.provider, apiKey: match.key.trim(), model: options.model || match.model };
+    if (match) return { provider: match.provider, apiKey: match.key.trim(), model: explicitModel || match.model, baseUrl: explicitBaseUrl };
   }
 
   const first = envMap.find(e => e.key && e.key.trim().length > 8);
-  if (first) return { provider: first.provider, apiKey: first.key.trim(), model: options.model || first.model };
+  if (first) return { provider: first.provider, apiKey: first.key.trim(), model: explicitModel || first.model, baseUrl: explicitBaseUrl };
 
   return null;
 }
@@ -102,7 +136,7 @@ async function callDirectorLlm(systemPrompt, userPrompt, llmOptions = {}) {
   const creds = resolveLlmCredentials(llmOptions);
   if (!creds) return null;
 
-  const { provider, apiKey, model } = creds;
+  const { provider, apiKey, model, baseUrl } = creds;
 
   try {
     let rawText = '';
@@ -140,15 +174,32 @@ async function callDirectorLlm(systemPrompt, userPrompt, llmOptions = {}) {
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error?.message || `Anthropic HTTP ${res.status}`);
       rawText = data?.content?.[0]?.text || '';
+    } else if (provider === 'ollama') {
+      const cleanBase = (baseUrl || 'http://host.docker.internal:11434').replace(/\/+$/, '');
+      const res = await fetch(`${cleanBase}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: model || 'llama3.2',
+          stream: false,
+          format: 'json',
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt }
+          ]
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || `Ollama HTTP ${res.status}`);
+      rawText = data?.message?.content || '';
     } else {
-      // OpenAI-compatible: openai, openrouter, groq, deepseek
       const endpoints = {
         openai: 'https://api.openai.com/v1/chat/completions',
         openrouter: 'https://openrouter.ai/api/v1/chat/completions',
         groq: 'https://api.groq.com/openai/v1/chat/completions',
         deepseek: 'https://api.deepseek.com/chat/completions'
       };
-      const url = endpoints[provider] || endpoints.openai;
+      const url = baseUrl ? `${baseUrl.replace(/\/+$/, '')}/chat/completions` : (endpoints[provider] || endpoints.openai);
       const res = await fetch(url, {
         method: 'POST',
         headers: {
@@ -174,8 +225,45 @@ async function callDirectorLlm(systemPrompt, userPrompt, llmOptions = {}) {
     if (!jsonMatch) throw new Error('Resposta do Diretor IA sem JSON válido.');
     return { parsed: JSON.parse(jsonMatch[0]), engine: `${provider}/${model}` };
   } catch (err) {
+    if (llmOptions.throwOnError) throw err;
     console.warn(`⚠️ [Agente Diretor] Falha ao consultar ${provider}: ${err.message}. Usando direção estruturada nativa.`);
     return null;
+  }
+}
+
+/**
+ * Testa a conexão ao vivo com o provedor LLM configurado.
+ */
+async function testDirectorLlmConnection(llmOptions = {}) {
+  const creds = resolveLlmCredentials(llmOptions);
+  if (!creds) {
+    return {
+      ok: false,
+      error: 'Nenhuma API Key configurada para este provedor. Cole sua chave ou escolha "Motor Nativo (Sem IA)".'
+    };
+  }
+  try {
+    const start = Date.now();
+    const res = await callDirectorLlm(
+      'Responda apenas com JSON {"status":"ok","message":"pong"}',
+      'Teste de conexão do Agente Diretor Video360.',
+      { ...creds, throwOnError: true }
+    );
+    const ms = Date.now() - start;
+    return {
+      ok: true,
+      provider: creds.provider,
+      model: creds.model,
+      latencyMs: ms,
+      message: `Conectado com sucesso em ${creds.provider.toUpperCase()} (${creds.model}) — latência ${ms}ms!`
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      provider: creds.provider,
+      model: creds.model,
+      error: `Falha ao conectar em ${creds.provider.toUpperCase()} (${creds.model}): ${err.message}`
+    };
   }
 }
 
@@ -521,5 +609,7 @@ module.exports = {
   CAMERA_MOTIONS,
   directVideoBlueprint,
   reviseVideoBlueprint,
-  sanitizeBlueprint
+  sanitizeBlueprint,
+  resolveLlmCredentials,
+  testDirectorLlmConnection
 };

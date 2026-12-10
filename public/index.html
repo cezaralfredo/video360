@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/style.css?v=1.1.0">
 </head>
 <body>
   <header class="topbar">
@@ -20,6 +20,7 @@
     </div>
     <div class="topbar-actions">
       <span id="health-pill" class="status-pill">Verificando motor...</span>
+      <button id="btn-open-settings" class="btn-ghost-sm">⚙️ Configurações &amp; LLMs</button>
       <button id="btn-new-project" class="btn-primary-sm">+ Novo Vídeo</button>
     </div>
   </header>
@@ -197,10 +198,169 @@
           </div>
         </div>
       </section>
+      <!-- VIEW 3: Configurações de LLMs, B-Roll, Voz & MCP (Estilo Social360) -->
+      <section id="view-settings" class="hidden">
+        <form id="form-settings" class="settings-stack">
+
+          <!-- Card 1: Motor de IA do Agente Diretor (LLM) -->
+          <div class="panel-card">
+            <div class="panel-header compact">
+              <div>
+                <h2>🧠 Motor de IA do Agente Diretor (LLM)</h2>
+                <p>Configure o provedor de inteligência artificial que escreve os roteiros, gera o Blueprint JSON e responde no Chat Copiloto de edição.</p>
+              </div>
+              <button type="button" id="btn-test-llm" class="btn-ghost-sm">⚡ Testar Conexão IA</button>
+            </div>
+
+            <div class="grid-2" style="margin-bottom: 16px;">
+              <div class="field-group">
+                <label for="cfg-llm-provider">Provedor LLM</label>
+                <select id="cfg-llm-provider">
+                  <option value="auto">✨ Automático (Detecta pela chave ou .env)</option>
+                  <option value="gemini">⚡ Google Gemini (Flash / Pro)</option>
+                  <option value="openai">🧠 OpenAI (GPT-4o Mini / GPT-4o)</option>
+                  <option value="openrouter">🌐 OpenRouter (Universal)</option>
+                  <option value="anthropic">🏛️ Anthropic Claude (Sonnet)</option>
+                  <option value="groq">🚀 Groq (LLaMA 3.3 Turbo)</option>
+                  <option value="deepseek">🔬 DeepSeek (V3 Chat)</option>
+                  <option value="ollama">🖥️ Ollama (Local / Privado)</option>
+                  <option value="none">⚙️ Motor Estruturado Nativo (Sem IA)</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="cfg-llm-model">Modelo Específico (Opcional)</label>
+                <input type="text" id="cfg-llm-model" placeholder="Ex: gemini-2.0-flash, gpt-4o-mini, openai/gpt-4o-mini...">
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="field-group">
+                <label for="cfg-llm-apikey">API Key do Provedor</label>
+                <div class="secret-input-wrap">
+                  <input type="password" id="cfg-llm-apikey" placeholder="Cole sua API Key (AIza..., sk-..., sk-or-..., gsk_...)">
+                  <button type="button" class="btn-eye" data-target="cfg-llm-apikey" title="Mostrar/Ocultar chave">👁️</button>
+                </div>
+              </div>
+              <div class="field-group">
+                <label for="cfg-llm-baseurl">URL Base Customizada (Opcional — Ollama / Proxy)</label>
+                <input type="text" id="cfg-llm-baseurl" placeholder="Ex: http://host.docker.internal:11434">
+              </div>
+            </div>
+
+            <div id="llm-test-feedback" class="test-feedback hidden"></div>
+          </div>
+
+          <!-- Card 2: B-Roll HD & Voz Neural (TTS) -->
+          <div class="panel-card">
+            <div class="panel-header compact">
+              <div>
+                <h2>🎞️ Mídia B-Roll HD &amp; Voz Neural (TTS)</h2>
+                <p>Configure vídeos de banco HD (Pexels gratuito) e a voz da locução dos vídeos.</p>
+              </div>
+              <button type="button" id="btn-test-pexels" class="btn-ghost-sm">🔍 Testar Pexels</button>
+            </div>
+
+            <div class="grid-2" style="margin-bottom: 16px;">
+              <div class="field-group">
+                <label for="cfg-pexels-key">Pexels API Key (B-Roll HD Gratuito)</label>
+                <div class="secret-input-wrap">
+                  <input type="password" id="cfg-pexels-key" placeholder="Chave gratuita em pexels.com/api">
+                  <button type="button" class="btn-eye" data-target="cfg-pexels-key" title="Mostrar/Ocultar">👁️</button>
+                </div>
+              </div>
+              <div class="field-group">
+                <label for="cfg-tts-provider">Motor de Locução (TTS)</label>
+                <select id="cfg-tts-provider">
+                  <option value="auto">✨ Automático (Premium se tiver chave, senão PT-BR Nativo)</option>
+                  <option value="google-free">🎙️ Google Neural PT-BR (100% Gratuito)</option>
+                  <option value="openai">🧠 OpenAI TTS (Onyx / Nova / Alloy)</option>
+                  <option value="elevenlabs">🔥 ElevenLabs (Ultra-Realista)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="grid-2" style="margin-bottom: 16px;">
+              <div class="field-group">
+                <label for="cfg-tts-openai-key">OpenAI TTS API Key (Opcional — herda se LLM for OpenAI)</label>
+                <div class="secret-input-wrap">
+                  <input type="password" id="cfg-tts-openai-key" placeholder="sk-... (opcional)">
+                  <button type="button" class="btn-eye" data-target="cfg-tts-openai-key" title="Mostrar/Ocultar">👁️</button>
+                </div>
+              </div>
+              <div class="field-group">
+                <label for="cfg-tts-openai-voice">Voz OpenAI</label>
+                <select id="cfg-tts-openai-voice">
+                  <option value="onyx">Onyx (Masculina Grave &amp; Firme)</option>
+                  <option value="nova">Nova (Feminina Ágil &amp; Dinâmica)</option>
+                  <option value="alloy">Alloy (Equilibrada Corporativa)</option>
+                  <option value="shimmer">Shimmer (Feminina Suave)</option>
+                  <option value="echo">Echo (Masculina Natural)</option>
+                  <option value="fable">Fable (Narrativa Expressiva)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="grid-2" style="margin-bottom: 14px;">
+              <div class="field-group">
+                <label for="cfg-tts-eleven-key">ElevenLabs API Key (Opcional)</label>
+                <div class="secret-input-wrap">
+                  <input type="password" id="cfg-tts-eleven-key" placeholder="Chave ElevenLabs">
+                  <button type="button" class="btn-eye" data-target="cfg-tts-eleven-key" title="Mostrar/Ocultar">👁️</button>
+                </div>
+              </div>
+              <div class="field-group">
+                <label for="cfg-tts-eleven-voice">ElevenLabs Voice ID (Opcional)</label>
+                <input type="text" id="cfg-tts-eleven-voice" placeholder="Ex: pNInz6obpgDQGcFmaJgB">
+              </div>
+            </div>
+
+            <label class="checkbox-inline">
+              <input type="checkbox" id="cfg-use-ai-visuals" checked>
+              <span>Gerar imagens conceituais com IA (Flux) automaticamente quando não houver vídeo B-Roll</span>
+            </label>
+
+            <div id="pexels-test-feedback" class="test-feedback hidden"></div>
+          </div>
+
+          <!-- Card 3: Integração Social360 & Servidor MCP -->
+          <div class="panel-card">
+            <div class="panel-header compact">
+              <div>
+                <h2>🔗 Integração Social360 &amp; Servidor MCP</h2>
+                <p>Credenciais de comunicação externa para agentes de IA (MCP) e ponte com o Social360.</p>
+              </div>
+            </div>
+
+            <div class="grid-2" style="margin-bottom: 14px;">
+              <div class="field-group">
+                <label for="cfg-social360-url">URL do Social360</label>
+                <input type="text" id="cfg-social360-url" placeholder="https://social360.anauedesign.com.br">
+              </div>
+              <div class="field-group">
+                <label for="cfg-api-key">Chave API / MCP (X-API-Key — Opcional)</label>
+                <div class="secret-input-wrap">
+                  <input type="password" id="cfg-api-key" placeholder="Deixe vazio para acesso livre na rede interna">
+                  <button type="button" class="btn-eye" data-target="cfg-api-key" title="Mostrar/Ocultar">👁️</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="mcp-info-box">
+              <span>🔌 <strong>Endpoint MCP HTTP (JSON-RPC 2.0):</strong> <code id="cfg-mcp-endpoint-url">https://video360.anauedesign.com.br/mcp</code></span>
+              <button type="button" id="btn-copy-mcp-url" class="btn-ghost-sm">Copiar Endpoint</button>
+            </div>
+          </div>
+
+          <div class="form-footer-actions">
+            <button type="button" id="btn-settings-back" class="btn-ghost-sm">← Voltar ao Estúdio</button>
+            <button type="submit" id="btn-save-settings" class="btn-primary-lg">💾 Salvar Configurações</button>
+          </div>
+        </form>
+      </section>
     </main>
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="/js/app.js"></script>
+  <script src="/js/app.js?v=1.1.0"></script>
 </body>
 </html>
