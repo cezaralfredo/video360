@@ -403,6 +403,7 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
     : (validCaptionModes.includes(fallbackMeta.captionMode) ? fallbackMeta.captionMode : 'karaoke');
 
   const targetDurationSec = Math.max(10, Math.min(300, Number(raw.targetDurationSec || fallbackMeta.targetDurationSec) || 30));
+  const renderEngine = (raw.renderEngine === 'ffmpeg' || fallbackMeta.renderEngine === 'ffmpeg') ? 'ffmpeg' : 'remotion';
 
   const rawScenes = Array.isArray(raw.scenes) ? raw.scenes : [];
   const scenes = rawScenes
@@ -443,6 +444,7 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
     captionStyle,
     captionMode,
     targetDurationSec,
+    renderEngine,
     transition,
     pace: raw.pace || fallbackMeta.pace || 'dynamic',
     audio: {

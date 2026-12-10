@@ -3,6 +3,7 @@ const path = require('path');
 const sharp = require('sharp');
 const { VIDEO_FORMATS } = require('../director');
 const { runFfmpeg, getMediaDuration } = require('./ffmpeg');
+const { renderFormatWithRemotion, checkRemotionAvailable } = require('./remotionRenderer');
 const { generateSceneVoiceover } = require('../media/tts');
 const { resolveSceneVisual } = require('../media/broll');
 const { mixBackgroundMusicAndSfx } = require('../media/audioEngine');
@@ -286,101 +287,161 @@ async function renderVideoProject({
     const fmtSlug = fmtId.replace(':', 'x');
     const sceneFiles = [];
 
-    for (let sIdx = 0; sIdx < preparedScenes.length; sIdx++) {
-      const ps = preparedScenes[sIdx];
-      const outSceneMp4 = path.join(workDir, `seg_${fmtSlug}_${sIdx + 1}.mp4`);
-
-      await renderSingleScene({
-        scene: ps.scene,
-        sceneIndex: sIdx + 1,
-        totalScenes: preparedScenes.length,
-        formatSpec,
-        visualAsset: ps.visual,
-        audioPath: ps.audioPath,
-        wordTimings: ps.wordTimings || [],
-        durationSec: ps.durationSec,
-        blueprint,
-        workDir,
-        outSceneMp4,
-        isDraft
-      });
-
-      sceneFiles.push(outSceneMp4);
-
-      const overallFrac = (fIdx + (sIdx + 1) / preparedScenes.length) / formats.length;
-      const pct = 42 + Math.round(overallFrac * 50);
-      onProgress({
-        percent: pct,
-        stage: 'rendering',
-        message: isDraft
-          ? `⚡ Preview 480p (${fmtId}) — Cena ${sIdx + 1}/${preparedScenes.length}...`
-          : `Renderizando ${fmtId} HD — Cena ${sIdx + 1}/${preparedScenes.length}...`
-      });
-    }
-
-    // Junção cinematográfica com xfade (no Draft usa concat direto para velocidade máxima)
     const rawMergedPath = path.join(workDir, `merged_${fmtSlug}.mp4`);
     const finalMp4Name = isDraft ? `preview_draft_${fmtSlug}.mp4` : `video_${fmtSlug}.mp4`;
     const finalMp4Path = path.join(outputDir, finalMp4Name);
 
-    const transitionStyle = isDraft ? 'cut' : (blueprint.transition || 'fade');
-    const xfadeDur = 0.35;
-    const segDurations = [];
-    for (let si = 0; si < sceneFiles.length; si++) {
-      const d = await getMediaDuration(sceneFiles[si]);
-      segDurations.push(d || preparedScenes[si].durationSec || 5);
+    const wantsRemotion = !isDraft && (blueprint.renderEngine || 'remotion') === 'remotion' && checkRemotionAvailable().available;
+    const transitionOffsets = [];
+    let mergedDuration = totalDurationSec;
+    let usedRemotion = false;
+
+    if (wantsRemotion) {
+      try {
+        const savedBrandKit = loadSettings().brandKit || {};
+        const brandLogoPath = blueprint.brand?.logoPath || savedBrandKit.logoPath || null;
+        const brandLogoPosition = blueprint.brand?.logoPosition || savedBrandKit.logoPosition || 'top-left';
+
+        let accOff = 0;
+        for (let i = 0; i < preparedScenes.length - 1; i++) {
+          accOff += preparedScenes[i].durationSec;
+          transitionOffsets.push(accOff);
+        }
+
+        onProgress({
+          percent: 44 + Math.round((fIdx / formats.length) * 46),
+          stage: 'rendering_remotion',
+          message: `✨ Remotion Pro (${fmtId} HD 30fps): renderizando Motion Graphics...`
+        });
+
+        await renderFormatWithRemotion({
+          preparedScenes,
+          formatSpec,
+          blueprint,
+          brandLogoPath,
+          brandLogoPosition,
+          outputMp4Path: rawMergedPath,
+          onProgress: (frac) => {
+            const overallFrac = (fIdx + frac) / formats.length;
+            const pct = 44 + Math.round(overallFrac * 46);
+            onProgress({
+              percent: pct,
+              stage: 'rendering_remotion',
+              message: `✨ Remotion Pro (${fmtId} HD 30fps) — ${Math.round(frac * 100)}%`
+            });
+          }
+        });
+
+        mergedDuration = (await getMediaDuration(rawMergedPath)) || totalDurationSec;
+        usedRemotion = true;
+      } catch (remErr) {
+        console.warn(`⚠️ [Remotion Pro] Falhou em ${fmtId} (${remErr.message}). Ativando fallback FFmpeg HD...`);
+        transitionOffsets.length = 0;
+      }
     }
 
-    const canXfade = transitionStyle !== 'cut' && sceneFiles.length >= 2 && segDurations.every(d => d >= 1.2);
-    const transitionOffsets = [];
-    let mergedDuration = segDurations.reduce((a, b) => a + b, 0);
+    if (!usedRemotion) {
+      for (let sIdx = 0; sIdx < preparedScenes.length; sIdx++) {
+        const ps = preparedScenes[sIdx];
+        const outSceneMp4 = path.join(workDir, `seg_${fmtSlug}_${sIdx + 1}.mp4`);
 
-    if (canXfade) {
-      try {
-        const xfInputs = [];
-        sceneFiles.forEach(fp => xfInputs.push('-i', fp));
+        await renderSingleScene({
+          scene: ps.scene,
+          sceneIndex: sIdx + 1,
+          totalScenes: preparedScenes.length,
+          formatSpec,
+          visualAsset: ps.visual,
+          audioPath: ps.audioPath,
+          wordTimings: ps.wordTimings || [],
+          durationSec: ps.durationSec,
+          blueprint,
+          workDir,
+          outSceneMp4,
+          isDraft
+        });
 
-        const vFilters = [];
-        const aFilters = [];
-        let prevV = '0:v';
-        let prevA = '0:a';
-        let accDur = segDurations[0];
+        sceneFiles.push(outSceneMp4);
 
-        for (let i = 1; i < sceneFiles.length; i++) {
-          const offset = Math.max(0.2, Number((accDur - xfadeDur).toFixed(3)));
-          transitionOffsets.push(offset);
-          const nextV = i === sceneFiles.length - 1 ? 'vout' : `xv${i}`;
-          const nextA = i === sceneFiles.length - 1 ? 'aout' : `xa${i}`;
+        const overallFrac = (fIdx + (sIdx + 1) / preparedScenes.length) / formats.length;
+        const pct = 42 + Math.round(overallFrac * 50);
+        onProgress({
+          percent: pct,
+          stage: 'rendering',
+          message: isDraft
+            ? `⚡ Preview 480p (${fmtId}) — Cena ${sIdx + 1}/${preparedScenes.length}...`
+            : `Renderizando ${fmtId} HD — Cena ${sIdx + 1}/${preparedScenes.length}...`
+        });
+      }
 
-          vFilters.push(`[${prevV}][${i}:v]xfade=transition=${transitionStyle}:duration=${xfadeDur}:offset=${offset}[${nextV}]`);
-          aFilters.push(`[${prevA}][${i}:a]acrossfade=d=${xfadeDur}:c1=tri:c2=tri[${nextA}]`);
+      const transitionStyle = isDraft ? 'cut' : (blueprint.transition || 'fade');
+      const xfadeDur = 0.35;
+      const segDurations = [];
+      for (let si = 0; si < sceneFiles.length; si++) {
+        const d = await getMediaDuration(sceneFiles[si]);
+        segDurations.push(d || preparedScenes[si].durationSec || 5);
+      }
 
-          prevV = nextV;
-          prevA = nextA;
-          accDur = accDur + segDurations[i] - xfadeDur;
+      const canXfade = transitionStyle !== 'cut' && sceneFiles.length >= 2 && segDurations.every(d => d >= 1.2);
+      mergedDuration = segDurations.reduce((a, b) => a + b, 0);
+
+      if (canXfade) {
+        try {
+          const xfInputs = [];
+          sceneFiles.forEach(fp => xfInputs.push('-i', fp));
+
+          const vFilters = [];
+          const aFilters = [];
+          let prevV = '0:v';
+          let prevA = '0:a';
+          let accDur = segDurations[0];
+
+          for (let i = 1; i < sceneFiles.length; i++) {
+            const offset = Math.max(0.2, Number((accDur - xfadeDur).toFixed(3)));
+            transitionOffsets.push(offset);
+            const nextV = i === sceneFiles.length - 1 ? 'vout' : `xv${i}`;
+            const nextA = i === sceneFiles.length - 1 ? 'aout' : `xa${i}`;
+
+            vFilters.push(`[${prevV}][${i}:v]xfade=transition=${transitionStyle}:duration=${xfadeDur}:offset=${offset}[${nextV}]`);
+            aFilters.push(`[${prevA}][${i}:a]acrossfade=d=${xfadeDur}:c1=tri:c2=tri[${nextA}]`);
+
+            prevV = nextV;
+            prevA = nextA;
+            accDur = accDur + segDurations[i] - xfadeDur;
+          }
+          mergedDuration = accDur;
+
+          await runFfmpeg([
+            '-y',
+            '-threads', '0',
+            ...xfInputs,
+            '-filter_complex', [...vFilters, ...aFilters].join(';'),
+            '-map', '[vout]',
+            '-map', '[aout]',
+            '-c:v', 'libx264',
+            '-preset', 'veryfast',
+            '-crf', '21',
+            '-pix_fmt', 'yuv420p',
+            '-c:a', 'aac',
+            '-b:a', '192k',
+            '-ar', '48000',
+            '-ac', '2',
+            '-movflags', '+faststart',
+            rawMergedPath
+          ]);
+        } catch (xfErr) {
+          console.warn(`⚠️ [Renderer] xfade (${transitionStyle}) falhou (${xfErr.message}), usando concat direto.`);
+          transitionOffsets.length = 0;
+          let acc = 0;
+          for (let i = 0; i < segDurations.length - 1; i++) {
+            acc += segDurations[i];
+            transitionOffsets.push(acc);
+          }
+          const concatListPath = path.join(workDir, `concat_${fmtSlug}.txt`);
+          const concatText = sceneFiles.map(fp => `file '${fp.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n');
+          fs.writeFileSync(concatListPath, concatText, 'utf8');
+          await runFfmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', concatListPath, '-c', 'copy', '-movflags', '+faststart', rawMergedPath]);
         }
-        mergedDuration = accDur;
-
-        await runFfmpeg([
-          '-y',
-          ...xfInputs,
-          '-filter_complex', [...vFilters, ...aFilters].join(';'),
-          '-map', '[vout]',
-          '-map', '[aout]',
-          '-c:v', 'libx264',
-          '-preset', 'veryfast',
-          '-crf', '22',
-          '-pix_fmt', 'yuv420p',
-          '-c:a', 'aac',
-          '-b:a', '192k',
-          '-ar', '48000',
-          '-ac', '2',
-          '-movflags', '+faststart',
-          rawMergedPath
-        ]);
-      } catch (xfErr) {
-        console.warn(`⚠️ [Renderer] xfade (${transitionStyle}) falhou (${xfErr.message}), usando concat direto.`);
-        transitionOffsets.length = 0;
+      } else {
         let acc = 0;
         for (let i = 0; i < segDurations.length - 1; i++) {
           acc += segDurations[i];
@@ -391,16 +452,6 @@ async function renderVideoProject({
         fs.writeFileSync(concatListPath, concatText, 'utf8');
         await runFfmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', concatListPath, '-c', 'copy', '-movflags', '+faststart', rawMergedPath]);
       }
-    } else {
-      let acc = 0;
-      for (let i = 0; i < segDurations.length - 1; i++) {
-        acc += segDurations[i];
-        transitionOffsets.push(acc);
-      }
-      const concatListPath = path.join(workDir, `concat_${fmtSlug}.txt`);
-      const concatText = sceneFiles.map(fp => `file '${fp.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n');
-      fs.writeFileSync(concatListPath, concatText, 'utf8');
-      await runFfmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', concatListPath, '-c', 'copy', '-movflags', '+faststart', rawMergedPath]);
     }
 
     // Mixagem final de Trilha Sonora (auto-ducking) + SFX whoosh de transição
@@ -441,6 +492,7 @@ async function renderVideoProject({
       name: isDraft ? `⚡ Preview 480p (${fmtId})` : formatSpec.name,
       isDraft,
       quality: isDraft ? 'draft' : 'final',
+      renderEngine: usedRemotion ? 'remotion' : 'ffmpeg',
       width: formatSpec.width,
       height: formatSpec.height,
       fileName: finalMp4Name,

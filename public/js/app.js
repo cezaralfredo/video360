@@ -89,8 +89,9 @@
         const llmLabel = data.capabilities.directorLlmActive
           ? `Diretor IA: ${data.capabilities.directorLlm}`
           : 'Diretor: Nativo (Configure LLM em ⚙️)';
-        const jevBadge = data.capabilities.jevActive ? ' · ⚡ Jev Ativo' : '';
-        pill.textContent = `● Motor Online · ${llmLabel}${jevBadge}`;
+        const jevBadge = data.capabilities.jevActive ? ' · ⚡ Jev' : '';
+        const remBadge = data.capabilities.remotionPro ? ' · ✨ Remotion Pro' : '';
+        pill.textContent = `● Motor Online · ${llmLabel}${jevBadge}${remBadge}`;
       } else {
         pill.textContent = '● FFmpeg indisponível';
         pill.style.color = '#f87171';
@@ -395,6 +396,7 @@
     if ($('st-transition')) $('st-transition').value = bp.transition || 'fade';
     if ($('st-music-mood')) $('st-music-mood').value = bp.audio?.musicMood || 'corporate-modern';
     if ($('st-caption-mode')) $('st-caption-mode').value = bp.captionMode || 'karaoke';
+    if ($('st-render-engine')) $('st-render-engine').value = bp.renderEngine || 'remotion';
     if ($('st-sfx-enabled')) $('st-sfx-enabled').checked = bp.audio?.sfxEnabled !== false;
     const activeFmts = Array.isArray(bp.formats) && bp.formats.length > 0 ? bp.formats : ['9:16'];
     document.querySelectorAll('input[name="st-formats"]').forEach(cb => {
@@ -557,7 +559,11 @@
     dlBar.classList.remove('hidden');
     $('btn-download-mp4').href = chosen.url;
     $('btn-download-mp4').download = chosen.fileName;
-    const tagQual = chosen.isDraft ? '⚡ Preview 480p' : (chosen.clipNumber ? `✂️ Corte #${chosen.clipNumber} (★ ${chosen.viralScore}/10)` : '🚀 Final 1080p HD');
+    const tagQual = chosen.isDraft
+      ? '⚡ Preview 480p'
+      : (chosen.clipNumber
+        ? `✂️ Corte #${chosen.clipNumber} (★ ${chosen.viralScore}/10)`
+        : (chosen.renderEngine === 'remotion' ? '✨ Remotion Pro 1080p HD' : '🚀 Final 1080p HD'));
     $('output-meta-info').textContent = `${tagQual} · ${chosen.width}x${chosen.height} · ${chosen.durationSec}s · ${chosen.sizeMb} MB`;
 
     // Auto-QA Visual & Storyboard 2x2 (se já rodou neste projeto)
@@ -961,6 +967,7 @@
           captionStyle: $('in-caption-style').value,
           captionMode: $('in-caption-mode')?.value || 'karaoke',
           targetDurationSec: Math.max(10, Math.min(300, Number($('in-target-duration')?.value) || 30)),
+          renderEngine: $('in-render-engine')?.value || 'remotion',
           transition: $('in-transition')?.value || 'fade',
           musicMood: $('in-music-mood')?.value || 'corporate-modern',
           sfxEnabled: $('in-sfx-enabled') ? $('in-sfx-enabled').checked : true,
@@ -1016,6 +1023,7 @@
     const bp = JSON.parse(JSON.stringify(state.activeProject.blueprint));
     if ($('st-transition')) bp.transition = $('st-transition').value;
     if ($('st-caption-mode')) bp.captionMode = $('st-caption-mode').value;
+    if ($('st-render-engine')) bp.renderEngine = $('st-render-engine').value;
     const checkedFmts = Array.from(document.querySelectorAll('input[name="st-formats"]:checked')).map(el => el.value);
     if (checkedFmts.length > 0) bp.formats = checkedFmts;
     bp.audio = bp.audio || {};

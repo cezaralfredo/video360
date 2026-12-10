@@ -29,6 +29,7 @@ const {
   requireAuthOrApiKey
 } = require('./auth/authMiddleware');
 const { checkFfmpegAvailable } = require('./engine/ffmpeg');
+const { checkRemotionAvailable } = require('./engine/remotionRenderer');
 const {
   OUTPUT_DIR,
   progressBus,
@@ -208,17 +209,20 @@ app.post('/api/auth/configure', requireApiKeyIfExternal, (req, res) => {
 // ---------------------------------------------------------------------------
 app.get('/api/health', (req, res) => {
   const ffmpeg = checkFfmpegAvailable();
+  const remotion = checkRemotionAvailable();
   const activeLlm = resolveLlmCredentials();
   const saved = loadSettings();
   const jevCfg = resolveJevConfig();
   res.json({
     ok: ffmpeg.available,
     service: 'video360-studio',
-    version: '1.8.0',
+    version: '2.0.0',
     ffmpeg,
+    remotion,
     capabilities: {
       directorLlm: activeLlm ? `${activeLlm.provider} (${activeLlm.model})` : 'native-structured',
       directorLlmActive: Boolean(activeLlm),
+      remotionPro: remotion.available,
       jevActive: isJevActive(),
       jevModel: isJevActive() ? jevCfg.model : null,
       whisperReady: Boolean(resolveWhisperCredentials()),

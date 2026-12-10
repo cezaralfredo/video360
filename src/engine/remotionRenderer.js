@@ -1,0 +1,253 @@
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+
+/**
+ * Motor de Renderização Cinematográfica Remotion Pro (Video360 Studio v2.0)
+ * Renderiza o Video Blueprint em Motion Graphics React 30fps usando Chromium Headless
+ * com cache persistente de bundle Webpack e micro-servidor HTTP local para assets.
+ */
+
+const REMOTION_ENTRY = path.join(__dirname, '..', 'remotion', 'index.js');
+const BUNDLE_OUT_DIR = path.join(__dirname, '..', '..', 'data', 'remotion-bundle');
+let cachedBundleLocation = null;
+let cachedBundleMtime = 0;
+
+function findChromeExecutable() {
+  const candidates = [
+    process.env.REMOTION_CHROME_EXECUTABLE,
+    process.env.PUPPETEER_EXECUTABLE_PATH,
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/usr/bin/google-chrome',
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'
+  ].filter(Boolean);
+
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
+function getLatestRemotionSourceMtime() {
+  const dir = path.join(__dirname, '..', 'remotion');
+  if (!fs.existsSync(dir)) return 0;
+  let max = 0;
+  for (const f of fs.readdirSync(dir)) {
+    try {
+      const m = fs.statSync(path.join(dir, f)).mtimeMs;
+      if (m > max) max = m;
+    } catch {}
+  }
+  return max;
+}
+
+async function getOrBuildRemotionBundle() {
+  const latestMtime = getLatestRemotionSourceMtime();
+  if (cachedBundleLocation && fs.existsSync(cachedBundleLocation) && cachedBundleMtime >= latestMtime) {
+    return cachedBundleLocation;
+  }
+
+  const { bundle } = require('@remotion/bundler');
+  fs.mkdirSync(BUNDLE_OUT_DIR, { recursive: true });
+  console.log('📦 [Remotion] Compilando bundle React Motion Graphics (cacheado para próximos renders)...');
+
+  const serveUrl = await bundle({
+    entryPoint: REMOTION_ENTRY,
+    outDir: BUNDLE_OUT_DIR,
+    onProgress: () => {}
+  });
+
+  cachedBundleLocation = serveUrl;
+  cachedBundleMtime = latestMtime;
+  return serveUrl;
+}
+
+/**
+ * Sobe um servidor HTTP efêmero local (127.0.0.1:0) com suporte a Range requests
+ * para o Chromium do Remotion carregar vídeos B-Roll, imagens, áudio TTS e Logo PNG instantaneamente.
+ */
+function startTempAssetServer(assetMap) {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const key = decodeURIComponent((req.url || '/').replace(/^\/+/, '').split('?')[0]);
+      const filePath = assetMap.get(key);
+      if (!filePath || !fs.existsSync(filePath)) {
+        res.writeHead(404);
+        return res.end('Not found');
+      }
+
+      const ext = path.extname(filePath).toLowerCase();
+      const mimeMap = {
+        '.mp4': 'video/mp4',
+        '.mov': 'video/quicktime',
+        '.webm': 'video/webm',
+        '.mp3': 'audio/mpeg',
+        '.wav': 'audio/wav',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.png': 'image/png',
+        '.webp': 'image/webp'
+      };
+      const contentType = mimeMap[ext] || 'application/octet-stream';
+      const stat = fs.statSync(filePath);
+      const range = req.headers.range;
+
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Accept-Ranges', 'bytes');
+
+      if (range) {
+        const parts = range.replace(/bytes=/, '').split('-');
+        const start = parseInt(parts[0], 10);
+        const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
+        res.writeHead(206, {
+          'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+          'Content-Length': (end - start) + 1,
+          'Content-Type': contentType
+        });
+        fs.createReadStream(filePath, { start, end }).pipe(res);
+      } else {
+        res.writeHead(200, {
+          'Content-Length': stat.size,
+          'Content-Type': contentType
+        });
+        fs.createReadStream(filePath).pipe(res);
+      }
+    });
+
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({ server, baseUrl: `http://127.0.0.1:${addr.port}` });
+    });
+  });
+}
+
+/**
+ * Renderiza um formato completo (9:16, 16:9, 4:5 ou 1:1) usando Remotion Motion Graphics 30fps.
+ */
+async function renderFormatWithRemotion({
+  preparedScenes,
+  formatSpec,
+  blueprint,
+  brandLogoPath = null,
+  brandLogoPosition = 'top-left',
+  outputMp4Path,
+  onProgress = () => {}
+}) {
+  const { selectComposition, renderMedia } = require('@remotion/renderer');
+  const bundleLocation = await getOrBuildRemotionBundle();
+
+  // Mapeia todos os arquivos locais das cenas para o micro-servidor HTTP efêmero
+  const assetMap = new Map();
+  const registerAsset = (alias, filePath) => {
+    if (!filePath || !fs.existsSync(filePath)) return null;
+    assetMap.set(alias, filePath);
+    return alias;
+  };
+
+  const logoAlias = registerAsset('brand_logo.png', brandLogoPath);
+  const { server, baseUrl } = await startTempAssetServer(assetMap);
+
+  try {
+    const scenesProps = preparedScenes.map((ps, idx) => {
+      const i = idx + 1;
+      const audioExt = path.extname(ps.audioPath || '.mp3') || '.mp3';
+      const visExt = path.extname(ps.visual?.path || '.jpg') || '.jpg';
+      const audioKey = registerAsset(`audio_${i}${audioExt}`, ps.audioPath);
+      const visKey = registerAsset(`visual_${i}${visExt}`, ps.visual?.path);
+
+      return {
+        id: ps.scene.id || i,
+        role: ps.scene.role,
+        badge: ps.scene.badge,
+        headline: ps.scene.headline,
+        narration: ps.scene.narration,
+        cameraMotion: ps.scene.cameraMotion || 'zoom-in',
+        durationSec: ps.durationSec,
+        wordTimings: ps.wordTimings || [],
+        audioUrl: audioKey ? `${baseUrl}/${audioKey}` : null,
+        visualUrl: visKey ? `${baseUrl}/${visKey}` : null,
+        visualType: ps.visual?.type || 'image'
+      };
+    });
+
+    const inputProps = {
+      title: blueprint.projectTitle || 'Video360 Studio',
+      fps: 24, // Padrão cinema: 20% mais rápido com fluidez cinematográfica
+      width: formatSpec.width,
+      height: formatSpec.height,
+      safeTop: formatSpec.safeTop,
+      safeBottom: formatSpec.safeBottom,
+      captionStyle: blueprint.captionStyle || 'hormozi-bold',
+      captionMode: blueprint.captionMode || 'karaoke',
+      transition: blueprint.transition || 'fade',
+      brand: {
+        name: blueprint.brand?.name || 'Anauê Design',
+        handle: blueprint.brand?.handle || '@anauedesign',
+        colors: blueprint.brand?.colors || ['#0052FF', '#0A0E17', '#00D2FF'],
+        logoUrl: logoAlias ? `${baseUrl}/${logoAlias}` : null,
+        logoPosition: brandLogoPosition
+      },
+      scenes: scenesProps
+    };
+
+    const browserExecutable = findChromeExecutable();
+    const chromiumOptions = {
+      disableWebSecurity: true,
+      gl: process.platform === 'linux' ? 'swangle' : undefined
+    };
+    const concurrency = Math.max(2, Math.min(4, os.cpus().length - 1));
+
+    const composition = await selectComposition({
+      serveUrl: bundleLocation,
+      id: 'Video360Main',
+      inputProps,
+      browserExecutable: browserExecutable || undefined,
+      chromiumOptions
+    });
+
+    await renderMedia({
+      composition,
+      serveUrl: bundleLocation,
+      codec: 'h264',
+      imageFormat: 'jpeg',
+      jpegQuality: 88,
+      pixelFormat: 'yuv420p',
+      crf: 21,
+      concurrency,
+      outputLocation: outputMp4Path,
+      inputProps,
+      browserExecutable: browserExecutable || undefined,
+      chromiumOptions,
+      onProgress: ({ progress }) => {
+        onProgress(Math.max(0, Math.min(1, progress)));
+      }
+    });
+
+    return outputMp4Path;
+  } finally {
+    try { server.close(); } catch {}
+  }
+}
+
+function checkRemotionAvailable() {
+  try {
+    require.resolve('@remotion/renderer');
+    require.resolve('@remotion/bundler');
+    const chrome = findChromeExecutable();
+    return { available: true, browserExecutable: chrome || 'auto-headless-shell' };
+  } catch {
+    return { available: false, browserExecutable: null };
+  }
+}
+
+module.exports = {
+  renderFormatWithRemotion,
+  checkRemotionAvailable,
+  findChromeExecutable
+};

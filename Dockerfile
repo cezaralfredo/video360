@@ -1,9 +1,12 @@
 FROM node:20-slim
 
-# Instalar FFmpeg nativo, fontconfig e utilitários de mídia
+# Instalar FFmpeg nativo, Chromium Headless (para Remotion Motion Graphics), fontconfig e utilitários
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl ffmpeg fontconfig fonts-dejavu-core fonts-liberation \
+    curl ffmpeg chromium fontconfig fonts-dejavu-core fonts-liberation \
+    libnss3 libgbm1 libasound2 libatk-bridge2.0-0 libxcomposite1 libxdamage1 libxrandr2 \
     && rm -rf /var/lib/apt/lists/*
+
+ENV REMOTION_CHROME_EXECUTABLE=/usr/bin/chromium
 
 WORKDIR /app
 
