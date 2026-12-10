@@ -429,6 +429,7 @@ async function processNextJob() {
       error: err.message,
       progress: { percent: 0, stage: 'error', message: err.message }
     }));
+    emitProjectEvent(projectId, 'render_failed', { error: err.message, project: failed });
     emitProjectEvent(projectId, 'error', { error: err.message, project: failed });
   } finally {
     isWorkerRunning = false;

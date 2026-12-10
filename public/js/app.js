@@ -4,10 +4,16 @@
     activeProject: null,
     activeOutputFormat: null,
     eventSource: null,
+    pollTimer: null,
     social360Clients: [],
     selectedBrandColors: null,
     authActive: false
   };
+
+  function stopProgressWatchers() {
+    if (state.eventSource) { state.eventSource.close(); state.eventSource = null; }
+    if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
+  }
 
   const $ = (id) => document.getElementById(id);
 
@@ -384,11 +390,26 @@
     ).join('');
     $('chat-messages').scrollTop = $('chat-messages').scrollHeight;
 
-    // Controles de Acabamento (Transição, Trilha, Modo Legenda, SFX e MP3 customizado)
+    // Controles de Acabamento (Transição, Trilha, Modo Legenda, Formatos, SFX e MP3 customizado)
     if ($('st-transition')) $('st-transition').value = bp.transition || 'fade';
     if ($('st-music-mood')) $('st-music-mood').value = bp.audio?.musicMood || 'corporate-modern';
     if ($('st-caption-mode')) $('st-caption-mode').value = bp.captionMode || 'karaoke';
     if ($('st-sfx-enabled')) $('st-sfx-enabled').checked = bp.audio?.sfxEnabled !== false;
+    const activeFmts = Array.isArray(bp.formats) && bp.formats.length > 0 ? bp.formats : ['9:16'];
+    document.querySelectorAll('input[name="st-formats"]').forEach(cb => {
+      cb.checked = activeFmts.includes(cb.value);
+    });
+
+    // Erro visível caso o último render tenha falhado
+    const errBox = $('render-error-box');
+    if (errBox) {
+      if (p.status === 'error' && p.error) {
+        errBox.textContent = `✕ Erro no último render: ${p.error}`;
+        errBox.classList.remove('hidden');
+      } else {
+        errBox.classList.add('hidden');
+      }
+    }
 
     // Toolbar de Versionamento (Undo / Redo / Histórico)
     const hist = Array.isArray(p.blueprintHistory) ? p.blueprintHistory : [];
@@ -570,46 +591,83 @@
   }
 
   function subscribeToProjectEvents(projectId) {
-    if (state.eventSource) state.eventSource.close();
+    stopProgressWatchers();
     const box = $('render-progress-box');
+    const errBox = $('render-error-box');
     box.classList.remove('hidden');
+    if (errBox) errBox.classList.add('hidden');
+
+    const updateBar = (prog) => {
+      $('render-progress-fill').style.width = `${prog?.percent || 0}%`;
+      $('render-progress-pct').textContent = `${prog?.percent || 0}%`;
+      $('render-progress-msg').textContent = prog?.message || 'Renderizando...';
+    };
+
+    const finishSuccess = async (project, quality) => {
+      stopProgressWatchers();
+      box.classList.add('hidden');
+      $('btn-render-now').disabled = false;
+      if ($('btn-render-draft')) $('btn-render-draft').disabled = false;
+      state.activeProject = project;
+      state.activeOutputFormat = project?.outputs?.[0]?.fileName || null;
+      renderStudio();
+      await loadProjects();
+      showToast(quality === 'draft' ? '⚡ Preview Rápido 480p pronto!' : '✨ Vídeo(s) MP4 HD renderizado(s) com sucesso!', 'success');
+    };
+
+    const finishError = async (errMsg, project) => {
+      stopProgressWatchers();
+      box.classList.add('hidden');
+      $('btn-render-now').disabled = false;
+      if ($('btn-render-draft')) $('btn-render-draft').disabled = false;
+      if (project) {
+        state.activeProject = project;
+        renderStudio();
+      } else if (errBox) {
+        errBox.textContent = `✕ Erro no render: ${errMsg}`;
+        errBox.classList.remove('hidden');
+      }
+      showToast(`✕ Erro no render: ${errMsg}`, 'error');
+      await loadProjects();
+    };
 
     const es = new EventSource(`/api/projects/${encodeURIComponent(projectId)}/events`);
     state.eventSource = es;
 
     es.addEventListener('progress', (e) => {
-      const prog = JSON.parse(e.data);
-      $('render-progress-fill').style.width = `${prog.percent || 0}%`;
-      $('render-progress-pct').textContent = `${prog.percent || 0}%`;
-      $('render-progress-msg').textContent = prog.message || 'Renderizando...';
+      try { updateBar(JSON.parse(e.data)); } catch {}
     });
 
     es.addEventListener('done', async (e) => {
-      const data = JSON.parse(e.data);
-      es.close();
-      state.eventSource = null;
-      box.classList.add('hidden');
-      $('btn-render-now').disabled = false;
-      if ($('btn-render-draft')) $('btn-render-draft').disabled = false;
-      state.activeProject = data.project;
-      state.activeOutputFormat = data.project?.outputs?.[0]?.fileName || null;
-      renderStudio();
-      await loadProjects();
-      showToast(data.quality === 'draft' ? '⚡ Preview Rápido 480p pronto!' : '✨ Vídeo(s) MP4 HD renderizado(s) com sucesso!', 'success');
-    });
-
-    es.addEventListener('error', (e) => {
       try {
         const data = JSON.parse(e.data);
-        showToast(`✕ Erro no render: ${data.error}`, 'error');
+        await finishSuccess(data.project, data.quality);
       } catch {}
-      es.close();
-      state.eventSource = null;
-      box.classList.add('hidden');
-      $('btn-render-now').disabled = false;
-      if ($('btn-render-draft')) $('btn-render-draft').disabled = false;
-      loadProjects();
     });
+
+    es.addEventListener('render_failed', async (e) => {
+      try {
+        const data = JSON.parse(e.data);
+        await finishError(data.error || 'Falha na renderização.', data.project);
+      } catch {}
+    });
+
+    // Polling de segurança a cada 2.5s (garante progresso mesmo se Nginx/proxy bufferizar SSE)
+    state.pollTimer = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const proj = data.project;
+        if (!proj) return;
+        if (proj.progress) updateBar(proj.progress);
+        if (proj.status === 'completed') {
+          await finishSuccess(proj, proj.outputs?.[0]?.isDraft ? 'draft' : 'final');
+        } else if (proj.status === 'error') {
+          await finishError(proj.error || 'Falha na renderização.', proj);
+        }
+      } catch {}
+    }, 2500);
   }
 
   // Event Listeners
@@ -952,11 +1010,12 @@
     }
   });
 
-  $('btn-save-blueprint').addEventListener('click', async () => {
-    if (!state.activeProject) return;
+  function collectStudioBlueprintEdits() {
     const bp = JSON.parse(JSON.stringify(state.activeProject.blueprint));
     if ($('st-transition')) bp.transition = $('st-transition').value;
     if ($('st-caption-mode')) bp.captionMode = $('st-caption-mode').value;
+    const checkedFmts = Array.from(document.querySelectorAll('input[name="st-formats"]:checked')).map(el => el.value);
+    if (checkedFmts.length > 0) bp.formats = checkedFmts;
     bp.audio = bp.audio || {};
     if ($('st-music-mood')) bp.audio.musicMood = $('st-music-mood').value;
     if ($('st-sfx-enabled')) bp.audio.sfxEnabled = $('st-sfx-enabled').checked;
@@ -969,6 +1028,12 @@
         bp.scenes[idx].visualQuery = card.querySelector('.sc-visual').value.trim();
       }
     });
+    return bp;
+  }
+
+  $('btn-save-blueprint').addEventListener('click', async () => {
+    if (!state.activeProject) return;
+    const bp = collectStudioBlueprintEdits();
 
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/blueprint`, {
@@ -980,7 +1045,7 @@
       if (!res.ok) throw new Error(data.error);
       state.activeProject = data.project;
       renderStudio();
-      showToast('💾 Cenas do Blueprint salvas!', 'success');
+      showToast('💾 Cenas, formatos e acabamento salvos!', 'success');
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -1040,6 +1105,14 @@
     btnFinal.disabled = true;
     if (btnDraft) btnDraft.disabled = true;
     try {
+      // Sincroniza silenciosamente os formatos/transição/trilha/legenda marcados no Estúdio antes de renderizar
+      const bp = collectStudioBlueprintEdits();
+      await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/blueprint`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ blueprint: bp })
+      });
+
       const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/render`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

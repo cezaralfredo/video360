@@ -578,6 +578,35 @@ button:disabled { opacity: 0.55; cursor: wait; }
   .next-steps-grid { grid-template-columns: 1fr; }
 }
 
+.studio-formats-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.45);
+  border: 1px solid var(--border);
+}
+.st-fmt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text);
+  cursor: pointer;
+}
+.st-fmt-chip:has(input:checked) {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.14);
+}
+
 @media (max-width: 1024px) {
   .workspace-shell { grid-template-columns: 1fr; }
   .studio-grid { grid-template-columns: 1fr; }

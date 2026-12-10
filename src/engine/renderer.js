@@ -21,22 +21,22 @@ const {
  */
 
 function buildKenBurnsFilter(motion, width, height, fps, totalFrames) {
-  const frames = Math.max(30, totalFrames);
-  // Prepara imagem em alta resolução (1.15x) e aplica zoom/pan suave sem jitter
+  const frames = Math.max(20, totalFrames);
+  // A imagem já entra pré-dimensionada em 1.10x pelo Sharp (evita scale redundante no FFmpeg -> ~2x mais rápido!)
   if (motion === 'zoom-out') {
-    return `scale=${Math.round(width * 1.18)}:${Math.round(height * 1.18)}:force_original_aspect_ratio=increase,crop=${Math.round(width * 1.18)}:${Math.round(height * 1.18)},zoompan=z='max(1.0,1.14-0.0009*on)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${width}x${height}:fps=${fps}`;
+    return `zoompan=z='max(1.0,1.10-0.0006*on)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${width}x${height}:fps=${fps}`;
   }
   if (motion === 'pan-left') {
-    return `scale=${Math.round(width * 1.18)}:${Math.round(height * 1.18)}:force_original_aspect_ratio=increase,crop=${Math.round(width * 1.18)}:${Math.round(height * 1.18)},zoompan=z='1.10':x='max(0,(iw-iw/zoom)*(1-on/${frames}))':y='ih/2-(ih/zoom/2)':d=${frames}:s=${width}x${height}:fps=${fps}`;
+    return `zoompan=z='1.08':x='max(0,(iw-iw/zoom)*(1-on/${frames}))':y='ih/2-(ih/zoom/2)':d=${frames}:s=${width}x${height}:fps=${fps}`;
   }
   if (motion === 'pan-right') {
-    return `scale=${Math.round(width * 1.18)}:${Math.round(height * 1.18)}:force_original_aspect_ratio=increase,crop=${Math.round(width * 1.18)}:${Math.round(height * 1.18)},zoompan=z='1.10':x='min(iw-iw/zoom,(iw-iw/zoom)*(on/${frames}))':y='ih/2-(ih/zoom/2)':d=${frames}:s=${width}x${height}:fps=${fps}`;
+    return `zoompan=z='1.08':x='min(iw-iw/zoom,(iw-iw/zoom)*(on/${frames}))':y='ih/2-(ih/zoom/2)':d=${frames}:s=${width}x${height}:fps=${fps}`;
   }
   if (motion === 'static') {
     return `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=${fps}`;
   }
   // zoom-in padrão
-  return `scale=${Math.round(width * 1.18)}:${Math.round(height * 1.18)}:force_original_aspect_ratio=increase,crop=${Math.round(width * 1.18)}:${Math.round(height * 1.18)},zoompan=z='min(1.14,1.0+0.0009*on)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${width}x${height}:fps=${fps}`;
+  return `zoompan=z='min(1.10,1.0+0.0006*on)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${width}x${height}:fps=${fps}`;
 }
 
 /**
@@ -118,16 +118,21 @@ async function renderSingleScene({
     inputs.push('-stream_loop', '-1', '-t', durationSec.toFixed(2), '-i', visualAsset.path);
     baseFilter = `[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=${fps},setsar=1[v0]`;
   } else {
-    const scaleMult = isDraft ? 1.0 : 1.18;
+    const scaleMult = isDraft ? 1.0 : 1.10;
     const preppedImg = path.join(workDir, `prep_${formatSpec.id.replace(':', 'x')}_${sceneIndex}.jpg`);
     await sharp(visualAsset.path)
       .resize(Math.round(width * scaleMult), Math.round(height * scaleMult), { fit: 'cover', position: 'center' })
-      .jpeg({ quality: isDraft ? 78 : 90 })
+      .jpeg({ quality: isDraft ? 76 : 88 })
       .toFile(preppedImg);
 
-    inputs.push('-loop', '1', '-t', durationSec.toFixed(2), '-i', preppedImg);
-    const kb = buildKenBurnsFilter(isDraft ? 'static' : scene.cameraMotion, width, height, fps, totalFrames);
-    baseFilter = `[0:v]${kb},setsar=1[v0]`;
+    if (isDraft) {
+      inputs.push('-loop', '1', '-framerate', String(fps), '-t', durationSec.toFixed(2), '-i', preppedImg);
+      baseFilter = `[0:v]fps=${fps},setsar=1[v0]`;
+    } else {
+      inputs.push('-loop', '1', '-t', durationSec.toFixed(2), '-i', preppedImg);
+      const kb = buildKenBurnsFilter(scene.cameraMotion, width, height, fps, totalFrames);
+      baseFilter = `[0:v]${kb},setsar=1[v0]`;
+    }
   }
 
   // Input 1: áudio da cena
@@ -154,6 +159,7 @@ async function renderSingleScene({
 
   const args = [
     '-y',
+    '-threads', '0',
     ...inputs,
     '-filter_complex', filterSteps.join(';'),
     '-map', `[${lastLabel}]`,
@@ -162,6 +168,7 @@ async function renderSingleScene({
     '-r', String(fps),
     '-c:v', 'libx264',
     '-preset', isDraft ? 'ultrafast' : 'veryfast',
+    ...(isDraft ? ['-tune', 'stillimage'] : []),
     '-crf', isDraft ? '28' : '22',
     '-pix_fmt', 'yuv420p',
     '-c:a', 'aac',
@@ -209,42 +216,49 @@ async function renderVideoProject({
       : `Preparando narração neural e mídia HD para ${scenes.length} cenas...`
   });
 
-  // Etapa 1: Gerar áudios TTS + resolver visuais uma única vez (reaproveitados em todos os formatos!)
-  const preparedScenes = [];
-  for (let i = 0; i < scenes.length; i++) {
-    const scene = scenes[i];
-    const audioPath = path.join(workDir, `scene_${i + 1}_audio.mp3`);
+  // Etapa 1: Gerar áudios TTS + resolver visuais em lotes paralelos de 2 (2x mais rápido sem saturar APIs!)
+  const preparedScenes = new Array(scenes.length);
+  const batchSize = 2;
+  let readyCount = 0;
 
-    const [ttsRes, visualRes] = await Promise.all([
-      generateSceneVoiceover(scene.narration, audioPath, {
-        voiceProvider: blueprint.audio?.voiceProvider || 'auto',
-        voice: blueprint.audio?.voice || 'pt-BR',
-        speed: blueprint.audio?.speed || 1.0,
-        fallbackDurationSec: scene.durationSec || 5
-      }),
-      resolveSceneVisual(scene, workDir, {
-        brandColors: blueprint.brand?.colors,
-        sourceImagePath,
-        useAiVisuals: isDraft ? false : useAiVisuals,
-        pixabayApiKey: isDraft ? '' : undefined,
-        pexelsApiKey: isDraft ? '' : undefined
-      })
-    ]);
+  for (let start = 0; start < scenes.length; start += batchSize) {
+    const slice = scenes.slice(start, start + batchSize);
+    await Promise.all(slice.map(async (scene, offset) => {
+      const i = start + offset;
+      const audioPath = path.join(workDir, `scene_${i + 1}_audio.mp3`);
 
-    preparedScenes.push({
-      scene,
-      audioPath: ttsRes.audioPath,
-      durationSec: ttsRes.durationSec,
-      ttsProvider: ttsRes.provider,
-      visual: visualRes
-    });
+      const [ttsRes, visualRes] = await Promise.all([
+        generateSceneVoiceover(scene.narration, audioPath, {
+          voiceProvider: blueprint.audio?.voiceProvider || 'auto',
+          voice: blueprint.audio?.voice || 'pt-BR',
+          speed: blueprint.audio?.speed || 1.0,
+          fallbackDurationSec: scene.durationSec || 5
+        }),
+        resolveSceneVisual(scene, workDir, {
+          brandColors: blueprint.brand?.colors,
+          sourceImagePath,
+          useAiVisuals: isDraft ? false : useAiVisuals,
+          pixabayApiKey: isDraft ? '' : undefined,
+          pexelsApiKey: isDraft ? '' : undefined
+        })
+      ]);
 
-    const pct = 10 + Math.round(((i + 1) / scenes.length) * 30);
-    onProgress({
-      percent: pct,
-      stage: 'media_ready',
-      message: `Cena ${i + 1}/${scenes.length} pronta (${ttsRes.durationSec.toFixed(1)}s · ${visualRes.source})...`
-    });
+      preparedScenes[i] = {
+        scene,
+        audioPath: ttsRes.audioPath,
+        durationSec: ttsRes.durationSec,
+        ttsProvider: ttsRes.provider,
+        visual: visualRes
+      };
+
+      readyCount++;
+      const pct = 10 + Math.round((readyCount / scenes.length) * 30);
+      onProgress({
+        percent: pct,
+        stage: 'media_ready',
+        message: `Cena ${readyCount}/${scenes.length} pronta (${ttsRes.durationSec.toFixed(1)}s · ${visualRes.source})...`
+      });
+    }));
   }
 
   const totalDurationSec = Number(preparedScenes.reduce((acc, s) => acc + s.durationSec, 0).toFixed(2));
@@ -261,7 +275,7 @@ async function renderVideoProject({
           ...baseSpec,
           width: even(baseSpec.width * 0.5),
           height: even(baseSpec.height * 0.5),
-          fps: 20,
+          fps: 15,
           safeTop: Math.round(baseSpec.safeTop * 0.5),
           safeBottom: Math.round(baseSpec.safeBottom * 0.5)
         }

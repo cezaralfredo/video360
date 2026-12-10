@@ -214,7 +214,7 @@ app.get('/api/health', (req, res) => {
   res.json({
     ok: ffmpeg.available,
     service: 'video360-studio',
-    version: '1.6.4',
+    version: '1.7.0',
     ffmpeg,
     capabilities: {
       directorLlm: activeLlm ? `${activeLlm.provider} (${activeLlm.model})` : 'native-structured',
@@ -870,13 +870,14 @@ setInterval(() => {
   try { runStorageCleanup({ cleanOrphanWorkOnly: true }); } catch {}
 }, 24 * 60 * 60 * 1000).unref();
 
-// Stream SSE de progresso de renderização em tempo real
+// Stream SSE de progresso de renderização em tempo real (com X-Accel-Buffering: no para Nginx Proxy Manager)
 app.get('/api/projects/:id/events', (req, res) => {
   const projectId = req.params.id;
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
-    'Cache-Control': 'no-cache',
-    'Connection': 'keep-alive'
+    'Cache-Control': 'no-cache, no-transform',
+    'Connection': 'keep-alive',
+    'X-Accel-Buffering': 'no'
   });
 
   const current = getProjectById(projectId);
@@ -884,15 +885,22 @@ app.get('/api/projects/:id/events', (req, res) => {
     res.write(`event: progress\ndata: ${JSON.stringify(current.progress)}\n\n`);
     if (current.status === 'completed') {
       res.write(`event: done\ndata: ${JSON.stringify({ project: current })}\n\n`);
+    } else if (current.status === 'error') {
+      res.write(`event: render_failed\ndata: ${JSON.stringify({ error: current.error || 'Erro desconhecido no render.', project: current })}\n\n`);
     }
   }
 
   const handler = ({ event, data }) => {
-    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    try { res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); } catch {}
   };
+
+  const keepAlive = setInterval(() => {
+    try { res.write(': ping\n\n'); } catch {}
+  }, 12000);
 
   progressBus.on(`project:${projectId}`, handler);
   req.on('close', () => {
+    clearInterval(keepAlive);
     progressBus.off(`project:${projectId}`, handler);
   });
 });

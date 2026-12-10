@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=1.6.4">
+  <link rel="stylesheet" href="/css/style.css?v=1.7.0">
 </head>
 <body>
   <!-- Tela de Login (ativa quando Proteção de Acesso estiver ligada) -->
@@ -380,6 +380,14 @@
               </div>
             </div>
 
+            <div class="studio-formats-bar">
+              <span class="meta-line" style="font-weight:700; text-transform:uppercase; letter-spacing:0.5px;">Formatos HD:</span>
+              <label class="st-fmt-chip"><input type="checkbox" name="st-formats" value="9:16"> <span>📱 9:16</span></label>
+              <label class="st-fmt-chip"><input type="checkbox" name="st-formats" value="16:9"> <span>🖥️ 16:9</span></label>
+              <label class="st-fmt-chip"><input type="checkbox" name="st-formats" value="4:5"> <span>🖼️ 4:5</span></label>
+              <label class="st-fmt-chip"><input type="checkbox" name="st-formats" value="1:1"> <span>⬜ 1:1</span></label>
+            </div>
+
             <div class="custom-music-row">
               <label class="checkbox-inline" style="margin-right: 6px;">
                 <input type="checkbox" id="st-sfx-enabled" checked>
@@ -412,7 +420,7 @@
               </button>
             </div>
 
-            <!-- Progresso em Tempo Real (SSE) -->
+            <!-- Progresso em Tempo Real (SSE + Polling) -->
             <div id="render-progress-box" class="progress-box hidden">
               <div class="progress-bar-track">
                 <div id="render-progress-fill" class="progress-bar-fill" style="width: 0%"></div>
@@ -422,6 +430,8 @@
                 <strong id="render-progress-pct">0%</strong>
               </div>
             </div>
+
+            <div id="render-error-box" class="test-feedback error hidden"></div>
 
             <!-- Abas de Formatos Renderizados -->
             <div id="outputs-tabs" class="outputs-tabs hidden"></div>
@@ -886,6 +896,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="/js/app.js?v=1.6.4"></script>
+  <script src="/js/app.js?v=1.7.0"></script>
 </body>
 </html>
