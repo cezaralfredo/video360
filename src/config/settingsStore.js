@@ -111,6 +111,7 @@ function getMaskedSettings() {
       pexelsApiKey: maskSecret(s.media.pexelsApiKey),
       hasPexelsKey: Boolean(s.media.pexelsApiKey || process.env.PEXELS_API_KEY),
       pixabayApiKey: maskSecret(s.media.pixabayApiKey),
+      hasPixabayKey: Boolean(s.media.pixabayApiKey || process.env.PIXABAY_API_KEY),
       whisperApiKey: maskSecret(s.media.whisperApiKey),
       hasWhisperKey: Boolean(s.media.whisperApiKey || process.env.GROQ_API_KEY || process.env.OPENAI_API_KEY),
       useAiVisuals: s.media.useAiVisuals !== false

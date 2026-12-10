@@ -270,6 +270,7 @@
         $('cfg-jev-auto-style').checked = s.jev?.autoStyleDirection !== false;
         $('cfg-jev-broll').checked = s.jev?.brollCurator !== false;
 
+        if ($('cfg-pixabay-key')) $('cfg-pixabay-key').value = s.media?.pixabayApiKey || '';
         $('cfg-pexels-key').value = s.media?.pexelsApiKey || '';
         if ($('cfg-whisper-key')) $('cfg-whisper-key').value = s.media?.whisperApiKey || '';
         $('cfg-use-ai-visuals').checked = s.media?.useAiVisuals !== false;
@@ -668,6 +669,7 @@
             brollCurator: $('cfg-jev-broll').checked
           },
           media: {
+            pixabayApiKey: $('cfg-pixabay-key') ? $('cfg-pixabay-key').value.trim() : undefined,
             pexelsApiKey: $('cfg-pexels-key').value.trim(),
             whisperApiKey: $('cfg-whisper-key') ? $('cfg-whisper-key').value.trim() : undefined,
             useAiVisuals: $('cfg-use-ai-visuals').checked
@@ -792,6 +794,35 @@
       btn.textContent = orig;
     }
   });
+
+  // Testar Pixabay B-Roll ao vivo
+  if ($('btn-test-pixabay')) {
+    $('btn-test-pixabay').addEventListener('click', async () => {
+      const fb = $('pexels-test-feedback');
+      fb.className = 'test-feedback loading';
+      fb.textContent = '⏳ Testando chave da Pixabay Video API...';
+      try {
+        const res = await fetch('/api/settings/test-pixabay', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pixabayApiKey: $('cfg-pixabay-key').value.trim() })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          fb.className = 'test-feedback success';
+          fb.textContent = `✓ ${data.message}`;
+          showToast(data.message, 'success');
+        } else {
+          fb.className = 'test-feedback error';
+          fb.textContent = `✕ ${data.error}`;
+          showToast(data.error, 'error');
+        }
+      } catch (err) {
+        fb.className = 'test-feedback error';
+        fb.textContent = `✕ Erro: ${err.message}`;
+      }
+    });
+  }
 
   // Testar Pexels B-Roll ao vivo
   $('btn-test-pexels').addEventListener('click', async () => {

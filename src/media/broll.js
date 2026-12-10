@@ -5,13 +5,40 @@ const { loadSettings } = require('../config/settingsStore');
 const { selectBestBrollWithJev } = require('../director/jevDecider');
 
 /**
- * Buscador de Mídia por Cena (B-Roll HD + Imagens IA + Fallback Estúdio Branded)
- * Prioridade:
- * 1) Imagem enviada do Social360 / usuário (para cena 1 ou quando configurada)
- * 2) Pexels HD Video API (se PEXELS_API_KEY estiver configurada)
- * 3) Pollinations AI Visual (imagem conceitual gratuita sob medida para visualQuery)
- * 4) Fundo cinematográfico procedural da marca em Sharp/SVG (100% offline fallback)
+ * Buscador de Mídia por Cena (Upload Próprio + Pixabay HD + Pexels HD + IA Visual + Branded)
  */
+
+async function fetchPixabayVideo(query, destPath, apiKey, scene = {}) {
+  const cleanQ = String(query || 'modern business technology').replace(/[^\w\sÀ-ÿ-]/g, ' ').replace(/\s+/g, ' ').trim();
+  const shortQ = cleanQ.split(' ').slice(0, 2).join(' ') || 'business';
+  const queriesToTry = [cleanQ.slice(0, 95)];
+  if (shortQ !== cleanQ && shortQ.length >= 3) queriesToTry.push(shortQ);
+
+  let hits = [];
+  for (const q of queriesToTry) {
+    const url = `https://pixabay.com/api/videos/?key=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(q)}&per_page=6&safesearch=true`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`Pixabay HTTP ${res.status}`);
+    const data = await res.json();
+    if (Array.isArray(data?.hits) && data.hits.length > 0) {
+      hits = data.hits;
+      break;
+    }
+  }
+
+  if (hits.length === 0) throw new Error('Nenhum vídeo Pixabay encontrado');
+
+  const chosen = (await selectBestBrollWithJev(scene, hits)) || hits[0];
+  const vMap = chosen.videos || {};
+  const videoUrl = vMap.large?.url || vMap.medium?.url || vMap.small?.url || vMap.tiny?.url;
+  if (!videoUrl) throw new Error('Sem link MP4 no Pixabay');
+
+  const dlRes = await fetch(videoUrl);
+  if (!dlRes.ok) throw new Error(`Download Pixabay HTTP ${dlRes.status}`);
+  const buf = Buffer.from(await dlRes.arrayBuffer());
+  fs.writeFileSync(destPath, buf);
+  return { type: 'video', path: destPath, source: 'pixabay-hd' };
+}
 
 async function fetchPexelsVideo(query, orientation = 'portrait', destPath, apiKey, scene = {}) {
   const url = `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&orientation=${orientation}&per_page=6&size=medium`;
@@ -103,6 +130,7 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
     brandColors = ['#0052FF', '#0A0E17', '#00D2FF'],
     sourceImagePath = null,
     useAiVisuals = savedMedia.useAiVisuals !== false,
+    pixabayApiKey = savedMedia.pixabayApiKey || process.env.PIXABAY_API_KEY,
     pexelsApiKey = savedMedia.pexelsApiKey || process.env.PEXELS_API_KEY
   } = options;
 
@@ -127,7 +155,16 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
     return { type: 'image', path: imgDest, source: 'source-cover' };
   }
 
-  // 2. Pexels HD Video B-Roll (se chave configurada)
+  // 2A. Pixabay HD Video B-Roll (chave gratuita instantânea em pixabay.com/api/docs)
+  if (pixabayApiKey && scene.visualMode !== 'ai_image' && scene.visualMode !== 'source_image') {
+    try {
+      return await fetchPixabayVideo(scene.visualQuery || 'modern business technology', vidDest, pixabayApiKey, scene);
+    } catch (err) {
+      console.warn(`⚠️ [B-Roll] Pixabay falhou na cena ${idx} (${err.message}). Tentando próximo provedor...`);
+    }
+  }
+
+  // 2B. Pexels HD Video B-Roll (secundário, se chave configurada)
   if (pexelsApiKey && scene.visualMode !== 'ai_image' && scene.visualMode !== 'source_image') {
     try {
       return await fetchPexelsVideo(scene.visualQuery || 'modern business technology', 'portrait', vidDest, pexelsApiKey, scene);

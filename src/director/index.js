@@ -234,20 +234,31 @@ async function callDirectorLlm(systemPrompt, userPrompt, llmOptions = {}) {
           { role: 'user', content: userPrompt }
         ]
       };
-      // OpenCode Zen e NVIDIA NIM roteiam múltiplos modelos (Claude/DeepSeek-R1/Free) que podem recusar response_format
-      if (provider !== 'opencode' && provider !== 'nvidia') {
+      // OpenCode Zen, NVIDIA NIM e modelos :free da OpenRouter podem recusar response_format
+      const isFreeOpenRouter = provider === 'openrouter' && (String(finalModel).includes(':free') || finalModel === 'openrouter/free');
+      if (provider !== 'opencode' && provider !== 'nvidia' && !isFreeOpenRouter) {
         payload.response_format = { type: 'json_object' };
       }
 
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${apiKey}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json().catch(() => ({}));
+      const headers = {
+        'Authorization': `Bearer ${apiKey}`,
+        'Content-Type': 'application/json'
+      };
+      if (provider === 'openrouter') {
+        headers['HTTP-Referer'] = process.env.BASE_URL || 'https://video360.anauedesign.com.br';
+        headers['X-Title'] = 'Video360 Studio';
+      }
+
+      let res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(payload) });
+      let data = await res.json().catch(() => ({}));
+
+      // Fallback automático: se o provedor recusou response_format com 400/422, tenta novamente sem ele
+      if (!res.ok && (res.status === 400 || res.status === 422) && payload.response_format) {
+        delete payload.response_format;
+        res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(payload) });
+        data = await res.json().catch(() => ({}));
+      }
+
       if (!res.ok) throw new Error(data?.error?.message || data?.detail || data?.message || `${provider} HTTP ${res.status}`);
       rawText = data?.choices?.[0]?.message?.content || '';
     }

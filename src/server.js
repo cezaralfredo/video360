@@ -214,7 +214,7 @@ app.get('/api/health', (req, res) => {
   res.json({
     ok: ffmpeg.available,
     service: 'video360-studio',
-    version: '1.6.0',
+    version: '1.6.1',
     ffmpeg,
     capabilities: {
       directorLlm: activeLlm ? `${activeLlm.provider} (${activeLlm.model})` : 'native-structured',
@@ -224,6 +224,7 @@ app.get('/api/health', (req, res) => {
       whisperReady: Boolean(resolveWhisperCredentials()),
       authActive: isAuthActive(),
       brandKitLogo: Boolean(saved.brandKit?.logoPath && fs.existsSync(saved.brandKit.logoPath)),
+      pixabayBroll: Boolean(saved.media?.pixabayApiKey || process.env.PIXABAY_API_KEY),
       pexelsBroll: Boolean(saved.media?.pexelsApiKey || process.env.PEXELS_API_KEY),
       premiumTts: Boolean(saved.tts?.elevenLabsApiKey || saved.tts?.openaiApiKey || process.env.ELEVENLABS_API_KEY || process.env.OPENAI_API_KEY),
       mcpEndpoint: '/mcp'
@@ -270,6 +271,30 @@ app.post('/api/settings/test-jev', requireApiKeyIfExternal, async (req, res) => 
     const { apiKey, model, endpoint } = req.body || {};
     const result = await testJevConnection({ apiKey, model, endpoint });
     res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/settings/test-pixabay', requireApiKeyIfExternal, async (req, res) => {
+  try {
+    const savedKey = loadSettings().media?.pixabayApiKey || process.env.PIXABAY_API_KEY || '';
+    const incoming = req.body?.pixabayApiKey;
+    const realKey = (!incoming || isMaskedValue(incoming)) ? savedKey : String(incoming).trim();
+    if (!realKey) {
+      return res.json({ ok: false, error: 'Informe sua Pixabay API Key (gratuita e instantânea em pixabay.com/api/docs) para testar.' });
+    }
+    const r = await fetch(`https://pixabay.com/api/videos/?key=${encodeURIComponent(realKey)}&q=technology&per_page=3`);
+    const text = await r.text();
+    let data = null;
+    try { data = JSON.parse(text); } catch {}
+    if (r.ok && data) {
+      return res.json({
+        ok: true,
+        message: `Pixabay B-Roll HD conectado! (${data.totalHits || data.total || 0} vídeos disponíveis para busca + curadoria Jev)`
+      });
+    }
+    return res.json({ ok: false, error: `Pixabay retornou HTTP ${r.status}: ${text.slice(0, 120)}` });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }

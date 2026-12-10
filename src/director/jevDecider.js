@@ -228,13 +228,16 @@ async function selectBestBrollWithJev(scene, videos = [], overrides = {}) {
   const pool = videos.slice(0, 6);
   const criteria = {};
   pool.forEach((v, i) => {
-    const slug = String(v.url || '')
-      .replace(/^https?:\/\/[^/]+\/video\//i, '')
+    const slug = String(v.url || v.pageURL || '')
+      .replace(/^https?:\/\/[^/]+\/videos?\//i, '')
       .replace(/-\d+\/?$/, '')
       .replace(/-/g, ' ')
       .trim();
-    const author = v.user?.name || 'creator';
-    criteria[`video_${i}`] = `Slug/descrição: "${slug || 'clipe genérico'}" | duração: ${v.duration || 0}s | resolução: ${v.width || 0}x${v.height || 0} | autor: ${author}`;
+    const tags = v.tags ? `Tags: "${v.tags}" | ` : '';
+    const author = v.user?.name || (typeof v.user === 'string' ? v.user : 'creator');
+    const w = v.width || v.videos?.large?.width || v.videos?.medium?.width || 0;
+    const h = v.height || v.videos?.large?.height || v.videos?.medium?.height || 0;
+    criteria[`video_${i}`] = `${tags}Descrição: "${slug || 'clipe'}" | duração: ${v.duration || 0}s | resolução: ${w}x${h} | autor: ${author}`;
   });
 
   try {

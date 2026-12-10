@@ -223,6 +223,7 @@ async function renderVideoProject({
         brandColors: blueprint.brand?.colors,
         sourceImagePath,
         useAiVisuals: isDraft ? false : useAiVisuals,
+        pixabayApiKey: isDraft ? '' : undefined,
         pexelsApiKey: isDraft ? '' : undefined
       })
     ]);

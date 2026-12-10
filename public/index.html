@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=1.6.0">
+  <link rel="stylesheet" href="/css/style.css?v=1.6.1">
 </head>
 <body>
   <!-- Tela de Login (ativa quando Proteção de Acesso estiver ligada) -->
@@ -604,24 +604,37 @@
             <div id="jev-test-feedback" class="test-feedback hidden"></div>
           </div>
 
-          <!-- Card 2: B-Roll HD & Voz Neural (TTS) -->
+          <!-- Card 2: B-Roll HD (Pixabay / Pexels) & Voz Neural (TTS) -->
           <div class="panel-card">
             <div class="panel-header compact">
               <div>
-                <h2>🎞️ Mídia B-Roll HD &amp; Voz Neural (TTS)</h2>
-                <p>Configure vídeos de banco HD (Pexels gratuito) e a voz da locução dos vídeos.</p>
+                <h2>🎞️ Mídia B-Roll HD (Pixabay / Pexels) &amp; Voz Neural (TTS)</h2>
+                <p>Configure vídeos de banco HD gratuitos (<a href="https://pixabay.com/api/docs/" target="_blank" rel="noopener" style="color:var(--accent);">Pixabay API — chave instantânea</a> ou Pexels) e a voz da locução.</p>
               </div>
-              <button type="button" id="btn-test-pexels" class="btn-ghost-sm">🔍 Testar Pexels</button>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" id="btn-test-pixabay" class="btn-ghost-sm">🔍 Testar Pixabay</button>
+                <button type="button" id="btn-test-pexels" class="btn-ghost-sm">🔍 Testar Pexels</button>
+              </div>
             </div>
 
             <div class="grid-2" style="margin-bottom: 16px;">
               <div class="field-group">
-                <label for="cfg-pexels-key">Pexels API Key (B-Roll HD Gratuito)</label>
+                <label for="cfg-pixabay-key">🎬 Pixabay API Key (B-Roll HD Gratuito — Recomendado)</label>
                 <div class="secret-input-wrap">
-                  <input type="password" id="cfg-pexels-key" placeholder="Chave gratuita em pexels.com/api">
+                  <input type="password" id="cfg-pixabay-key" placeholder="Chave gratuita instantânea em pixabay.com/api/docs">
+                  <button type="button" class="btn-eye" data-target="cfg-pixabay-key" title="Mostrar/Ocultar">👁️</button>
+                </div>
+              </div>
+              <div class="field-group">
+                <label for="cfg-pexels-key">Pexels API Key (Opcional / Secundário)</label>
+                <div class="secret-input-wrap">
+                  <input type="password" id="cfg-pexels-key" placeholder="Opcional caso já possua chave Pexels">
                   <button type="button" class="btn-eye" data-target="cfg-pexels-key" title="Mostrar/Ocultar">👁️</button>
                 </div>
               </div>
+            </div>
+
+            <div class="grid-2" style="margin-bottom: 16px;">
               <div class="field-group">
                 <label for="cfg-tts-provider">Motor de Locução (TTS)</label>
                 <select id="cfg-tts-provider">
@@ -630,6 +643,13 @@
                   <option value="openai">🧠 OpenAI TTS (Onyx / Nova / Alloy)</option>
                   <option value="elevenlabs">🔥 ElevenLabs (Ultra-Realista)</option>
                 </select>
+              </div>
+              <div class="field-group">
+                <label for="cfg-whisper-key">🎙️ Whisper API Key p/ Auto-Clipping (Groq / OpenAI)</label>
+                <div class="secret-input-wrap">
+                  <input type="password" id="cfg-whisper-key" placeholder="Chave Groq (gsk_...) ou OpenAI (herda da LLM se vazio)">
+                  <button type="button" class="btn-eye" data-target="cfg-whisper-key" title="Mostrar/Ocultar">👁️</button>
+                </div>
               </div>
             </div>
 
@@ -665,14 +685,6 @@
               <div class="field-group">
                 <label for="cfg-tts-eleven-voice">ElevenLabs Voice ID (Opcional)</label>
                 <input type="text" id="cfg-tts-eleven-voice" placeholder="Ex: pNInz6obpgDQGcFmaJgB">
-              </div>
-            </div>
-
-            <div class="field-group" style="margin-bottom: 14px;">
-              <label for="cfg-whisper-key">🎙️ Whisper API Key p/ Auto-Clipping (Opcional — herda se LLM for Groq ou OpenAI)</label>
-              <div class="secret-input-wrap">
-                <input type="password" id="cfg-whisper-key" placeholder="Cole chave Groq (gsk_...) para Whisper ultrarrápido ou OpenAI (sk-...)">
-                <button type="button" class="btn-eye" data-target="cfg-whisper-key" title="Mostrar/Ocultar">👁️</button>
               </div>
             </div>
 
@@ -825,6 +837,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="/js/app.js?v=1.6.0"></script>
+  <script src="/js/app.js?v=1.6.1"></script>
 </body>
 </html>
