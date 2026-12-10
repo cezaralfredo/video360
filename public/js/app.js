@@ -131,8 +131,10 @@
 
   function setSidebarNavActive(tab) {
     const navCreate = $('nav-create');
+    const navAutoclip = $('nav-autoclip');
     const navSettings = $('btn-open-settings');
     if (navCreate) navCreate.classList.toggle('active', tab === 'create');
+    if (navAutoclip) navAutoclip.classList.toggle('active', tab === 'autoclip');
     if (navSettings) navSettings.classList.toggle('active', tab === 'settings');
   }
 
@@ -204,19 +206,51 @@
     if (state.eventSource) { state.eventSource.close(); state.eventSource = null; }
     state.activeProject = null;
     $('view-create').classList.remove('hidden');
+    $('view-autoclip').classList.add('hidden');
     $('view-studio').classList.add('hidden');
     $('view-settings').classList.add('hidden');
     setSidebarNavActive('create');
     renderProjectsList();
   }
 
+  function showAutoClipView() {
+    if (state.eventSource) { state.eventSource.close(); state.eventSource = null; }
+    state.activeProject = null;
+    $('view-create').classList.add('hidden');
+    $('view-autoclip').classList.remove('hidden');
+    $('view-studio').classList.add('hidden');
+    $('view-settings').classList.add('hidden');
+    setSidebarNavActive('autoclip');
+    renderProjectsList();
+  }
+
+  async function loadStorageSummary() {
+    const box = $('storage-summary-box');
+    if (!box) return;
+    try {
+      const res = await fetch('/api/system/storage');
+      const data = await res.json();
+      if (data.ok && data.storage) {
+        const s = data.storage;
+        box.innerHTML = `
+          <span class="jev-metric-pill info">💾 Total: ${s.totalMb} MB (${s.totalFiles} arquivos)</span>
+          <span class="jev-metric-pill">🎬 Renders: ${s.outputs.mb} MB</span>
+          <span class="jev-metric-pill">📤 Uploads: ${s.uploads.mb} MB</span>
+          <span class="jev-metric-pill">🎵 Trilhas Cache: ${s.audio.mb} MB</span>
+        `;
+      }
+    } catch {}
+  }
+
   async function showSettingsView() {
     if (state.eventSource) { state.eventSource.close(); state.eventSource = null; }
     $('view-create').classList.add('hidden');
+    $('view-autoclip').classList.add('hidden');
     $('view-studio').classList.add('hidden');
     $('view-settings').classList.remove('hidden');
     setSidebarNavActive('settings');
     $('cfg-mcp-endpoint-url').textContent = `${window.location.origin}/mcp`;
+    loadStorageSummary();
 
     try {
       const res = await fetch('/api/settings');
@@ -237,6 +271,7 @@
         $('cfg-jev-broll').checked = s.jev?.brollCurator !== false;
 
         $('cfg-pexels-key').value = s.media?.pexelsApiKey || '';
+        if ($('cfg-whisper-key')) $('cfg-whisper-key').value = s.media?.whisperApiKey || '';
         $('cfg-use-ai-visuals').checked = s.media?.useAiVisuals !== false;
 
         $('cfg-tts-provider').value = s.tts?.provider || 'auto';
@@ -285,6 +320,7 @@
       if (!res.ok) throw new Error(data.error || 'Projeto não encontrado.');
       state.activeProject = data.project;
       $('view-create').classList.add('hidden');
+      $('view-autoclip').classList.add('hidden');
       $('view-settings').classList.add('hidden');
       $('view-studio').classList.remove('hidden');
       setSidebarNavActive('project');
@@ -490,8 +526,38 @@
     dlBar.classList.remove('hidden');
     $('btn-download-mp4').href = chosen.url;
     $('btn-download-mp4').download = chosen.fileName;
-    const tagQual = chosen.isDraft ? '⚡ Preview 480p' : '🚀 Final 1080p HD';
+    const tagQual = chosen.isDraft ? '⚡ Preview 480p' : (chosen.clipNumber ? `✂️ Corte #${chosen.clipNumber} (★ ${chosen.viralScore}/10)` : '🚀 Final 1080p HD');
     $('output-meta-info').textContent = `${tagQual} · ${chosen.width}x${chosen.height} · ${chosen.durationSec}s · ${chosen.sizeMb} MB`;
+
+    // Auto-QA Visual & Storyboard 2x2 (se já rodou neste projeto)
+    const qaBox = $('visual-qa-box');
+    if (qaBox) {
+      const qa = p.visualQa;
+      if (qa && qa.storyboardUrl) {
+        qaBox.classList.remove('hidden');
+        const scoreEl = $('visual-qa-score');
+        scoreEl.className = `jev-metric-pill ${qa.approved ? 'good' : 'warn'}`;
+        scoreEl.textContent = `${qa.approved ? '✓ Aprovado' : '⚠ Ajustes'} · ★ ${qa.overallScore}/10`;
+        const strengthsHtml = (qa.strengths || []).map(x => `<div>✅ ${escapeHtml(x)}</div>`).join('');
+        const issuesHtml = (qa.issues || []).map(x => `<div>⚠️ ${escapeHtml(x)}</div>`).join('');
+        const fixBtn = qa.recommendedFixPrompt
+          ? `<button type="button" id="btn-apply-qa-fix" class="btn-ghost-sm" style="align-self:flex-start; margin-top:4px;">⚡ Aplicar sugestão no Chat Diretor</button>`
+          : '';
+        $('visual-qa-details').innerHTML = `${strengthsHtml}${issuesHtml}<div class="meta-line">Motor: ${escapeHtml(qa.engine || 'vision')} · ${qa.latencyMs || 0}ms</div>${fixBtn}`;
+        $('visual-qa-storyboard').src = qa.storyboardUrl;
+        $('visual-qa-img-link').href = qa.storyboardUrl;
+        const applyBtn = $('btn-apply-qa-fix');
+        if (applyBtn) {
+          applyBtn.addEventListener('click', () => {
+            $('in-chat-instruction').value = qa.recommendedFixPrompt;
+            $('in-chat-instruction').focus();
+            showToast('Sugestão copiada para o Chat Diretor — clique em Enviar!', 'info');
+          });
+        }
+      } else {
+        qaBox.classList.add('hidden');
+      }
+    }
   }
 
   function subscribeToProjectEvents(projectId) {
@@ -540,6 +606,7 @@
   // Event Listeners
   $('btn-new-project').addEventListener('click', showCreateView);
   if ($('nav-create')) $('nav-create').addEventListener('click', showCreateView);
+  if ($('nav-autoclip')) $('nav-autoclip').addEventListener('click', showAutoClipView);
   $('btn-open-settings').addEventListener('click', showSettingsView);
   $('cfg-llm-provider').addEventListener('change', updateLlmProviderHints);
   $('btn-settings-back').addEventListener('click', () => {
@@ -602,6 +669,7 @@
           },
           media: {
             pexelsApiKey: $('cfg-pexels-key').value.trim(),
+            whisperApiKey: $('cfg-whisper-key') ? $('cfg-whisper-key').value.trim() : undefined,
             useAiVisuals: $('cfg-use-ai-visuals').checked
           },
           tts: {
@@ -930,6 +998,116 @@
 
   $('btn-render-now').addEventListener('click', () => triggerRender('final'));
   if ($('btn-render-draft')) $('btn-render-draft').addEventListener('click', () => triggerRender('draft'));
+
+  // Formulário Modo Auto-Clipping (OpusClip: Vídeo Longo -> Cortes Virais)
+  if ($('form-autoclip')) {
+    $('form-autoclip').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const file = $('ac-video-file').files?.[0];
+      if (!file) return showToast('Selecione um vídeo longo primeiro.', 'error');
+
+      const btn = $('btn-submit-autoclip');
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '⏳ Enviando vídeo e iniciando Auto-Clipper...';
+
+      try {
+        const fd = new FormData();
+        fd.append('video', file);
+        fd.append('title', $('ac-title').value.trim());
+        fd.append('maxClips', $('ac-max-clips').value);
+        fd.append('targetDurationSec', $('ac-duration').value);
+        fd.append('format', $('ac-format').value);
+        fd.append('captionStyle', $('ac-caption-style').value);
+        fd.append('removeSilences', String($('ac-remove-silences').checked));
+
+        const res = await fetch('/api/autoclip', { method: 'POST', body: fd });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || 'Falha ao iniciar Auto-Clipping.');
+
+        $('form-autoclip').reset();
+        showToast('✂️ Auto-Clipping iniciado! Acompanhe os cortes em tempo real.', 'success');
+        await loadProjects();
+        await openProject(data.project.id);
+      } catch (err) {
+        showToast(`✕ ${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    });
+  }
+
+  // Auto-QA Visual + Storyboard 2x2
+  if ($('btn-run-visual-qa')) {
+    $('btn-run-visual-qa').addEventListener('click', async () => {
+      if (!state.activeProject) return;
+      const btn = $('btn-run-visual-qa');
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '👁️ Auditando...';
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/visual-qa`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fileName: state.activeOutputFormat })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || 'Falha no Auto-QA Visual.');
+        state.activeProject = data.project;
+        renderOutputsPlayer();
+        showToast(`👁️ Auto-QA Visual concluído: ★ ${data.visualQa.overallScore}/10`, 'success');
+      } catch (err) {
+        showToast(`✕ ${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    });
+  }
+
+  // Envio direto do MP4 finalizado para o Social360
+  if ($('btn-send-social360')) {
+    $('btn-send-social360').addEventListener('click', async () => {
+      if (!state.activeProject) return;
+      const btn = $('btn-send-social360');
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '⏳ Enviando...';
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/send-to-social360`, { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || 'Falha ao enviar para o Social360.');
+        showToast(data.message, 'success');
+      } catch (err) {
+        showToast(`✕ ${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    });
+  }
+
+  // Armazenamento & Limpeza de Disco
+  if ($('btn-refresh-storage')) $('btn-refresh-storage').addEventListener('click', loadStorageSummary);
+  if ($('btn-run-cleanup')) {
+    $('btn-run-cleanup').addEventListener('click', async () => {
+      if (!confirm('Limpar arquivos temporários e projetos/uploads mais antigos que 15 dias?')) return;
+      try {
+        const res = await fetch('/api/system/cleanup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ retentionDays: 15 })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error);
+        showToast(data.message, 'success');
+        await loadStorageSummary();
+      } catch (err) {
+        showToast(`✕ ${err.message}`, 'error');
+      }
+    });
+  }
 
   $('btn-copy-video-url').addEventListener('click', async () => {
     const url = $('btn-download-mp4').href;

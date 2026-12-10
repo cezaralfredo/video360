@@ -3,6 +3,7 @@ const path = require('path');
 const crypto = require('crypto');
 const EventEmitter = require('events');
 const { renderVideoProject } = require('./renderer');
+const { runAutoClipPipeline } = require('../media/autoClipper');
 
 const DATA_DIR = path.join(__dirname, '..', '..', 'data');
 const OUTPUT_DIR = path.join(__dirname, '..', '..', 'output');
@@ -286,7 +287,30 @@ function enqueueRenderJob(projectId, options = {}) {
   emitProjectEvent(projectId, 'progress', { percent: 3, stage: 'queued', message: 'Na fila de renderização...' });
 
   if (!renderQueue.some(j => j.projectId === projectId)) {
-    renderQueue.push({ projectId, options });
+    renderQueue.push({ type: 'render', projectId, options });
+  }
+  processNextJob();
+  return getProjectById(projectId);
+}
+
+/**
+ * Enfileira processamento assíncrono de Auto-Clipping (OpusClip) de um vídeo longo.
+ */
+function enqueueAutoClipJob(projectId, options = {}) {
+  const project = getProjectById(projectId);
+  if (!project) throw new Error('Projeto não encontrado.');
+
+  updateProject(projectId, p => ({
+    ...p,
+    status: 'queued',
+    error: null,
+    progress: { percent: 4, stage: 'queued', message: '✂️ Vídeo na fila do Auto-Clipper (Whisper + Jev)...' }
+  }));
+
+  emitProjectEvent(projectId, 'progress', { percent: 4, stage: 'queued', message: '✂️ Vídeo na fila do Auto-Clipper...' });
+
+  if (!renderQueue.some(j => j.projectId === projectId)) {
+    renderQueue.push({ type: 'autoclip', projectId, options });
   }
   processNextJob();
   return getProjectById(projectId);
@@ -297,7 +321,7 @@ async function processNextJob() {
   isWorkerRunning = true;
 
   const job = renderQueue.shift();
-  const { projectId, options = {} } = job;
+  const { type = 'render', projectId, options = {} } = job;
 
   try {
     const project = getProjectById(projectId);
@@ -305,6 +329,48 @@ async function processNextJob() {
 
     const projDir = path.join(OUTPUT_DIR, projectId);
     fs.mkdirSync(projDir, { recursive: true });
+
+    if (type === 'autoclip') {
+      updateProject(projectId, p => ({
+        ...p,
+        status: 'rendering',
+        progress: { percent: 6, stage: 'starting', message: '✂️ Iniciando motor de Auto-Clipping (OpusClip)...' }
+      }));
+
+      const result = await runAutoClipPipeline({
+        projectId,
+        sourceVideoPath: options.sourceVideoPath,
+        outputDir: projDir,
+        maxClips: options.maxClips || 3,
+        targetDurationSec: options.targetDurationSec || 35,
+        formatId: options.formatId || '9:16',
+        captionStyle: options.captionStyle || 'hormozi-bold',
+        removeSilences: options.removeSilences !== false,
+        brandName: options.brandName || project.blueprint?.brand?.name,
+        brandHandle: options.brandHandle || project.blueprint?.brand?.handle,
+        brandColors: options.brandColors || project.blueprint?.brand?.colors,
+        onProgress: (prog) => {
+          updateProject(projectId, p => ({ ...p, progress: prog }));
+          emitProjectEvent(projectId, 'progress', prog);
+        }
+      });
+
+      const finished = updateProject(projectId, p => ({
+        ...p,
+        status: 'completed',
+        outputs: result.outputs,
+        autoClipMeta: {
+          transcriptProvider: result.transcriptProvider,
+          clipsCount: result.clipsCount,
+          clips: result.clipsMeta
+        },
+        progress: { percent: 100, stage: 'completed', message: `✂️ ${result.clipsCount} corte(s) viral(is) gerado(s)!` },
+        error: null
+      }));
+
+      emitProjectEvent(projectId, 'done', { project: finished, quality: 'autoclip' });
+      return;
+    }
 
     updateProject(projectId, p => ({
       ...p,
@@ -381,6 +447,7 @@ module.exports = {
   updateProject,
   deleteProject,
   enqueueRenderJob,
+  enqueueAutoClipJob,
   appendBlueprintHistory,
   undoProjectBlueprint,
   redoProjectBlueprint,

@@ -25,6 +25,7 @@ const DEFAULT_SETTINGS = {
   media: {
     pexelsApiKey: '',
     pixabayApiKey: '',
+    whisperApiKey: '', // Opcional: Groq (gsk_...) ou OpenAI (sk-...) para transcrição do Auto-Clipping
     useAiVisuals: true
   },
   tts: {
@@ -110,6 +111,8 @@ function getMaskedSettings() {
       pexelsApiKey: maskSecret(s.media.pexelsApiKey),
       hasPexelsKey: Boolean(s.media.pexelsApiKey || process.env.PEXELS_API_KEY),
       pixabayApiKey: maskSecret(s.media.pixabayApiKey),
+      whisperApiKey: maskSecret(s.media.whisperApiKey),
+      hasWhisperKey: Boolean(s.media.whisperApiKey || process.env.GROQ_API_KEY || process.env.OPENAI_API_KEY),
       useAiVisuals: s.media.useAiVisuals !== false
     },
     tts: {
@@ -171,6 +174,7 @@ function saveSettings(incoming = {}) {
     media: {
       pexelsApiKey: resolveSecret(incoming.media?.pexelsApiKey, existing.media.pexelsApiKey),
       pixabayApiKey: resolveSecret(incoming.media?.pixabayApiKey, existing.media.pixabayApiKey),
+      whisperApiKey: resolveSecret(incoming.media?.whisperApiKey, existing.media.whisperApiKey),
       useAiVisuals: incoming.media?.useAiVisuals !== undefined ? Boolean(incoming.media.useAiVisuals) : existing.media.useAiVisuals
     },
     tts: {

@@ -473,6 +473,41 @@ button:disabled { opacity: 0.55; cursor: wait; }
   border-radius: 8px;
 }
 
+/* Auto-QA Visual & Auto-Clipping */
+.file-input-dark {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--bg-input);
+  border: 1px dashed rgba(56, 189, 248, 0.4);
+  color: var(--text);
+  font-size: 0.84rem;
+  cursor: pointer;
+}
+.visual-qa-box {
+  margin-top: 16px;
+  padding: 14px;
+  border-radius: 11px;
+  background: rgba(16, 185, 129, 0.07);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+}
+.visual-qa-details {
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.visual-qa-details strong { color: var(--text); }
+.visual-qa-img {
+  width: 100%;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  display: block;
+}
+
 @media (max-width: 1024px) {
   .workspace-shell { grid-template-columns: 1fr; }
   .studio-grid { grid-template-columns: 1fr; }

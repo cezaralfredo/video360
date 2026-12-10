@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=1.5.0">
+  <link rel="stylesheet" href="/css/style.css?v=1.6.0">
 </head>
 <body>
   <!-- Tela de Login (ativa quando Proteção de Acesso estiver ligada) -->
@@ -53,6 +53,10 @@
         <button type="button" id="nav-create" class="sidebar-nav-btn active">
           <span class="sidebar-nav-icon">🎬</span>
           <span>Novo Briefing</span>
+        </button>
+        <button type="button" id="nav-autoclip" class="sidebar-nav-btn">
+          <span class="sidebar-nav-icon">✂️</span>
+          <span>Auto-Clipping (OpusClip)</span>
         </button>
         <button type="button" id="btn-open-settings" class="sidebar-nav-btn">
           <span class="sidebar-nav-icon">⚙️</span>
@@ -220,6 +224,23 @@
             <div id="auth-save-feedback" class="test-feedback hidden"></div>
           </div>
 
+          <!-- Card 5: Armazenamento & Limpeza de Disco -->
+          <div class="panel-card">
+            <div class="panel-header compact">
+              <div>
+                <h2>🧹 Armazenamento &amp; Limpeza Automática</h2>
+                <p>Monitore o espaço usado pelos vídeos renderizados e uploads no servidor Docker.</p>
+              </div>
+              <div style="display:flex; gap:8px;">
+                <button type="button" id="btn-refresh-storage" class="btn-ghost-sm">↻ Atualizar</button>
+                <button type="button" id="btn-run-cleanup" class="btn-danger-sm">🧹 Limpar Temporários &amp; Antigos (&gt;15d)</button>
+              </div>
+            </div>
+            <div id="storage-summary-box" class="jev-audit-content">
+              <span class="meta-line">Carregando uso de disco...</span>
+            </div>
+          </div>
+
           <div class="form-footer-actions">
             <div style="display:flex; flex-direction:column; gap:8px;">
               <label class="checkbox-inline">
@@ -375,11 +396,105 @@
 
             <div id="output-download-bar" class="download-bar hidden">
               <a id="btn-download-mp4" href="#" download class="btn-primary-sm">⬇ Baixar MP4</a>
-              <button id="btn-copy-video-url" type="button" class="btn-ghost-sm">🔗 Copiar URL API</button>
+              <button id="btn-send-social360" type="button" class="btn-primary-sm" style="background:linear-gradient(135deg,#10b981,#0284c7);">🚀 Enviar p/ Social360</button>
+              <button id="btn-run-visual-qa" type="button" class="btn-ghost-sm">👁️ Auto-QA Visual</button>
+              <button id="btn-copy-video-url" type="button" class="btn-ghost-sm">🔗 Copiar URL</button>
               <span id="output-meta-info" class="meta-line"></span>
+            </div>
+
+            <!-- Painel de Auto-QA Visual + Storyboard 2x2 -->
+            <div id="visual-qa-box" class="visual-qa-box hidden">
+              <div class="jev-audit-top">
+                <span class="section-label" style="margin-bottom:0;">👁️ Auto-QA Visual &amp; Storyboard 2x2</span>
+                <span id="visual-qa-score" class="jev-metric-pill good"></span>
+              </div>
+              <div id="visual-qa-details" class="visual-qa-details"></div>
+              <a id="visual-qa-img-link" href="#" target="_blank" rel="noopener">
+                <img id="visual-qa-storyboard" src="" alt="Storyboard 2x2 do Vídeo" class="visual-qa-img">
+              </a>
             </div>
           </div>
         </div>
+      </section>
+
+      <!-- VIEW 2B: Modo Auto-Clipping (OpusClip: Vídeo Longo -> Cortes Virais) -->
+      <section id="view-autoclip" class="panel-card hidden">
+        <div class="panel-header">
+          <div>
+            <h2>✂️ Auto-Clipping (Estilo OpusClip · Whisper + Jev)</h2>
+            <p>Envie um vídeo longo (podcast, entrevista, aula ou live) — o Video360 transcreve com timestamps, pontua os momentos mais virais via Jev System 1, remove silêncios e gera cortes prontos com Legenda Karaokê.</p>
+          </div>
+        </div>
+
+        <form id="form-autoclip" class="brief-form">
+          <div class="grid-2">
+            <div class="field-group">
+              <label for="ac-video-file">Vídeo Longo (MP4, MOV, WebM ou MKV — até 300 MB) *</label>
+              <input type="file" id="ac-video-file" accept="video/*" required class="file-input-dark">
+            </div>
+            <div class="field-group">
+              <label for="ac-title">Título do Episódio / Tema</label>
+              <input type="text" id="ac-title" placeholder="Ex: Podcast Escala com IA — Episódio 12">
+            </div>
+          </div>
+
+          <div class="grid-3">
+            <div class="field-group">
+              <label for="ac-max-clips">Quantidade de Cortes Virais</label>
+              <select id="ac-max-clips">
+                <option value="1">1 corte principal</option>
+                <option value="2">2 cortes</option>
+                <option value="3" selected>3 cortes (Recomendado)</option>
+                <option value="4">4 cortes</option>
+                <option value="5">5 cortes</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="ac-duration">Duração Alvo por Corte</label>
+              <select id="ac-duration">
+                <option value="20">~20s (Ultra-rápido)</option>
+                <option value="35" selected>~35s (Ideal Reels / Shorts)</option>
+                <option value="45">~45s (Explicativo)</option>
+                <option value="60">~60s (Completo)</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="ac-format">Formato de Saída</label>
+              <select id="ac-format">
+                <option value="9:16" selected>📱 9:16 Vertical (Reels/TikTok/Shorts)</option>
+                <option value="4:5">🖼️ 4:5 Retrato (Feed)</option>
+                <option value="1:1">⬜ 1:1 Quadrado</option>
+                <option value="16:9">🖥️ 16:9 Horizontal</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="field-group">
+              <label for="ac-caption-style">Estilo das Legendas Karaokê</label>
+              <select id="ac-caption-style">
+                <option value="hormozi-bold" selected>🔥 Hormozi Impact (Amarelo + Alto CTR)</option>
+                <option value="viral-hook">⚡ Gancho Viral (Ciano Elétrico)</option>
+                <option value="news-alert">🚨 Breaking News (Vermelho)</option>
+                <option value="editorial-clean">🌑 Editorial Dark</option>
+                <option value="luxury-gold">👑 Editorial Luxo (Dourado)</option>
+              </select>
+            </div>
+            <div class="field-group" style="justify-content:flex-end;">
+              <label class="checkbox-inline" style="padding:11px 14px; background:var(--bg-input); border:1px solid var(--border); border-radius:9px;">
+                <input type="checkbox" id="ac-remove-silences" checked>
+                <span>🔇 Remover silêncios e pausas longas automaticamente</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="form-footer-actions">
+            <span class="meta-line">💡 Dica: configure uma chave <strong>Groq (gsk_...)</strong> ou <strong>OpenAI</strong> em Configurações para transcrição Whisper + Jev ativo para ranqueamento viral.</span>
+            <button type="submit" id="btn-submit-autoclip" class="btn-primary-lg">
+              ✂️ Extrair Cortes Virais Agora
+            </button>
+          </div>
+        </form>
       </section>
       <!-- VIEW 3: Configurações de LLMs, B-Roll, Voz & MCP (Estilo Social360) -->
       <section id="view-settings" class="hidden">
@@ -553,6 +668,14 @@
               </div>
             </div>
 
+            <div class="field-group" style="margin-bottom: 14px;">
+              <label for="cfg-whisper-key">🎙️ Whisper API Key p/ Auto-Clipping (Opcional — herda se LLM for Groq ou OpenAI)</label>
+              <div class="secret-input-wrap">
+                <input type="password" id="cfg-whisper-key" placeholder="Cole chave Groq (gsk_...) para Whisper ultrarrápido ou OpenAI (sk-...)">
+                <button type="button" class="btn-eye" data-target="cfg-whisper-key" title="Mostrar/Ocultar">👁️</button>
+              </div>
+            </div>
+
             <label class="checkbox-inline">
               <input type="checkbox" id="cfg-use-ai-visuals" checked>
               <span>Gerar imagens conceituais com IA (Flux) automaticamente quando não houver vídeo B-Roll</span>
@@ -675,6 +798,23 @@
             <div id="auth-save-feedback" class="test-feedback hidden"></div>
           </div>
 
+          <!-- Card 5: Armazenamento & Limpeza de Disco -->
+          <div class="panel-card">
+            <div class="panel-header compact">
+              <div>
+                <h2>🧹 Armazenamento &amp; Limpeza Automática</h2>
+                <p>Monitore o espaço usado pelos vídeos renderizados e uploads no servidor Docker.</p>
+              </div>
+              <div style="display:flex; gap:8px;">
+                <button type="button" id="btn-refresh-storage" class="btn-ghost-sm">↻ Atualizar</button>
+                <button type="button" id="btn-run-cleanup" class="btn-danger-sm">🧹 Limpar Temporários &amp; Antigos (&gt;15d)</button>
+              </div>
+            </div>
+            <div id="storage-summary-box" class="jev-audit-content">
+              <span class="meta-line">Carregando uso de disco...</span>
+            </div>
+          </div>
+
           <div class="form-footer-actions">
             <button type="button" id="btn-settings-back" class="btn-ghost-sm">← Voltar ao Estúdio</button>
             <button type="submit" id="btn-save-settings" class="btn-primary-lg">💾 Salvar Configurações</button>
@@ -685,6 +825,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="/js/app.js?v=1.5.0"></script>
+  <script src="/js/app.js?v=1.6.0"></script>
 </body>
 </html>

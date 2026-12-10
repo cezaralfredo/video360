@@ -15,7 +15,10 @@ const {
 } = require('./director');
 const { loadSettings, getMaskedSettings, saveSettings, isMaskedValue } = require('./config/settingsStore');
 const { isJevActive, resolveJevConfig, evaluateBlueprintWithJev, testJevConnection } = require('./director/jevDecider');
+const { runVisualQaAudit } = require('./director/visualQa');
 const { MUSIC_MOODS, TRANSITION_STYLES } = require('./media/audioEngine');
+const { resolveWhisperCredentials } = require('./media/autoClipper');
+const { getStorageSummary, runStorageCleanup } = require('./engine/cleanup');
 const {
   hashPassword,
   verifySessionCookie,
@@ -35,6 +38,7 @@ const {
   updateProject,
   deleteProject,
   enqueueRenderJob,
+  enqueueAutoClipJob,
   appendBlueprintHistory,
   undoProjectBlueprint,
   redoProjectBlueprint,
@@ -81,6 +85,21 @@ const uploadLogo = multer({
     }
   }),
   limits: { fileSize: 10 * 1024 * 1024 } // 10 MB
+});
+
+const uploadLongVideo = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => {
+      const dir = path.join(UPLOADS_DIR, 'autoclip');
+      fs.mkdirSync(dir, { recursive: true });
+      cb(null, dir);
+    },
+    filename: (req, file, cb) => {
+      const ext = path.extname(file.originalname || '').toLowerCase().replace(/[^.a-z0-9]/g, '') || '.mp4';
+      cb(null, `long_${Date.now()}_${Math.random().toString(36).slice(2, 6)}${ext}`);
+    }
+  }),
+  limits: { fileSize: 300 * 1024 * 1024 } // 300 MB para vídeos longos (podcasts/lives)
 });
 
 /**
@@ -195,13 +214,14 @@ app.get('/api/health', (req, res) => {
   res.json({
     ok: ffmpeg.available,
     service: 'video360-studio',
-    version: '1.5.0',
+    version: '1.6.0',
     ffmpeg,
     capabilities: {
       directorLlm: activeLlm ? `${activeLlm.provider} (${activeLlm.model})` : 'native-structured',
       directorLlmActive: Boolean(activeLlm),
       jevActive: isJevActive(),
       jevModel: isJevActive() ? jevCfg.model : null,
+      whisperReady: Boolean(resolveWhisperCredentials()),
       authActive: isAuthActive(),
       brandKitLogo: Boolean(saved.brandKit?.logoPath && fs.existsSync(saved.brandKit.logoPath)),
       pexelsBroll: Boolean(saved.media?.pexelsApiKey || process.env.PEXELS_API_KEY),
@@ -624,6 +644,205 @@ app.post('/api/projects/:id/render', requireApiKeyIfExternal, (req, res) => {
     res.status(400).json({ ok: false, error: err.message });
   }
 });
+
+// ---------------------------------------------------------------------------
+// 2B. AUTO-CLIPPING (OPUSCLIP: VÍDEO LONGO -> CORTES VIRAIS WHISPER + JEV)
+// ---------------------------------------------------------------------------
+app.post('/api/autoclip', requireApiKeyIfExternal, uploadLongVideo.single('video'), (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ ok: false, error: 'Envie um vídeo (MP4, MOV, WebM ou MKV).' });
+    const bk = loadSettings().brandKit || {};
+    const title = String(req.body?.title || path.parse(req.file.originalname || 'Auto-Clipping').name).trim();
+    const formatId = req.body?.format || '9:16';
+    const captionStyle = req.body?.captionStyle || 'hormozi-bold';
+    const maxClips = Math.max(1, Math.min(5, Number(req.body?.maxClips) || 3));
+    const targetDurationSec = Math.max(15, Math.min(60, Number(req.body?.targetDurationSec) || 35));
+    const removeSilences = req.body?.removeSilences !== 'false' && req.body?.removeSilences !== false;
+
+    const blueprint = sanitizeBlueprint({
+      projectTitle: `✂️ ${title}`,
+      formats: [formatId],
+      captionStyle,
+      brand: {
+        name: req.body?.brandName || bk.name || 'Anauê Design',
+        handle: req.body?.brandHandle || bk.handle || '@anauedesign',
+        colors: [bk.primaryColor || '#0052FF', '#0A0E17', bk.accentColor || '#00D2FF']
+      },
+      scenes: [
+        {
+          role: 'hook',
+          badge: 'AUTO-CLIPPING',
+          headline: title.slice(0, 72),
+          narration: `Cortes automáticos gerados a partir de ${req.file.originalname}.`,
+          visualQuery: 'podcast studio video'
+        }
+      ],
+      directorNotes: `Modo Auto-Clipping (OpusClip): extraindo até ${maxClips} cortes de ~${targetDurationSec}s em ${formatId}.`
+    });
+
+    const project = createProjectRecord({ blueprint });
+    const queued = enqueueAutoClipJob(project.id, {
+      sourceVideoPath: req.file.path,
+      maxClips,
+      targetDurationSec,
+      formatId,
+      captionStyle,
+      removeSilences,
+      brandName: blueprint.brand.name,
+      brandHandle: blueprint.brand.handle,
+      brandColors: blueprint.brand.colors
+    });
+
+    res.status(201).json({ ok: true, project: queued });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 2C. AUTO-QA VISUAL (STORYBOARD 2x2 + REVISÃO POR IA VISÃO)
+// ---------------------------------------------------------------------------
+app.post('/api/projects/:id/visual-qa', requireApiKeyIfExternal, async (req, res) => {
+  try {
+    const project = getProjectById(req.params.id);
+    if (!project) return res.status(404).json({ ok: false, error: 'Projeto não encontrado.' });
+
+    const outputs = project.outputs || [];
+    if (outputs.length === 0) {
+      return res.status(400).json({ ok: false, error: 'Renderize o vídeo (Preview 480p ou Final HD) antes de rodar o Auto-QA Visual.' });
+    }
+
+    const requestedFile = req.body?.fileName;
+    const chosen = outputs.find(o => o.fileName === requestedFile) || outputs.find(o => !o.isDraft) || outputs[0];
+    const videoPath = path.join(OUTPUT_DIR, project.id, chosen.fileName);
+    if (!fs.existsSync(videoPath)) {
+      return res.status(404).json({ ok: false, error: 'Arquivo MP4 não encontrado em disco.' });
+    }
+
+    const sbFile = `storyboard_${chosen.fileName.replace(/\.mp4$/i, '')}.jpg`;
+    const sbPath = path.join(OUTPUT_DIR, project.id, sbFile);
+
+    const qa = await runVisualQaAudit({
+      videoPath,
+      storyboardOutPath: sbPath,
+      projectTitle: project.title
+    });
+
+    const qaRecord = {
+      ...qa,
+      fileName: chosen.fileName,
+      storyboardUrl: `/api/projects/${project.id}/files/${sbFile}?t=${Date.now()}`
+    };
+
+    const updated = updateProject(project.id, p => ({ ...p, visualQa: qaRecord }));
+    res.json({ ok: true, visualQa: qaRecord, project: updated });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 2D. ENVIO DIRETO DO MP4 FINALIZADO PARA O SOCIAL360 (REELS / TIKTOK / SHORTS)
+// ---------------------------------------------------------------------------
+app.post('/api/projects/:id/send-to-social360', requireApiKeyIfExternal, async (req, res) => {
+  try {
+    const project = getProjectById(req.params.id);
+    if (!project) return res.status(404).json({ ok: false, error: 'Projeto não encontrado.' });
+
+    const outputs = (project.outputs || []).filter(o => !o.isDraft);
+    const chosenList = outputs.length > 0 ? outputs : (project.outputs || []);
+    if (chosenList.length === 0) {
+      return res.status(400).json({ ok: false, error: 'Nenhum MP4 renderizado neste projeto para enviar ao Social360.' });
+    }
+
+    const baseUrl = (process.env.BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+    const fullOutputs = chosenList.map(o => ({
+      ...o,
+      absoluteUrl: `${baseUrl}${o.url}`,
+      absoluteThumbUrl: o.thumbUrl ? `${baseUrl}${o.thumbUrl}` : null
+    }));
+    const primary = fullOutputs.find(o => o.format === '9:16') || fullOutputs[0];
+
+    const savedUrl = (loadSettings().integration?.social360Url || process.env.SOCIAL360_URL || 'https://social360.anauedesign.com.br').replace(/\/+$/, '');
+    const webhookTargets = [
+      project.webhookUrl,
+      'http://pub_rs:3001/api/video360/webhook',
+      `${savedUrl}/api/video360/webhook`
+    ].filter(Boolean);
+
+    const payload = {
+      event: 'video.rendered',
+      projectId: project.id,
+      social360PackageId: project.social360PackageId || null,
+      clientId: project.clientId || null,
+      title: project.title,
+      primaryVideoUrl: primary.absoluteUrl,
+      outputs: fullOutputs,
+      renderedAt: new Date().toISOString()
+    };
+
+    let lastErr = '';
+    for (const target of webhookTargets) {
+      try {
+        const controller = new AbortController();
+        const t = setTimeout(() => controller.abort(), 8000);
+        const r = await fetch(target, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: controller.signal
+        });
+        clearTimeout(t);
+        if (r.ok) {
+          return res.json({
+            ok: true,
+            target,
+            primaryVideoUrl: primary.absoluteUrl,
+            message: `🚀 Vídeo enviado com sucesso para o Social360 (${target})!`
+          });
+        }
+        lastErr = `${target} retornou HTTP ${r.status}`;
+      } catch (e) {
+        lastErr = `${target}: ${e.message}`;
+      }
+    }
+
+    res.status(502).json({
+      ok: false,
+      primaryVideoUrl: primary.absoluteUrl,
+      error: `Não foi possível notificar o webhook do Social360 (${lastErr}). Você ainda pode copiar a URL do MP4: ${primary.absoluteUrl}`
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 2E. GESTÃO DE DISCO & LIMPEZA AUTOMÁTICA
+// ---------------------------------------------------------------------------
+app.get('/api/system/storage', requireApiKeyIfExternal, (req, res) => {
+  res.json({ ok: true, storage: getStorageSummary() });
+});
+
+app.post('/api/system/cleanup', requireApiKeyIfExternal, (req, res) => {
+  try {
+    const retentionDays = Math.max(1, Math.min(365, Number(req.body?.retentionDays) || 15));
+    const cleanOrphanWorkOnly = Boolean(req.body?.cleanOrphanWorkOnly);
+    const result = runStorageCleanup({ retentionDays, cleanOrphanWorkOnly });
+    res.json({
+      ok: true,
+      ...result,
+      message: `🧹 Limpeza concluída: ${result.removedDirs} pasta(s) removida(s), ${result.freedMb} MB liberados!`
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Limpeza automática silenciosa de pastas temporárias work* órfãs a cada 24h
+setInterval(() => {
+  try { runStorageCleanup({ cleanOrphanWorkOnly: true }); } catch {}
+}, 24 * 60 * 60 * 1000).unref();
 
 // Stream SSE de progresso de renderização em tempo real
 app.get('/api/projects/:id/events', (req, res) => {
