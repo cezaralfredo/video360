@@ -87,10 +87,21 @@ function resolveLlmCredentials(options = {}) {
     };
   }
 
+  if (provider === 'opencode') {
+    const rawModel = (explicitModel || process.env.OPENCODE_MODEL || 'big-pickle').replace(/^opencode\//i, '');
+    return {
+      provider: 'opencode',
+      apiKey: explicitKey || (process.env.OPENCODE_API_KEY || '').trim() || 'public',
+      model: rawModel,
+      baseUrl: explicitBaseUrl || process.env.OPENCODE_BASE_URL || 'https://opencode.ai/zen/v1'
+    };
+  }
+
   const defaultModels = {
     gemini: 'gemini-2.0-flash',
     openai: 'gpt-4o-mini',
     openrouter: 'openai/gpt-4o-mini',
+    opencode: 'big-pickle',
     groq: 'llama-3.3-70b-versatile',
     deepseek: 'deepseek-chat',
     anthropic: 'claude-3-5-sonnet-latest'
@@ -113,6 +124,7 @@ function resolveLlmCredentials(options = {}) {
     { provider: 'gemini', key: process.env.GEMINI_API_KEY, model: defaultModels.gemini },
     { provider: 'openai', key: process.env.OPENAI_API_KEY, model: defaultModels.openai },
     { provider: 'openrouter', key: process.env.OPENROUTER_API_KEY, model: defaultModels.openrouter },
+    { provider: 'opencode', key: process.env.OPENCODE_API_KEY, model: defaultModels.opencode },
     { provider: 'groq', key: process.env.GROQ_API_KEY, model: defaultModels.groq },
     { provider: 'deepseek', key: process.env.DEEPSEEK_API_KEY, model: defaultModels.deepseek },
     { provider: 'anthropic', key: process.env.ANTHROPIC_API_KEY, model: defaultModels.anthropic }
@@ -196,28 +208,42 @@ async function callDirectorLlm(systemPrompt, userPrompt, llmOptions = {}) {
       const endpoints = {
         openai: 'https://api.openai.com/v1/chat/completions',
         openrouter: 'https://openrouter.ai/api/v1/chat/completions',
+        opencode: 'https://opencode.ai/zen/v1/chat/completions',
         groq: 'https://api.groq.com/openai/v1/chat/completions',
         deepseek: 'https://api.deepseek.com/chat/completions'
       };
-      const url = baseUrl ? `${baseUrl.replace(/\/+$/, '')}/chat/completions` : (endpoints[provider] || endpoints.openai);
+      const cleanBase = baseUrl ? baseUrl.replace(/\/+$/, '') : '';
+      const url = cleanBase
+        ? (cleanBase.endsWith('/chat/completions') ? cleanBase : `${cleanBase}/chat/completions`)
+        : (endpoints[provider] || endpoints.openai);
+
+      const finalModel = provider === 'opencode'
+        ? (model || 'big-pickle').replace(/^opencode\//i, '')
+        : (model || 'gpt-4o-mini');
+
+      const payload = {
+        model: finalModel,
+        temperature: 0.55,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt }
+        ]
+      };
+      // OpenCode Zen roteia múltiplos modelos (Claude/Free) que podem recusar response_format
+      if (provider !== 'opencode') {
+        payload.response_format = { type: 'json_object' };
+      }
+
       const res = await fetch(url, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${apiKey}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({
-          model: model || 'gpt-4o-mini',
-          temperature: 0.55,
-          response_format: { type: 'json_object' },
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt }
-          ]
-        })
+        body: JSON.stringify(payload)
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error?.message || `${provider} HTTP ${res.status}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error?.message || data?.message || `${provider} HTTP ${res.status}`);
       rawText = data?.choices?.[0]?.message?.content || '';
     }
 

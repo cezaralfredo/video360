@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=1.1.0">
+  <link rel="stylesheet" href="/css/style.css?v=1.2.0">
 </head>
 <body>
   <header class="topbar">
@@ -20,14 +20,24 @@
     </div>
     <div class="topbar-actions">
       <span id="health-pill" class="status-pill">Verificando motor...</span>
-      <button id="btn-open-settings" class="btn-ghost-sm">⚙️ Configurações &amp; LLMs</button>
       <button id="btn-new-project" class="btn-primary-sm">+ Novo Vídeo</button>
     </div>
   </header>
 
   <div class="workspace-shell">
-    <!-- Sidebar de Projetos -->
+    <!-- Sidebar de Navegação e Projetos -->
     <aside class="sidebar">
+      <nav class="sidebar-nav" aria-label="Menu principal">
+        <button type="button" id="nav-create" class="sidebar-nav-btn active">
+          <span class="sidebar-nav-icon">🎬</span>
+          <span>Novo Briefing</span>
+        </button>
+        <button type="button" id="btn-open-settings" class="sidebar-nav-btn">
+          <span class="sidebar-nav-icon">⚙️</span>
+          <span>Configurações &amp; LLMs</span>
+        </button>
+      </nav>
+      <div class="sidebar-divider"></div>
       <div class="sidebar-header">
         <h2>Projetos</h2>
         <button id="btn-refresh-list" class="btn-icon" title="Atualizar">↻</button>
@@ -217,6 +227,7 @@
                 <label for="cfg-llm-provider">Provedor LLM</label>
                 <select id="cfg-llm-provider">
                   <option value="auto">✨ Automático (Detecta pela chave ou .env)</option>
+                  <option value="opencode">💻 OpenCode Zen (Big Pickle / Claude / DeepSeek / Free)</option>
                   <option value="gemini">⚡ Google Gemini (Flash / Pro)</option>
                   <option value="openai">🧠 OpenAI (GPT-4o Mini / GPT-4o)</option>
                   <option value="openrouter">🌐 OpenRouter (Universal)</option>
@@ -361,6 +372,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="/js/app.js?v=1.1.0"></script>
+  <script src="/js/app.js?v=1.2.0"></script>
 </body>
 </html>

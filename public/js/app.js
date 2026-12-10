@@ -74,12 +74,79 @@
     });
   }
 
+  function setSidebarNavActive(tab) {
+    const navCreate = $('nav-create');
+    const navSettings = $('btn-open-settings');
+    if (navCreate) navCreate.classList.toggle('active', tab === 'create');
+    if (navSettings) navSettings.classList.toggle('active', tab === 'settings');
+  }
+
+  function updateLlmProviderHints() {
+    const p = $('cfg-llm-provider')?.value || 'auto';
+    const modelInput = $('cfg-llm-model');
+    const keyInput = $('cfg-llm-apikey');
+    const baseInput = $('cfg-llm-baseurl');
+    if (!modelInput || !keyInput || !baseInput) return;
+
+    const hints = {
+      opencode: {
+        model: 'Ex: big-pickle, deepseek-v4.1-flash-free, claude-sonnet-4-6, gemini-3.5-flash',
+        key: 'API Key OpenCode Zen (ou deixe vazio para modelos free como big-pickle)',
+        base: 'Padrão: https://opencode.ai/zen/v1'
+      },
+      gemini: {
+        model: 'Ex: gemini-2.0-flash, gemini-2.5-pro',
+        key: 'Cole sua Gemini API Key (AIza...)',
+        base: 'Opcional (padrão Google AI Studio)'
+      },
+      openai: {
+        model: 'Ex: gpt-4o-mini, gpt-4o',
+        key: 'Cole sua OpenAI API Key (sk-...)',
+        base: 'Opcional (padrão api.openai.com/v1)'
+      },
+      openrouter: {
+        model: 'Ex: openai/gpt-4o-mini, anthropic/claude-3.5-sonnet',
+        key: 'Cole sua OpenRouter API Key (sk-or-...)',
+        base: 'Padrão: https://openrouter.ai/api/v1'
+      },
+      anthropic: {
+        model: 'Ex: claude-3-5-sonnet-latest',
+        key: 'Cole sua Anthropic API Key (sk-ant-...)',
+        base: 'Opcional (padrão api.anthropic.com)'
+      },
+      groq: {
+        model: 'Ex: llama-3.3-70b-versatile',
+        key: 'Cole sua Groq API Key (gsk_...)',
+        base: 'Padrão: https://api.groq.com/openai/v1'
+      },
+      deepseek: {
+        model: 'Ex: deepseek-chat, deepseek-reasoner',
+        key: 'Cole sua DeepSeek API Key (sk-...)',
+        base: 'Padrão: https://api.deepseek.com'
+      },
+      ollama: {
+        model: 'Ex: llama3.2, qwen2.5:14b',
+        key: 'Opcional para Ollama local',
+        base: 'Ex: http://host.docker.internal:11434'
+      }
+    };
+    const h = hints[p] || {
+      model: 'Ex: big-pickle, gemini-2.0-flash, gpt-4o-mini...',
+      key: 'Cole sua API Key (AIza..., sk-..., sk-or-..., gsk_...)',
+      base: 'Ex: https://opencode.ai/zen/v1 ou http://host.docker.internal:11434'
+    };
+    modelInput.placeholder = h.model;
+    keyInput.placeholder = h.key;
+    baseInput.placeholder = h.base;
+  }
+
   function showCreateView() {
     if (state.eventSource) { state.eventSource.close(); state.eventSource = null; }
     state.activeProject = null;
     $('view-create').classList.remove('hidden');
     $('view-studio').classList.add('hidden');
     $('view-settings').classList.add('hidden');
+    setSidebarNavActive('create');
     renderProjectsList();
   }
 
@@ -88,6 +155,7 @@
     $('view-create').classList.add('hidden');
     $('view-studio').classList.add('hidden');
     $('view-settings').classList.remove('hidden');
+    setSidebarNavActive('settings');
     $('cfg-mcp-endpoint-url').textContent = `${window.location.origin}/mcp`;
 
     try {
@@ -99,6 +167,7 @@
         $('cfg-llm-model').value = s.llm?.model || '';
         $('cfg-llm-apikey').value = s.llm?.apiKey || '';
         $('cfg-llm-baseurl').value = s.llm?.baseUrl || '';
+        updateLlmProviderHints();
 
         $('cfg-pexels-key').value = s.media?.pexelsApiKey || '';
         $('cfg-use-ai-visuals').checked = s.media?.useAiVisuals !== false;
@@ -126,6 +195,7 @@
       $('view-create').classList.add('hidden');
       $('view-settings').classList.add('hidden');
       $('view-studio').classList.remove('hidden');
+      setSidebarNavActive('project');
       renderStudio();
       renderProjectsList();
       if (state.activeProject.status === 'queued' || state.activeProject.status === 'rendering') {
@@ -252,11 +322,14 @@
 
   // Event Listeners
   $('btn-new-project').addEventListener('click', showCreateView);
+  if ($('nav-create')) $('nav-create').addEventListener('click', showCreateView);
   $('btn-open-settings').addEventListener('click', showSettingsView);
+  $('cfg-llm-provider').addEventListener('change', updateLlmProviderHints);
   $('btn-settings-back').addEventListener('click', () => {
     if (state.activeProject) {
       $('view-settings').classList.add('hidden');
       $('view-studio').classList.remove('hidden');
+      setSidebarNavActive('project');
     } else {
       showCreateView();
     }
