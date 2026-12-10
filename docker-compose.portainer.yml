@@ -1,10 +1,14 @@
+version: '3.8'
+
 services:
   video360:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile
     container_name: video360_studio
     restart: unless-stopped
     ports:
-      - "3002:3002"
+      - "3003:3002"
     environment:
       - PORT=3002
       - NODE_ENV=production
@@ -19,7 +23,14 @@ services:
     volumes:
       - video360_data:/app/data
       - video360_output:/app/output
+    networks:
+      - npm
 
 volumes:
   video360_data:
   video360_output:
+
+networks:
+  npm:
+    external: true
+    name: ${NPM_NETWORK:-nginx-proxy_default}
