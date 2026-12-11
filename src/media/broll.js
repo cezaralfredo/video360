@@ -280,6 +280,239 @@ async function fetchPexelsVideo(query, orientation = 'portrait', destPath, apiKe
   };
 }
 
+/**
+ * Helper genérico para baixar, validar e salvar foto HD (com suporte a Multi-Cut de 2ª foto).
+ */
+async function saveStockPhotoWithOptionalSecondary({
+  primaryUrl,
+  secondaryUrl,
+  destPath,
+  secondaryDestPath,
+  sourceTag,
+  visionScore = null
+}) {
+  const buf = await downloadBufferWithTimeout(primaryUrl, 10000);
+  if (!buf || buf.length < 5000) throw new Error('Foto stock vazia ou indisponível');
+  await sharp(buf).jpeg({ quality: 91 }).toFile(destPath);
+
+  let secondaryVisual = null;
+  if (secondaryUrl && secondaryDestPath) {
+    try {
+      const secBuf = await downloadBufferWithTimeout(secondaryUrl, 9000);
+      if (secBuf && secBuf.length > 5000) {
+        await sharp(secBuf).jpeg({ quality: 90 }).toFile(secondaryDestPath);
+        secondaryVisual = { type: 'image', path: secondaryDestPath, source: `${sourceTag}-multicut` };
+      }
+    } catch {}
+  }
+
+  return {
+    type: 'image',
+    path: destPath,
+    source: visionScore ? `${sourceTag}-vision ★${visionScore}` : sourceTag,
+    visionScore,
+    secondaryVisual
+  };
+}
+
+/**
+ * Unsplash Editorial Photos API (grátis em unsplash.com/developers — fotos editoriais nível Canva/Apple).
+ */
+async function fetchUnsplashPhoto(query, destPath, accessKey, scene = {}, options = {}) {
+  const { enableVisionCuration = false, wantSecondaryClip = false, secondaryDestPath = null } = options;
+  const cleanQ = String(query || 'modern business technology').replace(/[^\w\sÀ-ÿ-]/g, ' ').replace(/\s+/g, ' ').trim();
+  const url = `https://api.unsplash.com/search/photos?query=${encodeURIComponent(cleanQ.slice(0, 90))}&per_page=6&content_filter=high`;
+  const res = await fetch(url, {
+    headers: { 'Authorization': `Client-ID ${accessKey}`, 'Accept-Version': 'v1' }
+  });
+  if (!res.ok) throw new Error(`Unsplash HTTP ${res.status}`);
+  const data = await res.json();
+  const photos = Array.isArray(data?.results) ? data.results.filter(p => p?.urls?.regular) : [];
+  if (photos.length === 0) throw new Error('Nenhuma foto Unsplash encontrada');
+
+  let chosen = null;
+  let secondary = null;
+  let visionScore = null;
+
+  if (enableVisionCuration) {
+    const curated = await curateBrollCandidatesWithVision(scene, photos, p => p?.urls?.small || p?.urls?.thumb);
+    if (curated) {
+      if (curated.useAiImage) {
+        return { type: 'reject_for_ai', improvedAiPrompt: curated.improvedAiPrompt || query, visionScore: curated.bestScore };
+      }
+      chosen = curated.best;
+      secondary = curated.second;
+      visionScore = curated.bestScore;
+    }
+  }
+
+  if (!chosen) chosen = photos[0];
+  if (!secondary && photos.length >= 2) secondary = photos.find(p => p.id !== chosen.id) || null;
+
+  // Dispara trigger de download conforme diretriz oficial da API Unsplash (não bloqueante)
+  if (chosen.links?.download_location) {
+    fetch(chosen.links.download_location, { headers: { 'Authorization': `Client-ID ${accessKey}` } }).catch(() => {});
+  }
+
+  return await saveStockPhotoWithOptionalSecondary({
+    primaryUrl: chosen.urls.regular || chosen.urls.full,
+    secondaryUrl: wantSecondaryClip && secondary ? (secondary.urls.regular || secondary.urls.full) : null,
+    destPath,
+    secondaryDestPath,
+    sourceTag: 'unsplash-2.5d',
+    visionScore
+  });
+}
+
+/**
+ * Pixabay Photos API (usa a MESMA chave PIXABAY_API_KEY já configurada — milhões de fotos HD!).
+ */
+async function fetchPixabayPhoto(query, destPath, apiKey, scene = {}, options = {}) {
+  const { enableVisionCuration = false, wantSecondaryClip = false, secondaryDestPath = null } = options;
+  const cleanQ = String(query || 'modern business technology').replace(/[^\w\sÀ-ÿ-]/g, ' ').replace(/\s+/g, ' ').trim();
+  const shortQ = cleanQ.split(' ').slice(0, 3).join(' ') || 'business';
+  const queriesToTry = [cleanQ.slice(0, 90)];
+  if (shortQ !== cleanQ && shortQ.length >= 3) queriesToTry.push(shortQ);
+
+  let hits = [];
+  for (const q of queriesToTry) {
+    const url = `https://pixabay.com/api/?key=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(q)}&image_type=photo&per_page=6&safesearch=true&min_width=900`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`Pixabay Photos HTTP ${res.status}`);
+    const data = await res.json();
+    if (Array.isArray(data?.hits) && data.hits.length > 0) {
+      hits = data.hits.filter(h => h.largeImageURL || h.webformatURL);
+      if (hits.length > 0) break;
+    }
+  }
+  if (hits.length === 0) throw new Error('Nenhuma foto Pixabay encontrada');
+
+  let chosen = null;
+  let secondary = null;
+  let visionScore = null;
+
+  if (enableVisionCuration) {
+    const curated = await curateBrollCandidatesWithVision(scene, hits, h => h?.webformatURL || h?.previewURL);
+    if (curated) {
+      if (curated.useAiImage) {
+        return { type: 'reject_for_ai', improvedAiPrompt: curated.improvedAiPrompt || query, visionScore: curated.bestScore };
+      }
+      chosen = curated.best;
+      secondary = curated.second;
+      visionScore = curated.bestScore;
+    }
+  }
+
+  if (!chosen) chosen = hits[0];
+  if (!secondary && hits.length >= 2) secondary = hits.find(h => h.id !== chosen.id) || null;
+
+  return await saveStockPhotoWithOptionalSecondary({
+    primaryUrl: chosen.largeImageURL || chosen.webformatURL,
+    secondaryUrl: wantSecondaryClip && secondary ? (secondary.largeImageURL || secondary.webformatURL) : null,
+    destPath,
+    secondaryDestPath,
+    sourceTag: 'pixabay-photo-2.5d',
+    visionScore
+  });
+}
+
+/**
+ * Pexels Photos API (usa a mesma chave PEXELS_API_KEY, se configurada).
+ */
+async function fetchPexelsPhoto(query, destPath, apiKey, scene = {}, options = {}) {
+  const { enableVisionCuration = false, wantSecondaryClip = false, secondaryDestPath = null } = options;
+  const url = `https://api.pexels.com/v1/search?query=${encodeURIComponent(String(query || 'business').slice(0, 90))}&per_page=6`;
+  const res = await fetch(url, { headers: { 'Authorization': apiKey } });
+  if (!res.ok) throw new Error(`Pexels Photos HTTP ${res.status}`);
+  const data = await res.json();
+  const photos = Array.isArray(data?.photos) ? data.photos.filter(p => p?.src?.large || p?.src?.large2x) : [];
+  if (photos.length === 0) throw new Error('Nenhuma foto Pexels encontrada');
+
+  let chosen = null;
+  let secondary = null;
+  let visionScore = null;
+
+  if (enableVisionCuration) {
+    const curated = await curateBrollCandidatesWithVision(scene, photos, p => p?.src?.medium || p?.src?.small);
+    if (curated) {
+      if (curated.useAiImage) {
+        return { type: 'reject_for_ai', improvedAiPrompt: curated.improvedAiPrompt || query, visionScore: curated.bestScore };
+      }
+      chosen = curated.best;
+      secondary = curated.second;
+      visionScore = curated.bestScore;
+    }
+  }
+
+  if (!chosen) chosen = photos[0];
+  if (!secondary && photos.length >= 2) secondary = photos.find(p => p.id !== chosen.id) || null;
+
+  return await saveStockPhotoWithOptionalSecondary({
+    primaryUrl: chosen.src.large2x || chosen.src.large,
+    secondaryUrl: wantSecondaryClip && secondary ? (secondary.src.large2x || secondary.src.large) : null,
+    destPath,
+    secondaryDestPath,
+    sourceTag: 'pexels-photo-2.5d',
+    visionScore
+  });
+}
+
+/**
+ * Wikimedia Commons Photos API (100% gratuito, SEM chave de API — ideal para ciência, lugares reais, tecnologia e história).
+ */
+async function fetchWikimediaCommonsPhoto(query, destPath, scene = {}, options = {}) {
+  const { enableVisionCuration = false, wantSecondaryClip = false, secondaryDestPath = null } = options;
+  const cleanQ = String(query || 'technology').replace(/[^\w\sÀ-ÿ-]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 4).join(' ');
+  const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(cleanQ + ' filetype:bitmap')}&gsrlimit=8&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=1280&format=json`;
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'Video360Studio/2.5 (https://video360.anauedesign.com.br)' }
+  });
+  if (!res.ok) throw new Error(`Wikimedia HTTP ${res.status}`);
+  const data = await res.json();
+  const pages = Object.values(data?.query?.pages || {});
+  const candidates = pages
+    .map(p => {
+      const info = p?.imageinfo?.[0];
+      if (!info) return null;
+      const title = String(p.title || '');
+      if (info.mime !== 'image/jpeg') return null;
+      if ((info.width || 0) < 800 || (info.height || 0) < 500) return null;
+      if (/logo|icon|map|chart|diagram|flag|coat_of_arms|signature/i.test(title)) return null;
+      return { id: p.pageid, title, thumbUrl: info.thumburl || info.url, fullUrl: info.thumburl || info.url };
+    })
+    .filter(Boolean);
+
+  if (candidates.length === 0) throw new Error('Nenhuma foto Wikimedia adequada');
+
+  let chosen = null;
+  let secondary = null;
+  let visionScore = null;
+
+  if (enableVisionCuration) {
+    const curated = await curateBrollCandidatesWithVision(scene, candidates, c => c.thumbUrl);
+    if (curated) {
+      if (curated.useAiImage) {
+        return { type: 'reject_for_ai', improvedAiPrompt: curated.improvedAiPrompt || query, visionScore: curated.bestScore };
+      }
+      chosen = curated.best;
+      secondary = curated.second;
+      visionScore = curated.bestScore;
+    }
+  }
+
+  if (!chosen) chosen = candidates[0];
+  if (!secondary && candidates.length >= 2) secondary = candidates.find(c => c.id !== chosen.id) || null;
+
+  return await saveStockPhotoWithOptionalSecondary({
+    primaryUrl: chosen.fullUrl,
+    secondaryUrl: wantSecondaryClip && secondary ? secondary.fullUrl : null,
+    destPath,
+    secondaryDestPath,
+    sourceTag: 'wikimedia-2.5d',
+    visionScore
+  });
+}
+
 function buildEditorialImagePrompt(query) {
   return `${query}, cinematic editorial photography, dramatic soft studio lighting, ultra-detailed 8k, no text, no letters, no logos, no watermark`;
 }
@@ -507,6 +740,8 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
     useAiVisuals = savedMedia.useAiVisuals !== false,
     pixabayApiKey = savedMedia.pixabayApiKey || process.env.PIXABAY_API_KEY,
     pexelsApiKey = savedMedia.pexelsApiKey || process.env.PEXELS_API_KEY,
+    unsplashAccessKey = savedMedia.unsplashAccessKey || process.env.UNSPLASH_ACCESS_KEY,
+    mediaStrategy = 'smart', // 'smart' | 'photo-ai-25d' | 'ai-only' | 'video-first'
     preferFastTiny = false,
     enableVisionCuration = false,
     wantSecondaryClip = false
@@ -514,6 +749,7 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
 
   const idx = scene.id || 1;
   const imgDest = path.join(workDir, `scene_${idx}_visual.jpg`);
+  const secImgDest = path.join(workDir, `scene_${idx}_visual_b.jpg`);
   const vidDest = path.join(workDir, `scene_${idx}_broll.mp4`);
   const secVidDest = path.join(workDir, `scene_${idx}_broll_b.mp4`);
   let aiQueryOverride = null;
@@ -535,56 +771,110 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
     return { type: 'image', path: imgDest, source: 'source-cover' };
   }
 
-  // 2A. Pixabay HD Video B-Roll (com Curadoria por Visão + Multi-Cut automático!)
-  if (pixabayApiKey && scene.visualMode !== 'ai_image' && scene.visualMode !== 'source_image') {
-    try {
-      const pxRes = await fetchPixabayVideo(scene.visualQuery || 'modern business technology', vidDest, pixabayApiKey, scene, {
-        preferFastTiny,
-        enableVisionCuration,
-        wantSecondaryClip,
-        secondaryDestPath: secVidDest
-      });
-      if (pxRes.type === 'reject_for_ai') {
-        aiQueryOverride = pxRes.improvedAiPrompt;
-        console.log(`🎨 [Curadoria Visão] Cena ${idx}: B-Roll reprovado (★${pxRes.visionScore}/10) -> gerando cena sob medida com IA Visual!`);
-      } else {
-        return pxRes;
+  const query = scene.visualQuery || 'modern business technology';
+  const sceneMode = scene.visualMode || 'auto';
+  const skipVideos = mediaStrategy === 'photo-ai-25d' || mediaStrategy === 'ai-only' || sceneMode === 'ai_image' || sceneMode === 'stock_photo' || sceneMode === 'source_image';
+  const skipPhotos = mediaStrategy === 'ai-only' || sceneMode === 'ai_image' || sceneMode === 'source_image';
+  const videoVisionGate = enableVisionCuration && mediaStrategy !== 'video-first';
+
+  // NÍVEL 1: Stock Vídeos HD (Pixabay Video -> Pexels Video) com Vision Relevance Gate
+  if (!skipVideos) {
+    let videoRejectedByVision = false;
+    if (pixabayApiKey) {
+      try {
+        const pxRes = await fetchPixabayVideo(query, vidDest, pixabayApiKey, scene, {
+          preferFastTiny,
+          enableVisionCuration: videoVisionGate,
+          wantSecondaryClip,
+          secondaryDestPath: secVidDest
+        });
+        if (pxRes.type === 'reject_for_ai') {
+          videoRejectedByVision = true;
+          aiQueryOverride = pxRes.improvedAiPrompt;
+          console.log(`📸 [Cascata Visual] Cena ${idx}: Vídeo Pixabay reprovado (★${pxRes.visionScore}/10) → buscando Foto Stock HD / IA 2.5D!`);
+        } else {
+          return pxRes;
+        }
+      } catch (err) {
+        console.warn(`⚠️ [B-Roll] Pixabay Video falhou na cena ${idx} (${err.message}).`);
       }
-    } catch (err) {
-      console.warn(`⚠️ [B-Roll] Pixabay falhou na cena ${idx} (${err.message}). Tentando próximo provedor...`);
+    }
+
+    if (!videoRejectedByVision && pexelsApiKey) {
+      try {
+        const peRes = await fetchPexelsVideo(query, 'portrait', vidDest, pexelsApiKey, scene, {
+          enableVisionCuration: videoVisionGate,
+          wantSecondaryClip,
+          secondaryDestPath: secVidDest
+        });
+        if (peRes.type === 'reject_for_ai') {
+          aiQueryOverride = peRes.improvedAiPrompt;
+          console.log(`📸 [Cascata Visual] Cena ${idx}: Vídeo Pexels reprovado (★${peRes.visionScore}/10) → buscando Foto Stock HD / IA 2.5D!`);
+        } else {
+          return peRes;
+        }
+      } catch (err) {
+        console.warn(`⚠️ [B-Roll] Pexels Video falhou na cena ${idx} (${err.message}).`);
+      }
     }
   }
 
-  // 2B. Pexels HD Video B-Roll (secundário, se chave configurada e não rejeitado para IA)
-  if (!aiQueryOverride && pexelsApiKey && scene.visualMode !== 'ai_image' && scene.visualMode !== 'source_image') {
-    try {
-      const peRes = await fetchPexelsVideo(scene.visualQuery || 'modern business technology', 'portrait', vidDest, pexelsApiKey, scene, {
-        enableVisionCuration,
-        wantSecondaryClip,
-        secondaryDestPath: secVidDest
-      });
-      if (peRes.type === 'reject_for_ai') {
-        aiQueryOverride = peRes.improvedAiPrompt;
-      } else {
-        return peRes;
+  // NÍVEL 2: Stock Fotos HD Editoriais + Animação 2.5D (Unsplash -> Pixabay Photos -> Pexels Photos -> Wikimedia Commons)
+  if (!skipPhotos) {
+    const photoQuery = aiQueryOverride || query;
+    const photoOpts = {
+      enableVisionCuration,
+      wantSecondaryClip,
+      secondaryDestPath: secImgDest
+    };
+
+    const photoProviders = [];
+    if (unsplashAccessKey) photoProviders.push({ name: 'Unsplash', run: () => fetchUnsplashPhoto(photoQuery, imgDest, unsplashAccessKey, scene, photoOpts) });
+    if (pixabayApiKey) photoProviders.push({ name: 'Pixabay Photos', run: () => fetchPixabayPhoto(photoQuery, imgDest, pixabayApiKey, scene, photoOpts) });
+    if (pexelsApiKey) photoProviders.push({ name: 'Pexels Photos', run: () => fetchPexelsPhoto(photoQuery, imgDest, pexelsApiKey, scene, photoOpts) });
+    // Wikimedia Commons é 100% grátis sem chave (útil quando não há outras chaves ou como reforço)
+    photoProviders.push({ name: 'Wikimedia', run: () => fetchWikimediaCommonsPhoto(photoQuery, imgDest, scene, photoOpts) });
+
+    for (const prov of photoProviders) {
+      try {
+        const phRes = await prov.run();
+        if (phRes.type === 'reject_for_ai') {
+          aiQueryOverride = phRes.improvedAiPrompt || photoQuery;
+          console.log(`🎨 [Cascata Visual] Cena ${idx}: Foto ${prov.name} reprovada (★${phRes.visionScore}/10) → gerando cena sob medida com IA Visual!`);
+          break; // Pula direto para IA Visual sob medida
+        }
+        return phRes;
+      } catch (err) {
+        console.warn(`⚠️ [Foto Stock] ${prov.name} falhou na cena ${idx} (${err.message}).`);
       }
-    } catch (err) {
-      console.warn(`⚠️ [B-Roll] Pexels falhou na cena ${idx} (${err.message}). Tentando imagem IA...`);
     }
   }
 
-  // 3. Imagem conceitual via IA Visual (cascata multi-motor: NVIDIA FLUX / Imagen 3 / OpenAI / Pollinations Flux & Turbo)
+  // NÍVEL 3: Imagem conceitual via IA Visual + Animação 2.5D (NVIDIA FLUX / Imagen 3 / DALL-E 3 / Pollinations)
   const aiProvider = savedMedia.aiVisualProvider || (useAiVisuals ? 'auto' : 'none');
-  if (useAiVisuals && aiProvider !== 'none' && scene.visualMode !== 'source_image') {
+  if (useAiVisuals && aiProvider !== 'none' && sceneMode !== 'source_image') {
     try {
+      const seed1 = 1000 + idx * 77 + Math.floor(Math.random() * 500);
       const aiRes = await generateAiSceneImageWithCascade(
-        aiQueryOverride || scene.visualQuery || 'modern business studio',
+        aiQueryOverride || query,
         imgDest,
-        1000 + idx * 77 + Math.floor(Math.random() * 500),
+        seed1,
         aiProvider
       );
-      if (aiQueryOverride && aiRes) {
-        aiRes.source = `${aiRes.source} (visão-ia)`;
+      if (aiRes) {
+        aiRes.source = aiQueryOverride ? `${aiRes.source} (visão-ia 2.5D)` : `${aiRes.source} (2.5D)`;
+        // Se estratégia for ai-only e cena longa (Multi-Cut), gera 2º ângulo complementar!
+        if (wantSecondaryClip && mediaStrategy === 'ai-only') {
+          try {
+            const secAi = await generateAiSceneImageWithCascade(
+              `${aiQueryOverride || query}, alternative camera angle wide shot`,
+              secImgDest,
+              seed1 + 313,
+              aiProvider
+            );
+            if (secAi) aiRes.secondaryVisual = { type: 'image', path: secImgDest, source: `${secAi.source}-multicut` };
+          } catch {}
+        }
       }
       return aiRes;
     } catch (err) {

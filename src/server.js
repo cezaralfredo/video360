@@ -221,7 +221,7 @@ app.get('/api/health', (req, res) => {
   res.json({
     ok: ffmpeg.available,
     service: 'video360-studio',
-    version: '2.4.1',
+    version: '2.5.0',
     ffmpeg,
     remotion,
     capabilities: {
@@ -235,6 +235,8 @@ app.get('/api/health', (req, res) => {
       brandKitLogo: Boolean(saved.brandKit?.logoPath && fs.existsSync(saved.brandKit.logoPath)),
       pixabayBroll: Boolean(saved.media?.pixabayApiKey || process.env.PIXABAY_API_KEY),
       pexelsBroll: Boolean(saved.media?.pexelsApiKey || process.env.PEXELS_API_KEY),
+      unsplashPhotos: Boolean(saved.media?.unsplashAccessKey || process.env.UNSPLASH_ACCESS_KEY),
+      wikimediaPhotos: true,
       aiVisualProvider: saved.media?.aiVisualProvider || 'auto',
       premiumTts: Boolean(saved.tts?.elevenLabsApiKey || saved.tts?.openaiApiKey || process.env.ELEVENLABS_API_KEY || process.env.OPENAI_API_KEY),
       mcpEndpoint: '/mcp'
@@ -329,6 +331,30 @@ app.post('/api/settings/test-pexels', requireApiKeyIfExternal, async (req, res) 
       });
     }
     return res.json({ ok: false, error: `Pexels retornou HTTP ${r.status}: ${data?.error || 'Chave inválida'}` });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/settings/test-unsplash', requireApiKeyIfExternal, async (req, res) => {
+  try {
+    const savedKey = loadSettings().media?.unsplashAccessKey || process.env.UNSPLASH_ACCESS_KEY || '';
+    const incoming = req.body?.unsplashAccessKey;
+    const realKey = (!incoming || isMaskedValue(incoming)) ? savedKey : String(incoming).trim();
+    if (!realKey) {
+      return res.json({ ok: false, error: 'Informe sua Unsplash Access Key (gratuita em unsplash.com/developers) para testar.' });
+    }
+    const r = await fetch('https://api.unsplash.com/search/photos?query=technology&per_page=1', {
+      headers: { 'Authorization': `Client-ID ${realKey}`, 'Accept-Version': 'v1' }
+    });
+    const data = await r.json().catch(() => null);
+    if (r.ok && data) {
+      return res.json({
+        ok: true,
+        message: `Unsplash Editorial HD conectado! (${data.total || 0} fotos editoriais disponíveis para animação 2.5D)`
+      });
+    }
+    return res.json({ ok: false, error: `Unsplash retornou HTTP ${r.status}: ${data?.errors?.join(', ') || 'Access Key inválida'}` });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }

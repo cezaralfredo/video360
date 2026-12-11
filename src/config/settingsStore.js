@@ -25,6 +25,7 @@ const DEFAULT_SETTINGS = {
   media: {
     pexelsApiKey: '',
     pixabayApiKey: '',
+    unsplashAccessKey: '',
     whisperApiKey: '', // Opcional: Groq (gsk_...) ou OpenAI (sk-...) para transcrição do Auto-Clipping
     aiVisualProvider: 'auto', // auto | nvidia-flux | nvidia-schnell | pollinations-flux | pollinations-turbo | google-imagen | openai-image | none
     useAiVisuals: true
@@ -114,6 +115,8 @@ function getMaskedSettings() {
       hasPexelsKey: Boolean(s.media.pexelsApiKey || process.env.PEXELS_API_KEY),
       pixabayApiKey: maskSecret(s.media.pixabayApiKey),
       hasPixabayKey: Boolean(s.media.pixabayApiKey || process.env.PIXABAY_API_KEY),
+      unsplashAccessKey: maskSecret(s.media.unsplashAccessKey),
+      hasUnsplashKey: Boolean(s.media.unsplashAccessKey || process.env.UNSPLASH_ACCESS_KEY),
       whisperApiKey: maskSecret(s.media.whisperApiKey),
       hasWhisperKey: Boolean(s.media.whisperApiKey || process.env.GROQ_API_KEY || process.env.OPENAI_API_KEY),
       aiVisualProvider: s.media.aiVisualProvider || (s.media.useAiVisuals === false ? 'none' : 'auto'),
@@ -179,6 +182,7 @@ function saveSettings(incoming = {}) {
     media: {
       pexelsApiKey: resolveSecret(incoming.media?.pexelsApiKey, existing.media.pexelsApiKey),
       pixabayApiKey: resolveSecret(incoming.media?.pixabayApiKey, existing.media.pixabayApiKey),
+      unsplashAccessKey: resolveSecret(incoming.media?.unsplashAccessKey, existing.media.unsplashAccessKey),
       whisperApiKey: resolveSecret(incoming.media?.whisperApiKey, existing.media.whisperApiKey),
       aiVisualProvider: incoming.media?.aiVisualProvider !== undefined ? String(incoming.media.aiVisualProvider).trim().toLowerCase() : (existing.media.aiVisualProvider || 'auto'),
       useAiVisuals: incoming.media?.aiVisualProvider !== undefined

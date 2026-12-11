@@ -74,6 +74,13 @@ const COLOR_GRADES = [
   { id: 'none', name: 'Natural (Sem LUT)', icon: '🚫' }
 ];
 
+const MEDIA_STRATEGIES = [
+  { id: 'smart', name: 'Inteligente (Vídeo → Foto Stock → IA 2.5D)', icon: '🤖' },
+  { id: 'photo-ai-25d', name: 'Fotos Editoriais + IA Animadas 2.5D', icon: '📸' },
+  { id: 'ai-only', name: 'Somente IA Visual Sob Medida (2.5D)', icon: '🎨' },
+  { id: 'video-first', name: 'Priorizar Stock Vídeo HD', icon: '🎬' }
+];
+
 /**
  * Extrai automaticamente um KPI/número de impacto de um texto para popular `big-stat`.
  */
@@ -500,6 +507,11 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
     ? raw.colorGrade
     : (validGrades.includes(fallbackMeta.colorGrade) ? fallbackMeta.colorGrade : 'auto');
 
+  const validMediaStrategies = MEDIA_STRATEGIES.map(m => m.id);
+  const mediaStrategy = validMediaStrategies.includes(raw.mediaStrategy)
+    ? raw.mediaStrategy
+    : (validMediaStrategies.includes(fallbackMeta.mediaStrategy) ? fallbackMeta.mediaStrategy : 'smart');
+
   const validMoods = ['corporate-modern', 'tech-energetic', 'cinematic-epic', 'lofi-calm', 'none'];
   const musicMood = validMoods.includes(raw.audio?.musicMood)
     ? raw.audio.musicMood
@@ -566,6 +578,7 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
     captionStyle,
     captionMode,
     colorGrade,
+    mediaStrategy,
     multiCut: raw.multiCut !== undefined ? Boolean(raw.multiCut) : (fallbackMeta.multiCut !== false),
     visionCuration: raw.visionCuration !== undefined ? Boolean(raw.visionCuration) : (fallbackMeta.visionCuration !== false),
     targetDurationSec,
@@ -764,6 +777,10 @@ REGRAS ESTRITAS:
     requestedFormats: brief.formats || ['9:16'],
     requestedCaptionStyle: brief.captionStyle || 'hormozi-bold',
     requestedCaptionMode: brief.captionMode || 'karaoke',
+    requestedTransition: brief.transition || 'smoothleft',
+    requestedColorGrade: brief.colorGrade || 'auto',
+    requestedMusicMood: brief.musicMood || 'corporate-modern',
+    requestedMediaStrategy: brief.mediaStrategy || 'smart',
     targetDurationSec: targetDur,
     targetScenesCount: sceneCount,
     goal: brief.goal || 'autoridade e retenção'
@@ -772,7 +789,23 @@ REGRAS ESTRITAS:
   const llmResult = await callDirectorLlm(systemPrompt, userPrompt, llmOptions);
   let bp;
   if (llmResult?.parsed && Array.isArray(llmResult.parsed.scenes) && llmResult.parsed.scenes.length >= 3) {
-    bp = sanitizeBlueprint(llmResult.parsed, brief);
+    // Respeita SEMPRE as seleções explícitas do usuário no Briefing (a LLM nunca sobrescreve transição/LUT/trilha/formatos escolhidos!)
+    const mergedFromUser = {
+      ...llmResult.parsed,
+      formats: Array.isArray(brief.formats) && brief.formats.length > 0 ? brief.formats : llmResult.parsed.formats,
+      captionStyle: (brief.captionStyle && brief.captionStyle !== 'auto') ? brief.captionStyle : llmResult.parsed.captionStyle,
+      captionMode: brief.captionMode || llmResult.parsed.captionMode,
+      transition: brief.transition || llmResult.parsed.transition,
+      colorGrade: (brief.colorGrade && brief.colorGrade !== 'auto') ? brief.colorGrade : (brief.colorGrade || llmResult.parsed.colorGrade),
+      renderEngine: brief.renderEngine || llmResult.parsed.renderEngine,
+      mediaStrategy: brief.mediaStrategy || llmResult.parsed.mediaStrategy,
+      audio: {
+        ...(llmResult.parsed.audio || {}),
+        musicMood: brief.musicMood !== undefined ? brief.musicMood : llmResult.parsed.audio?.musicMood,
+        sfxEnabled: brief.sfxEnabled !== undefined ? Boolean(brief.sfxEnabled) : llmResult.parsed.audio?.sfxEnabled
+      }
+    };
+    bp = sanitizeBlueprint(mergedFromUser, brief);
     bp.directorEngine = llmResult.engine;
   } else {
     bp = buildFallbackBlueprint(brief);
@@ -949,6 +982,7 @@ module.exports = {
   CAMERA_MOTIONS,
   SCENE_LAYOUTS,
   COLOR_GRADES,
+  MEDIA_STRATEGIES,
   callDirectorLlm,
   directVideoBlueprint,
   reviseVideoBlueprint,

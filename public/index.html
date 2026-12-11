@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=2.4.1">
+  <link rel="stylesheet" href="/css/style.css?v=2.5.0">
 </head>
 <body>
   <!-- Tela de Login (ativa quando Proteção de Acesso estiver ligada) -->
@@ -204,10 +204,20 @@
             <div class="field-group">
               <label for="in-render-engine">✨ Motor de Renderização HD</label>
               <select id="in-render-engine">
-                <option value="remotion" selected>✨ Remotion Pro (Motion Graphics React 30fps)</option>
+                <option value="remotion" selected>✨ Remotion Pro (Motion Graphics 2.5D)</option>
                 <option value="ffmpeg">⚡ FFmpeg Clássico (Ultra-leve)</option>
               </select>
             </div>
+          </div>
+
+          <div class="field-group">
+            <label for="in-media-strategy">🖼️ Estratégia de Backgrounds (Vídeos, Fotos Stock &amp; IA Animada 2.5D)</label>
+            <select id="in-media-strategy">
+              <option value="smart" selected>🤖 Inteligente — Vídeo HD → Foto Stock (Unsplash/Pixabay/Wikimedia) → IA Animada 2.5D</option>
+              <option value="photo-ai-25d">📸 Fotos Editoriais + IA Animadas 2.5D (Ideal p/ temas de nicho e máxima variedade)</option>
+              <option value="ai-only">🎨 Somente IA Visual Sob Medida + Animação 2.5D (Cenários 100% exclusivos)</option>
+              <option value="video-first">🎬 Priorizar Stock Vídeo HD (Pixabay / Pexels)</option>
+            </select>
           </div>
 
           <div class="field-group">
@@ -375,6 +385,15 @@
                   <option value="karaoke">🎤 Karaokê</option>
                   <option value="block">💬 Blocos</option>
                   <option value="none">🚫 Sem Legenda</option>
+                </select>
+              </div>
+              <div class="field-group" style="grid-column: 1 / -1;">
+                <label for="st-media-strategy">🖼️ Estratégia de Backgrounds (Vídeo / Foto Stock / IA 2.5D)</label>
+                <select id="st-media-strategy">
+                  <option value="smart">🤖 Inteligente (Vídeo → Foto Stock → IA Animada 2.5D)</option>
+                  <option value="photo-ai-25d">📸 Fotos Editoriais + IA Animadas 2.5D (Máxima variedade)</option>
+                  <option value="ai-only">🎨 Somente IA Visual Sob Medida (Animada 2.5D)</option>
+                  <option value="video-first">🎬 Priorizar Stock Vídeo HD</option>
                 </select>
               </div>
             </div>
@@ -794,31 +813,39 @@
             <div id="jev-test-feedback" class="test-feedback hidden"></div>
           </div>
 
-          <!-- Card 2: B-Roll HD (Pixabay / Pexels) & Voz Neural (TTS) -->
+          <!-- Card 2: B-Roll HD (Pixabay / Unsplash / Pexels / Wikimedia) & Voz Neural (TTS) -->
           <div class="panel-card">
             <div class="panel-header compact">
               <div>
-                <h2>🎞️ Mídia B-Roll HD (Pixabay / Pexels) &amp; Voz Neural (TTS)</h2>
-                <p>Configure vídeos de banco HD gratuitos (<a href="https://pixabay.com/api/docs/" target="_blank" rel="noopener" style="color:var(--accent);">Pixabay API — chave instantânea</a> ou Pexels) e a voz da locução.</p>
+                <h2>🎞️ Stock Vídeos, Fotos Editoriais (2.5D) &amp; Voz Neural (TTS)</h2>
+                <p>Use <a href="https://pixabay.com/api/docs/" target="_blank" rel="noopener" style="color:var(--accent);">Pixabay</a> (vídeos + fotos), <a href="https://unsplash.com/developers" target="_blank" rel="noopener" style="color:var(--accent);">Unsplash</a> (fotos editoriais HD), Pexels + Wikimedia Commons (sem chave). Todas as fotos recebem animação cinematográfica 2.5D!</p>
               </div>
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                <button type="button" id="btn-test-pixabay" class="btn-ghost-sm">🔍 Testar Pixabay</button>
-                <button type="button" id="btn-test-pexels" class="btn-ghost-sm">🔍 Testar Pexels</button>
+                <button type="button" id="btn-test-pixabay" class="btn-ghost-sm">🔍 Pixabay</button>
+                <button type="button" id="btn-test-unsplash" class="btn-ghost-sm">🔍 Unsplash</button>
+                <button type="button" id="btn-test-pexels" class="btn-ghost-sm">🔍 Pexels</button>
               </div>
             </div>
 
-            <div class="grid-2" style="margin-bottom: 16px;">
+            <div class="grid-3" style="margin-bottom: 16px;">
               <div class="field-group">
-                <label for="cfg-pixabay-key">🎬 Pixabay API Key (B-Roll HD Gratuito — Recomendado)</label>
+                <label for="cfg-pixabay-key">🎬 Pixabay API Key (Vídeos + Fotos)</label>
                 <div class="secret-input-wrap">
-                  <input type="password" id="cfg-pixabay-key" placeholder="Chave gratuita instantânea em pixabay.com/api/docs">
+                  <input type="password" id="cfg-pixabay-key" placeholder="Chave gratuita em pixabay.com/api/docs">
                   <button type="button" class="btn-eye" data-target="cfg-pixabay-key" title="Mostrar/Ocultar">👁️</button>
                 </div>
               </div>
               <div class="field-group">
-                <label for="cfg-pexels-key">Pexels API Key (Opcional / Secundário)</label>
+                <label for="cfg-unsplash-key">📸 Unsplash Access Key (Fotos 2.5D)</label>
                 <div class="secret-input-wrap">
-                  <input type="password" id="cfg-pexels-key" placeholder="Opcional caso já possua chave Pexels">
+                  <input type="password" id="cfg-unsplash-key" placeholder="Grátis em unsplash.com/developers">
+                  <button type="button" class="btn-eye" data-target="cfg-unsplash-key" title="Mostrar/Ocultar">👁️</button>
+                </div>
+              </div>
+              <div class="field-group">
+                <label for="cfg-pexels-key">🎥 Pexels API Key (Opcional)</label>
+                <div class="secret-input-wrap">
+                  <input type="password" id="cfg-pexels-key" placeholder="Opcional (Vídeos + Fotos)">
                   <button type="button" class="btn-eye" data-target="cfg-pexels-key" title="Mostrar/Ocultar">👁️</button>
                 </div>
               </div>
@@ -1045,6 +1072,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="/js/app.js?v=2.4.1"></script>
+  <script src="/js/app.js?v=2.5.0"></script>
 </body>
 </html>

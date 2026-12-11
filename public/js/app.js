@@ -295,6 +295,7 @@
         $('cfg-jev-broll').checked = s.jev?.brollCurator !== false;
 
         if ($('cfg-pixabay-key')) $('cfg-pixabay-key').value = s.media?.pixabayApiKey || '';
+        if ($('cfg-unsplash-key')) $('cfg-unsplash-key').value = s.media?.unsplashAccessKey || '';
         $('cfg-pexels-key').value = s.media?.pexelsApiKey || '';
         if ($('cfg-whisper-key')) $('cfg-whisper-key').value = s.media?.whisperApiKey || '';
         if ($('cfg-ai-visual-provider')) $('cfg-ai-visual-provider').value = s.media?.aiVisualProvider || (s.media?.useAiVisuals === false ? 'none' : 'auto');
@@ -461,6 +462,7 @@
     if ($('st-color-grade')) $('st-color-grade').value = bp.colorGrade || 'auto';
     if ($('st-music-mood')) $('st-music-mood').value = bp.audio?.musicMood || 'corporate-modern';
     if ($('st-caption-mode')) $('st-caption-mode').value = bp.captionMode || 'karaoke';
+    if ($('st-media-strategy')) $('st-media-strategy').value = bp.mediaStrategy || 'smart';
     if ($('st-render-engine')) $('st-render-engine').value = bp.renderEngine || 'remotion';
     if ($('st-sfx-enabled')) $('st-sfx-enabled').checked = bp.audio?.sfxEnabled !== false;
     if ($('st-vision-curation')) $('st-vision-curation').checked = bp.visionCuration !== false;
@@ -609,7 +611,12 @@
             ${s.customMediaName
               ? `<span class="scene-media-badge">${s.customMediaType === 'video' ? '📹' : '🖼️'} ${escapeHtml(s.customMediaName)}</span>
                  <button type="button" class="btn-danger-sm btn-remove-scene-media" title="Remover mídia própria">✕</button>`
-              : `<span class="meta-line">Automático (Pixabay / IA Visual)</span>`}
+              : `<select class="sc-visual-mode version-select" title="Fonte de fundo preferida para esta cena">
+                   <option value="auto" ${(s.visualMode || 'auto') === 'auto' ? 'selected' : ''}>🤖 Fundo Automático</option>
+                   <option value="broll" ${s.visualMode === 'broll' ? 'selected' : ''}>🎬 Stock Vídeo</option>
+                   <option value="stock_photo" ${s.visualMode === 'stock_photo' ? 'selected' : ''}>📸 Foto Stock (2.5D)</option>
+                   <option value="ai_image" ${s.visualMode === 'ai_image' ? 'selected' : ''}>🎨 IA Visual (2.5D)</option>
+                 </select>`}
           </div>
         </div>
       </div>
@@ -654,6 +661,10 @@
           extraWrap.querySelectorAll('input, textarea').forEach(el => el.addEventListener('input', () => markStudioDirty()));
           syncStudioEditsToServer({ silent: true, rerender: false });
         });
+      }
+      const visModeSel = card.querySelector('.sc-visual-mode');
+      if (visModeSel) {
+        visModeSel.addEventListener('change', () => syncStudioEditsToServer({ silent: true, rerender: false }));
       }
       const fileInput = card.querySelector('.sc-media-file');
       const upBtn = card.querySelector('.btn-upload-scene-media');
@@ -1005,6 +1016,7 @@
           },
           media: {
             pixabayApiKey: $('cfg-pixabay-key') ? $('cfg-pixabay-key').value.trim() : undefined,
+            unsplashAccessKey: $('cfg-unsplash-key') ? $('cfg-unsplash-key').value.trim() : undefined,
             pexelsApiKey: $('cfg-pexels-key').value.trim(),
             whisperApiKey: $('cfg-whisper-key') ? $('cfg-whisper-key').value.trim() : undefined,
             aiVisualProvider: $('cfg-ai-visual-provider') ? $('cfg-ai-visual-provider').value : 'auto',
@@ -1161,6 +1173,35 @@
     });
   }
 
+  // Testar Unsplash Fotos Editoriais ao vivo
+  if ($('btn-test-unsplash')) {
+    $('btn-test-unsplash').addEventListener('click', async () => {
+      const fb = $('pexels-test-feedback');
+      fb.className = 'test-feedback loading';
+      fb.textContent = '⏳ Testando Access Key da Unsplash API...';
+      try {
+        const res = await fetch('/api/settings/test-unsplash', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ unsplashAccessKey: $('cfg-unsplash-key').value.trim() })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          fb.className = 'test-feedback success';
+          fb.textContent = `✓ ${data.message}`;
+          showToast(data.message, 'success');
+        } else {
+          fb.className = 'test-feedback error';
+          fb.textContent = `✕ ${data.error}`;
+          showToast(data.error, 'error');
+        }
+      } catch (err) {
+        fb.className = 'test-feedback error';
+        fb.textContent = `✕ Erro: ${err.message}`;
+      }
+    });
+  }
+
   // Testar Pexels B-Roll ao vivo
   $('btn-test-pexels').addEventListener('click', async () => {
     const fb = $('pexels-test-feedback');
@@ -1230,6 +1271,7 @@
           captionMode: $('in-caption-mode')?.value || 'karaoke',
           targetDurationSec: Math.max(10, Math.min(300, Number($('in-target-duration')?.value) || 30)),
           renderEngine: $('in-render-engine')?.value || 'remotion',
+          mediaStrategy: $('in-media-strategy')?.value || 'smart',
           transition: $('in-transition')?.value || 'smoothleft',
           colorGrade: $('in-color-grade')?.value || 'auto',
           musicMood: $('in-music-mood')?.value || 'corporate-modern',
@@ -1304,6 +1346,7 @@
     if ($('st-transition')) bp.transition = $('st-transition').value;
     if ($('st-color-grade')) bp.colorGrade = $('st-color-grade').value;
     if ($('st-caption-mode')) bp.captionMode = $('st-caption-mode').value;
+    if ($('st-media-strategy')) bp.mediaStrategy = $('st-media-strategy').value;
     if ($('st-render-engine')) bp.renderEngine = $('st-render-engine').value;
     const checkedFmts = Array.from(document.querySelectorAll('input[name="st-formats"]:checked')).map(el => el.value);
     if (checkedFmts.length > 0) bp.formats = checkedFmts;
@@ -1321,6 +1364,8 @@
         bp.scenes[idx].headline = card.querySelector('.sc-headline').value.trim();
         bp.scenes[idx].narration = card.querySelector('.sc-narration').value.trim();
         bp.scenes[idx].visualQuery = card.querySelector('.sc-visual').value.trim();
+        const vmEl = card.querySelector('.sc-visual-mode');
+        if (vmEl && !bp.scenes[idx].customMediaPath) bp.scenes[idx].visualMode = vmEl.value;
         const layoutSel = card.querySelector('.sc-layout');
         if (layoutSel) {
           const ly = layoutSel.value;
@@ -1416,6 +1461,7 @@
     'st-color-grade',
     'st-music-mood',
     'st-caption-mode',
+    'st-media-strategy',
     'st-render-engine',
     'st-sfx-enabled',
     'st-vision-curation',

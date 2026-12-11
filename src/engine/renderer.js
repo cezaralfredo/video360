@@ -274,6 +274,7 @@ async function renderVideoProject({
           brandColors: blueprint.brand?.colors,
           sourceImagePath,
           useAiVisuals: isDraft ? false : useAiVisuals,
+          mediaStrategy: blueprint.mediaStrategy || 'smart',
           preferFastTiny: isDraft || is720,
           enableVisionCuration: !isDraft && blueprint.visionCuration !== false,
           wantSecondaryClip: !isDraft && blueprint.multiCut !== false && (scene.durationSec || 5) >= 4.6
