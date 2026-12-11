@@ -16,6 +16,8 @@ const {
 const { loadSettings, getMaskedSettings, saveSettings, isMaskedValue } = require('./config/settingsStore');
 const { isJevActive, resolveJevConfig, evaluateBlueprintWithJev, testJevConnection } = require('./director/jevDecider');
 const { runVisualQaAudit } = require('./director/visualQa');
+const { generateAbHooks } = require('./director/hookFactory');
+const { generateCtrThumbnailsForProject } = require('./media/thumbnailEngine');
 const { MUSIC_MOODS, TRANSITION_STYLES } = require('./media/audioEngine');
 const { resolveWhisperCredentials } = require('./media/autoClipper');
 const { getStorageSummary, runStorageCleanup } = require('./engine/cleanup');
@@ -41,6 +43,8 @@ const {
   deleteProject,
   enqueueRenderJob,
   enqueueAutoClipJob,
+  enqueueTalkingHeadJob,
+  enqueueAbHooksRenderJob,
   appendBlueprintHistory,
   undoProjectBlueprint,
   redoProjectBlueprint,
@@ -217,7 +221,7 @@ app.get('/api/health', (req, res) => {
   res.json({
     ok: ffmpeg.available,
     service: 'video360-studio',
-    version: '2.3.0',
+    version: '2.4.0',
     ffmpeg,
     remotion,
     capabilities: {
@@ -432,7 +436,12 @@ app.post('/api/projects/direct', requireApiKeyIfExternal, async (req, res) => {
     });
 
     if (brief.autoRender) {
-      enqueueRenderJob(project.id, { useAiVisuals: brief.useAiVisuals !== false });
+      const q = ['draft', 'hd720', 'final'].includes(brief.quality) ? brief.quality : 'hd720';
+      enqueueRenderJob(project.id, {
+        useAiVisuals: brief.useAiVisuals !== false,
+        quality: q,
+        autoHeal: Boolean(brief.autoHeal)
+      });
     }
 
     res.status(201).json({
@@ -835,6 +844,153 @@ app.post('/api/projects/:id/visual-qa', requireApiKeyIfExternal, async (req, res
 });
 
 // ---------------------------------------------------------------------------
+// 2C-2. GERADOR DE CAPA / THUMBNAIL DE ALTO CTR (9:16 REELS + 16:9 YOUTUBE)
+// ---------------------------------------------------------------------------
+app.post('/api/projects/:id/thumbnail', requireApiKeyIfExternal, async (req, res) => {
+  try {
+    const project = getProjectById(req.params.id);
+    if (!project) return res.status(404).json({ ok: false, error: 'Projeto não encontrado.' });
+
+    const projDir = path.join(OUTPUT_DIR, project.id);
+    fs.mkdirSync(projDir, { recursive: true });
+
+    const customTitle = String(req.body?.customTitle || '').trim();
+    const ctrThumbnails = await generateCtrThumbnailsForProject(project, projDir, customTitle);
+    const updated = updateProject(project.id, p => ({ ...p, ctrThumbnails }));
+
+    res.json({ ok: true, ctrThumbnails, project: updated, message: '🖼️ Capas CTR 9:16 e 16:9 geradas com sucesso!' });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 2C-3. FÁBRICA A/B DE 3 GANCHOS (MULTI-HOOK AGENT)
+// ---------------------------------------------------------------------------
+app.post('/api/projects/:id/ab-hooks', requireApiKeyIfExternal, async (req, res) => {
+  try {
+    const project = getProjectById(req.params.id);
+    if (!project) return res.status(404).json({ ok: false, error: 'Projeto não encontrado.' });
+
+    const { hooks, engine } = await generateAbHooks(project.blueprint);
+    const updated = updateProject(project.id, p => ({ ...p, abHooks: hooks, abHooksEngine: engine }));
+
+    res.json({ ok: true, abHooks: hooks, engine, project: updated, message: '🎯 3 Ganchos A/B criados pelo Multi-Hook Agent!' });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/projects/:id/ab-hooks/apply', requireApiKeyIfExternal, (req, res) => {
+  try {
+    const project = getProjectById(req.params.id);
+    if (!project) return res.status(404).json({ ok: false, error: 'Projeto não encontrado.' });
+
+    const hookId = String(req.body?.hookId || '').toUpperCase();
+    const hk = (project.abHooks || []).find(h => h.id === hookId);
+    if (!hk) return res.status(400).json({ ok: false, error: 'Variação de gancho não encontrada.' });
+
+    const nextBp = JSON.parse(JSON.stringify(project.blueprint));
+    if (nextBp.scenes?.[0]) {
+      nextBp.scenes[0] = {
+        ...nextBp.scenes[0],
+        badge: hk.badge || `GANCHO ${hk.id}`,
+        headline: hk.headline,
+        narration: hk.narration,
+        visualQuery: hk.visualQuery || nextBp.scenes[0].visualQuery,
+        cameraMotion: hk.cameraMotion || 'zoom-in'
+      };
+    }
+
+    const updated = updateProject(project.id, p => {
+      const hist = appendBlueprintHistory(p, nextBp, `🎯 Gancho ${hk.id} (${hk.angle})`);
+      return { ...p, blueprint: nextBp, ...hist };
+    });
+
+    res.json({ ok: true, project: updated, message: `✓ Gancho ${hk.id} (${hk.angle}) aplicado na Cena 1!` });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/projects/:id/ab-hooks/render', requireApiKeyIfExternal, (req, res) => {
+  try {
+    const project = getProjectById(req.params.id);
+    if (!project) return res.status(404).json({ ok: false, error: 'Projeto não encontrado.' });
+    if (!Array.isArray(project.abHooks) || project.abHooks.length === 0) {
+      return res.status(400).json({ ok: false, error: 'Gere os 3 Ganchos A/B primeiro.' });
+    }
+    const quality = req.body?.quality === 'final' ? 'final' : 'hd720';
+    const queued = enqueueAbHooksRenderJob(project.id, { quality });
+    res.json({ ok: true, quality, project: queued });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 2C-4. MODO TALKING HEAD + B-ROLL IA (EDITOR DE VÍDEO GRAVADO PELO CLIENTE)
+// ---------------------------------------------------------------------------
+app.post('/api/talking-head', requireApiKeyIfExternal, uploadLongVideo.single('video'), (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ ok: false, error: 'Envie um vídeo gravado (MP4, MOV, WebM ou MKV).' });
+    const bk = loadSettings().brandKit || {};
+    const title = String(req.body?.title || path.parse(req.file.originalname || 'Talking Head').name).trim();
+    const formatId = req.body?.format || '9:16';
+    const captionStyle = req.body?.captionStyle || 'hormozi-bold';
+    const captionMode = req.body?.captionMode || 'karaoke';
+    const colorGrade = req.body?.colorGrade || 'clean-corporate';
+    const musicMood = req.body?.musicMood || 'corporate-modern';
+    const removeSilences = req.body?.removeSilences !== 'false' && req.body?.removeSilences !== false;
+    const injectBroll = req.body?.injectBroll !== 'false' && req.body?.injectBroll !== false;
+
+    const blueprint = sanitizeBlueprint({
+      projectTitle: `🎙️ ${title}`,
+      formats: [formatId],
+      captionStyle,
+      captionMode,
+      colorGrade,
+      audio: { musicMood },
+      brand: {
+        name: req.body?.brandName || bk.name || 'Anauê Design',
+        handle: req.body?.brandHandle || bk.handle || '@anauedesign',
+        colors: [bk.primaryColor || '#0052FF', '#0A0E17', bk.accentColor || '#00D2FF']
+      },
+      scenes: [
+        {
+          role: 'hook',
+          badge: 'TALKING HEAD',
+          headline: title.slice(0, 72),
+          narration: `Edição Talking Head + B-Roll IA a partir de ${req.file.originalname}.`,
+          visualQuery: 'modern studio presenter'
+        }
+      ],
+      directorNotes: `Modo Talking Head IA: Jump Cuts (${removeSilences ? 'ON' : 'OFF'}), B-Roll Cutaways (${injectBroll ? 'ON' : 'OFF'}), Legenda ${captionMode} e -14 LUFS.`
+    });
+
+    const project = createProjectRecord({ blueprint });
+    const queued = enqueueTalkingHeadJob(project.id, {
+      sourceVideoPath: req.file.path,
+      title,
+      formatId,
+      captionStyle,
+      captionMode,
+      colorGrade,
+      musicMood,
+      removeSilences,
+      injectBroll,
+      brandName: blueprint.brand.name,
+      brandHandle: blueprint.brand.handle,
+      brandColors: blueprint.brand.colors
+    });
+
+    res.status(201).json({ ok: true, project: queued });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // 2D. ENVIO DIRETO DO MP4 FINALIZADO PARA O SOCIAL360 (REELS / TIKTOK / SHORTS)
 // ---------------------------------------------------------------------------
 app.post('/api/projects/:id/send-to-social360', requireApiKeyIfExternal, async (req, res) => {
@@ -1005,6 +1161,15 @@ app.get('/api/projects/:id/download-all.zip', requireApiKeyIfExternal, (req, res
       const thPath = path.join(projDir, path.basename(o.thumbName));
       if (fs.existsSync(thPath)) entries.push({ name: path.basename(o.thumbName), filePath: thPath });
     }
+  }
+  // Inclui também as Capas CTR (9:16 e 16:9) no pacote .zip se geradas
+  if (project.ctrThumbnails?.cover9x16?.fileName) {
+    const c9 = path.join(projDir, path.basename(project.ctrThumbnails.cover9x16.fileName));
+    if (fs.existsSync(c9)) entries.push({ name: path.basename(c9), filePath: c9 });
+  }
+  if (project.ctrThumbnails?.cover16x9?.fileName) {
+    const c16 = path.join(projDir, path.basename(project.ctrThumbnails.cover16x9.fileName));
+    if (fs.existsSync(c16)) entries.push({ name: path.basename(c16), filePath: c16 });
   }
   if (entries.length === 0) {
     return res.status(404).json({ error: 'Arquivos MP4 não encontrados em disco.' });

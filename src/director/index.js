@@ -948,6 +948,7 @@ module.exports = {
   CAMERA_MOTIONS,
   SCENE_LAYOUTS,
   COLOR_GRADES,
+  callDirectorLlm,
   directVideoBlueprint,
   reviseVideoBlueprint,
   sanitizeBlueprint,

@@ -408,5 +408,6 @@ async function runAutoClipPipeline({
 
 module.exports = {
   resolveWhisperCredentials,
+  transcribeAudioWithWhisper,
   runAutoClipPipeline
 };

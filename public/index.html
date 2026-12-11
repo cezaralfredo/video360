@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=2.3.0">
+  <link rel="stylesheet" href="/css/style.css?v=2.4.0">
 </head>
 <body>
   <!-- Tela de Login (ativa quando Proteção de Acesso estiver ligada) -->
@@ -57,6 +57,10 @@
         <button type="button" id="nav-autoclip" class="sidebar-nav-btn">
           <span class="sidebar-nav-icon">✂️</span>
           <span>Auto-Clipping (OpusClip)</span>
+        </button>
+        <button type="button" id="nav-talkinghead" class="sidebar-nav-btn">
+          <span class="sidebar-nav-icon">🎙️</span>
+          <span>Talking Head + B-Roll IA</span>
         </button>
         <button type="button" id="btn-open-settings" class="sidebar-nav-btn">
           <span class="sidebar-nav-icon">⚙️</span>
@@ -343,6 +347,20 @@
               </div>
             </div>
 
+            <!-- Fábrica A/B de 3 Ganchos (Multi-Hook Agent) -->
+            <div id="ab-hooks-box" class="ab-hooks-box">
+              <div class="jev-audit-top">
+                <span class="section-label" style="margin-bottom:0;">🎯 Fábrica A/B de Ganchos (3 Variações da Cena 1)</span>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                  <button type="button" id="btn-gen-ab-hooks" class="btn-ghost-sm">🎯 Gerar 3 Ganchos A/B</button>
+                  <button type="button" id="btn-render-ab-hooks" class="btn-primary-sm hidden" style="background:linear-gradient(135deg,#f59e0b,#ef4444);">🚀 Renderizar 3 Vídeos A/B (720p)</button>
+                </div>
+              </div>
+              <div id="ab-hooks-list" class="ab-hooks-list">
+                <span class="meta-line">Gere 3 aberturas de alta retenção (Curiosidade, Alerta/Dor e Prova/Dado) mantendo as cenas 2..N intactas.</span>
+              </div>
+            </div>
+
             <!-- Chat Copiloto com Agente Diretor -->
             <div class="director-chat-box">
               <div class="section-label">💬 Chat com o Agente Diretor (Edite o vídeo conversando)</div>
@@ -502,9 +520,32 @@
               <a id="btn-download-mp4" href="#" download class="btn-primary-sm">⬇ Baixar MP4</a>
               <a id="btn-download-all-zip" href="#" download class="btn-ghost-sm hidden">📦 Baixar Todos (.zip)</a>
               <button id="btn-send-social360" type="button" class="btn-primary-sm" style="background:linear-gradient(135deg,#10b981,#0284c7);">🚀 Enviar p/ Social360</button>
+              <button id="btn-gen-thumbnail" type="button" class="btn-ghost-sm">🖼️ Capa CTR (9:16 + 16:9)</button>
               <button id="btn-run-visual-qa" type="button" class="btn-ghost-sm">👁️ Auto-QA Visual</button>
               <button id="btn-copy-video-url" type="button" class="btn-ghost-sm">🔗 Copiar URL</button>
               <span id="output-meta-info" class="meta-line"></span>
+            </div>
+
+            <!-- Painel de Capas / Thumbnails de Alto CTR (9:16 Reels + 16:9 YouTube) -->
+            <div id="ctr-thumb-box" class="ctr-thumb-box hidden">
+              <div class="jev-audit-top">
+                <span class="section-label" style="margin-bottom:0;">🖼️ Capas de Alto CTR (Reels 9:16 &amp; YouTube 16:9)</span>
+                <span id="ctr-thumb-title-pill" class="jev-metric-pill info"></span>
+              </div>
+              <div class="ctr-thumb-grid">
+                <div class="ctr-thumb-card">
+                  <a id="ctr-link-9x16" href="#" target="_blank" rel="noopener">
+                    <img id="ctr-img-9x16" src="" alt="Capa Reels 9:16">
+                  </a>
+                  <a id="ctr-dl-9x16" href="#" download class="btn-ghost-sm" style="width:100%; justify-content:center;">⬇ Baixar 9:16 (Reels)</a>
+                </div>
+                <div class="ctr-thumb-card">
+                  <a id="ctr-link-16x9" href="#" target="_blank" rel="noopener">
+                    <img id="ctr-img-16x9" src="" alt="Capa YouTube 16:9">
+                  </a>
+                  <a id="ctr-dl-16x9" href="#" download class="btn-ghost-sm" style="width:100%; justify-content:center;">⬇ Baixar 16:9 (YouTube)</a>
+                </div>
+              </div>
             </div>
 
             <!-- Painel de Auto-QA Visual + Storyboard 2x2 -->
@@ -597,6 +638,100 @@
             <span class="meta-line">💡 Dica: configure uma chave <strong>Groq (gsk_...)</strong> ou <strong>OpenAI</strong> em Configurações para transcrição Whisper + Jev ativo para ranqueamento viral.</span>
             <button type="submit" id="btn-submit-autoclip" class="btn-primary-lg">
               ✂️ Extrair Cortes Virais Agora
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <!-- VIEW 2C: Modo Talking Head + B-Roll IA (Editor de Vídeo Gravado pelo Cliente) -->
+      <section id="view-talkinghead" class="panel-card hidden">
+        <div class="panel-header">
+          <div>
+            <h2>🎙️ Talking Head + B-Roll IA (Editor de Vídeo Gravado)</h2>
+            <p>Suba um vídeo gravado pelo celular ou webcam — o agente aplica <strong>Jump Cuts</strong> removendo silêncios, transcreve com Whisper, injeta <strong>B-Roll profissional por cima</strong> nos momentos certos da fala, adiciona Legenda Karaokê, Brand Kit e Masterização <strong>-14 LUFS</strong>.</p>
+          </div>
+        </div>
+
+        <form id="form-talkinghead" class="brief-form">
+          <div class="grid-2">
+            <div class="field-group">
+              <label for="th-video-file">Vídeo Gravado (MP4, MOV, WebM ou MKV — até 300 MB) *</label>
+              <input type="file" id="th-video-file" accept="video/*" required class="file-input-dark">
+            </div>
+            <div class="field-group">
+              <label for="th-title">Título / Gancho do Vídeo</label>
+              <input type="text" id="th-title" placeholder="Ex: 3 erros que travam suas vendas no digital">
+            </div>
+          </div>
+
+          <div class="grid-3">
+            <div class="field-group">
+              <label for="th-format">Formato de Saída</label>
+              <select id="th-format">
+                <option value="9:16" selected>📱 9:16 Vertical (Reels/TikTok/Shorts)</option>
+                <option value="4:5">🖼️ 4:5 Retrato (Feed Instagram)</option>
+                <option value="1:1">⬜ 1:1 Quadrado</option>
+                <option value="16:9">🖥️ 16:9 Horizontal (YouTube)</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="th-caption-style">Estilo das Legendas</label>
+              <select id="th-caption-style">
+                <option value="hormozi-bold" selected>🔥 Hormozi Impact (Alto CTR)</option>
+                <option value="viral-hook">⚡ Gancho Viral (Ciano)</option>
+                <option value="editorial-clean">🌑 Editorial Dark</option>
+                <option value="news-alert">🚨 Breaking News</option>
+                <option value="luxury-gold">👑 Editorial Luxo</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="th-caption-mode">Modo de Legenda</label>
+              <select id="th-caption-mode">
+                <option value="karaoke" selected>🎤 Karaokê Palavra-por-Palavra</option>
+                <option value="block">💬 Blocos Clássicos</option>
+                <option value="none">🚫 Sem Legenda</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="field-group">
+              <label for="th-color-grade">🎨 Color Grading</label>
+              <select id="th-color-grade">
+                <option value="clean-corporate" selected>💼 Clean Corporate HD</option>
+                <option value="teal-orange">🎬 Teal &amp; Orange (Cinema)</option>
+                <option value="editorial-moody">🌑 Editorial Moody</option>
+                <option value="luxury-warm">👑 Luxury Warm</option>
+                <option value="none">🚫 Natural (Original)</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="th-music-mood">🎵 Trilha Sonora (com Auto-Ducking)</label>
+              <select id="th-music-mood">
+                <option value="corporate-modern" selected>💼 Corporativo Moderno</option>
+                <option value="tech-energetic">⚡ Tech Dinâmico</option>
+                <option value="lofi-calm">☕ Lo-Fi Editorial</option>
+                <option value="cinematic-epic">🎬 Cinematográfico Épico</option>
+                <option value="none">🔇 Sem Trilha Sonora</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <label class="checkbox-inline" style="padding:11px 14px; background:var(--bg-input); border:1px solid var(--border); border-radius:9px;">
+              <input type="checkbox" id="th-remove-silences" checked>
+              <span>✂️ Remover silêncios e pausas mortas (Jump Cuts estilo CapCut)</span>
+            </label>
+            <label class="checkbox-inline" style="padding:11px 14px; background:var(--bg-input); border:1px solid var(--border); border-radius:9px;">
+              <input type="checkbox" id="th-inject-broll" checked>
+              <span>🎬 Injetar B-Roll IA por cima nos momentos-chave (Cutaways)</span>
+            </label>
+          </div>
+
+          <div class="form-footer-actions">
+            <span class="meta-line">🎚️ Inclui masterização automática de voz <strong>-14 LUFS</strong> + geração de Capas CTR (9:16 e 16:9).</span>
+            <button type="submit" id="btn-submit-talkinghead" class="btn-primary-lg">
+              🎙️ Editar Talking Head com IA Agora
             </button>
           </div>
         </form>
@@ -960,6 +1095,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="/js/app.js?v=2.3.0"></script>
+  <script src="/js/app.js?v=2.4.0"></script>
 </body>
 </html>

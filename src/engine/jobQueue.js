@@ -4,6 +4,8 @@ const crypto = require('crypto');
 const EventEmitter = require('events');
 const { renderVideoProject } = require('./renderer');
 const { runAutoClipPipeline } = require('../media/autoClipper');
+const { runTalkingHeadPipeline } = require('../media/talkingHead');
+const { generateCtrThumbnailsForProject } = require('../media/thumbnailEngine');
 const { runVisualQaAudit } = require('../director/visualQa');
 const { reviseVideoBlueprint } = require('../director');
 
@@ -318,6 +320,52 @@ function enqueueAutoClipJob(projectId, options = {}) {
   return getProjectById(projectId);
 }
 
+/**
+ * Enfileira pós-produção assíncrona Talking Head + B-Roll IA (Jump Cuts + Cutaways + Karaokê + -14 LUFS).
+ */
+function enqueueTalkingHeadJob(projectId, options = {}) {
+  const project = getProjectById(projectId);
+  if (!project) throw new Error('Projeto não encontrado.');
+
+  updateProject(projectId, p => ({
+    ...p,
+    status: 'queued',
+    error: null,
+    progress: { percent: 4, stage: 'queued', message: '🎙️ Talking Head na fila (Jump Cuts + B-Roll IA + Karaokê)...' }
+  }));
+
+  emitProjectEvent(projectId, 'progress', { percent: 4, stage: 'queued', message: '🎙️ Talking Head na fila...' });
+
+  if (!renderQueue.some(j => j.projectId === projectId)) {
+    renderQueue.push({ type: 'talking_head', projectId, options });
+  }
+  processNextJob();
+  return getProjectById(projectId);
+}
+
+/**
+ * Enfileira renderização em lote das 3 variações A/B de Gancho (A, B e C) dentro do mesmo projeto.
+ */
+function enqueueAbHooksRenderJob(projectId, options = {}) {
+  const project = getProjectById(projectId);
+  if (!project) throw new Error('Projeto não encontrado.');
+
+  updateProject(projectId, p => ({
+    ...p,
+    status: 'queued',
+    error: null,
+    progress: { percent: 3, stage: 'queued', message: '🎯 Fábrica A/B na fila (3 variações de Gancho)...' }
+  }));
+
+  emitProjectEvent(projectId, 'progress', { percent: 3, stage: 'queued', message: '🎯 Fábrica A/B na fila...' });
+
+  if (!renderQueue.some(j => j.projectId === projectId)) {
+    renderQueue.push({ type: 'ab_hooks', projectId, options });
+  }
+  processNextJob();
+  return getProjectById(projectId);
+}
+
 async function processNextJob() {
   if (isWorkerRunning || renderQueue.length === 0) return;
   isWorkerRunning = true;
@@ -371,6 +419,156 @@ async function processNextJob() {
       }));
 
       emitProjectEvent(projectId, 'done', { project: finished, quality: 'autoclip' });
+      return;
+    }
+
+    if (type === 'talking_head') {
+      updateProject(projectId, p => ({
+        ...p,
+        status: 'rendering',
+        progress: { percent: 6, stage: 'starting', message: '🎙️ Iniciando pós-produção Talking Head + B-Roll IA...' }
+      }));
+
+      const result = await runTalkingHeadPipeline({
+        projectId,
+        sourceVideoPath: options.sourceVideoPath,
+        outputDir: projDir,
+        title: options.title || project.title,
+        formatId: options.formatId || '9:16',
+        captionStyle: options.captionStyle || 'hormozi-bold',
+        captionMode: options.captionMode || 'karaoke',
+        colorGrade: options.colorGrade || 'clean-corporate',
+        musicMood: options.musicMood || 'corporate-modern',
+        removeSilences: options.removeSilences !== false,
+        injectBroll: options.injectBroll !== false,
+        brandName: options.brandName || project.blueprint?.brand?.name,
+        brandHandle: options.brandHandle || project.blueprint?.brand?.handle,
+        brandColors: options.brandColors || project.blueprint?.brand?.colors,
+        onProgress: (prog) => {
+          updateProject(projectId, p => ({ ...p, progress: prog }));
+          emitProjectEvent(projectId, 'progress', prog);
+        }
+      });
+
+      let ctrThumbnails = null;
+      try {
+        const tmpProj = { ...project, outputs: result.outputs };
+        ctrThumbnails = await generateCtrThumbnailsForProject(tmpProj, projDir);
+      } catch {}
+
+      const finished = updateProject(projectId, p => ({
+        ...p,
+        status: 'completed',
+        outputs: result.outputs,
+        ctrThumbnails: ctrThumbnails || p.ctrThumbnails,
+        totalDurationSec: result.totalDurationSec,
+        talkingHeadMeta: {
+          savedSeconds: result.savedSeconds,
+          cutawaysCount: result.cutawaysCount,
+          transcriptProvider: result.transcriptProvider
+        },
+        progress: {
+          percent: 100,
+          stage: 'completed',
+          message: `🎙️ Talking Head pronto! (${result.cutawaysCount} cutaway(s) B-Roll${result.savedSeconds > 0 ? ` · ${result.savedSeconds}s de silêncio removidos` : ''})`
+        },
+        error: null
+      }));
+
+      emitProjectEvent(projectId, 'done', { project: finished, quality: 'talking_head' });
+      await notifyCompletionWebhook(finished);
+      return;
+    }
+
+    if (type === 'ab_hooks') {
+      const hooks = Array.isArray(project.abHooks) ? project.abHooks.slice(0, 3) : [];
+      if (hooks.length === 0) throw new Error('Gere os 3 ganchos A/B antes de renderizar o lote.');
+
+      const quality = options.quality === 'final' ? 'final' : 'hd720';
+      const primaryFmt = (project.blueprint?.formats || ['9:16'])[0] || '9:16';
+      const fmtSlug = primaryFmt.replace(':', 'x');
+      const sourceImagePath = options.sourceImagePath || await downloadSourceImageIfNeeded(project.sourceImageUrl, projDir);
+      const abOutputs = [];
+
+      updateProject(projectId, p => ({
+        ...p,
+        status: 'rendering',
+        progress: { percent: 5, stage: 'ab_hooks', message: `🎯 Fábrica A/B: preparando 3 variações (${primaryFmt} · ${quality === 'final' ? '1080p' : '720p'})...` }
+      }));
+
+      for (let hIdx = 0; hIdx < hooks.length; hIdx++) {
+        const hk = hooks[hIdx];
+        const variantBp = cloneJson(project.blueprint);
+        variantBp.formats = [primaryFmt];
+        if (variantBp.scenes?.[0]) {
+          variantBp.scenes[0] = {
+            ...variantBp.scenes[0],
+            badge: hk.badge || `GANCHO ${hk.id}`,
+            headline: hk.headline,
+            narration: hk.narration,
+            visualQuery: hk.visualQuery || variantBp.scenes[0].visualQuery,
+            cameraMotion: hk.cameraMotion || 'zoom-in'
+          };
+        }
+
+        const subDir = path.join(projDir, `ab_tmp_${hk.id}`);
+        fs.mkdirSync(subDir, { recursive: true });
+
+        const resV = await renderVideoProject({
+          projectId,
+          blueprint: variantBp,
+          outputDir: subDir,
+          sourceImagePath,
+          useAiVisuals: true,
+          quality,
+          onProgress: (prog) => {
+            const overall = Math.min(98, Math.round(((hIdx + (prog.percent || 0) / 100) / hooks.length) * 95));
+            const pObj = {
+              percent: overall,
+              stage: 'ab_hooks',
+              message: `🎯 Gancho ${hk.id} (${hIdx + 1}/${hooks.length} · ${hk.angle}): ${prog.message}`
+            };
+            updateProject(projectId, p => ({ ...p, progress: pObj }));
+            emitProjectEvent(projectId, 'progress', pObj);
+          }
+        });
+
+        const vOut = resV.outputs?.[0];
+        if (vOut) {
+          const finalName = `ab_hook_${hk.id}_${fmtSlug}.mp4`;
+          const finalDest = path.join(projDir, finalName);
+          fs.renameSync(path.join(subDir, vOut.fileName), finalDest);
+
+          let finalThumbName = null;
+          if (vOut.thumbName && fs.existsSync(path.join(subDir, vOut.thumbName))) {
+            finalThumbName = `thumb_ab_${hk.id}_${fmtSlug}.jpg`;
+            fs.renameSync(path.join(subDir, vOut.thumbName), path.join(projDir, finalThumbName));
+          }
+
+          abOutputs.push({
+            ...vOut,
+            format: `Hook ${hk.id} (${primaryFmt})`,
+            abVariant: hk.id,
+            abAngle: hk.angle,
+            name: `🎯 Gancho ${hk.id} — ${hk.angle}`,
+            fileName: finalName,
+            url: `/api/projects/${projectId}/files/${finalName}`,
+            thumbName: finalThumbName,
+            thumbUrl: finalThumbName ? `/api/projects/${projectId}/files/${finalThumbName}` : null
+          });
+        }
+        try { fs.rmSync(subDir, { recursive: true, force: true }); } catch {}
+      }
+
+      const finished = updateProject(projectId, p => ({
+        ...p,
+        status: 'completed',
+        outputs: [...abOutputs, ...(p.outputs || []).filter(o => !o.abVariant && !o.isDraft)],
+        progress: { percent: 100, stage: 'completed', message: `🎯 ${abOutputs.length} vídeos A/B (Ganchos A, B e C) renderizados!` },
+        error: null
+      }));
+
+      emitProjectEvent(projectId, 'done', { project: finished, quality: 'ab_hooks' });
       return;
     }
 
@@ -583,6 +781,8 @@ module.exports = {
   deleteProject,
   enqueueRenderJob,
   enqueueAutoClipJob,
+  enqueueTalkingHeadJob,
+  enqueueAbHooksRenderJob,
   appendBlueprintHistory,
   undoProjectBlueprint,
   redoProjectBlueprint,

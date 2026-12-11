@@ -139,9 +139,11 @@
   function setSidebarNavActive(tab) {
     const navCreate = $('nav-create');
     const navAutoclip = $('nav-autoclip');
+    const navTalkingHead = $('nav-talkinghead');
     const navSettings = $('btn-open-settings');
     if (navCreate) navCreate.classList.toggle('active', tab === 'create');
     if (navAutoclip) navAutoclip.classList.toggle('active', tab === 'autoclip');
+    if (navTalkingHead) navTalkingHead.classList.toggle('active', tab === 'talkinghead');
     if (navSettings) navSettings.classList.toggle('active', tab === 'settings');
   }
 
@@ -214,6 +216,7 @@
     state.activeProject = null;
     $('view-create').classList.remove('hidden');
     $('view-autoclip').classList.add('hidden');
+    if ($('view-talkinghead')) $('view-talkinghead').classList.add('hidden');
     $('view-studio').classList.add('hidden');
     $('view-settings').classList.add('hidden');
     setSidebarNavActive('create');
@@ -225,9 +228,22 @@
     state.activeProject = null;
     $('view-create').classList.add('hidden');
     $('view-autoclip').classList.remove('hidden');
+    if ($('view-talkinghead')) $('view-talkinghead').classList.add('hidden');
     $('view-studio').classList.add('hidden');
     $('view-settings').classList.add('hidden');
     setSidebarNavActive('autoclip');
+    renderProjectsList();
+  }
+
+  function showTalkingHeadView() {
+    if (state.eventSource) { state.eventSource.close(); state.eventSource = null; }
+    state.activeProject = null;
+    $('view-create').classList.add('hidden');
+    $('view-autoclip').classList.add('hidden');
+    if ($('view-talkinghead')) $('view-talkinghead').classList.remove('hidden');
+    $('view-studio').classList.add('hidden');
+    $('view-settings').classList.add('hidden');
+    setSidebarNavActive('talkinghead');
     renderProjectsList();
   }
 
@@ -253,6 +269,7 @@
     if (state.eventSource) { state.eventSource.close(); state.eventSource = null; }
     $('view-create').classList.add('hidden');
     $('view-autoclip').classList.add('hidden');
+    if ($('view-talkinghead')) $('view-talkinghead').classList.add('hidden');
     $('view-studio').classList.add('hidden');
     $('view-settings').classList.remove('hidden');
     setSidebarNavActive('settings');
@@ -330,6 +347,7 @@
       state.activeProject = data.project;
       $('view-create').classList.add('hidden');
       $('view-autoclip').classList.add('hidden');
+      if ($('view-talkinghead')) $('view-talkinghead').classList.add('hidden');
       $('view-settings').classList.add('hidden');
       $('view-studio').classList.remove('hidden');
       setSidebarNavActive('project');
@@ -383,6 +401,52 @@
         `;
       } else {
         jevBox.innerHTML = `<span class="meta-line">Clique em "Auditar Gancho &amp; CTA" para pontuar retenção, CTA e estilo ideal com Jev via OpenRouter.</span>`;
+      }
+    }
+
+    // Fábrica A/B de 3 Ganchos (Multi-Hook Agent)
+    const abListEl = $('ab-hooks-list');
+    const abRenderBtn = $('btn-render-ab-hooks');
+    if (abListEl) {
+      const hooks = Array.isArray(p.abHooks) ? p.abHooks : [];
+      if (abRenderBtn) abRenderBtn.classList.toggle('hidden', hooks.length === 0);
+      if (hooks.length > 0) {
+        abListEl.innerHTML = hooks.map(h => `
+          <div class="ab-hook-card">
+            <div class="ab-hook-card-head">
+              <div>
+                <span class="jev-metric-pill info">Gancho ${escapeHtml(h.id)} · ${escapeHtml(h.angle)}</span>
+                <span class="jev-metric-pill good">🔥 Retenção ★ ${escapeHtml(String(h.predictedRetention || 9.0))}/10</span>
+              </div>
+              <button type="button" class="btn-ghost-sm btn-apply-ab-hook" data-hook-id="${escapeHtml(h.id)}">✓ Usar na Cena 1</button>
+            </div>
+            <strong>${escapeHtml(h.headline)}</strong>
+            <p>${escapeHtml(h.narration)}</p>
+            ${h.reason ? `<span class="meta-line">💡 ${escapeHtml(h.reason)}</span>` : ''}
+          </div>
+        `).join('');
+        abListEl.querySelectorAll('.btn-apply-ab-hook').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            if (!state.activeProject) return;
+            const hookId = btn.getAttribute('data-hook-id');
+            try {
+              const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/ab-hooks/apply`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ hookId })
+              });
+              const data = await res.json();
+              if (!res.ok || !data.ok) throw new Error(data.error);
+              state.activeProject = data.project;
+              renderStudio();
+              showToast(data.message, 'success');
+            } catch (err) {
+              showToast(`✕ ${err.message}`, 'error');
+            }
+          });
+        });
+      } else {
+        abListEl.innerHTML = `<span class="meta-line">Gere 3 aberturas de alta retenção (Curiosidade, Alerta/Dor e Prova/Dado) mantendo as cenas 2..N intactas.</span>`;
       }
     }
 
@@ -691,6 +755,27 @@
         qaBox.classList.add('hidden');
       }
     }
+
+    // Painel de Capas / Thumbnails CTR (9:16 Reels + 16:9 YouTube)
+    const ctrBox = $('ctr-thumb-box');
+    if (ctrBox) {
+      const ct = p.ctrThumbnails;
+      if (ct && ct.cover9x16 && ct.cover16x9) {
+        const ts = Date.now();
+        ctrBox.classList.remove('hidden');
+        if ($('ctr-thumb-title-pill')) $('ctr-thumb-title-pill').textContent = ct.ctrTitle || 'CTR HD';
+        $('ctr-img-9x16').src = `${ct.cover9x16.url}?t=${ts}`;
+        $('ctr-link-9x16').href = ct.cover9x16.url;
+        $('ctr-dl-9x16').href = ct.cover9x16.url;
+        $('ctr-dl-9x16').download = ct.cover9x16.fileName;
+        $('ctr-img-16x9').src = `${ct.cover16x9.url}?t=${ts}`;
+        $('ctr-link-16x9').href = ct.cover16x9.url;
+        $('ctr-dl-16x9').href = ct.cover16x9.url;
+        $('ctr-dl-16x9').download = ct.cover16x9.fileName;
+      } else {
+        ctrBox.classList.add('hidden');
+      }
+    }
   }
 
   function subscribeToProjectEvents(projectId) {
@@ -785,6 +870,7 @@
   $('btn-new-project').addEventListener('click', showCreateView);
   if ($('nav-create')) $('nav-create').addEventListener('click', showCreateView);
   if ($('nav-autoclip')) $('nav-autoclip').addEventListener('click', showAutoClipView);
+  if ($('nav-talkinghead')) $('nav-talkinghead').addEventListener('click', showTalkingHeadView);
   $('btn-open-settings').addEventListener('click', showSettingsView);
   $('cfg-llm-provider').addEventListener('change', updateLlmProviderHints);
   $('btn-settings-back').addEventListener('click', () => {
@@ -1321,6 +1407,125 @@
     });
   }
 
+  // Gerar 3 Ganchos A/B (Multi-Hook Agent)
+  if ($('btn-gen-ab-hooks')) {
+    $('btn-gen-ab-hooks').addEventListener('click', async () => {
+      if (!state.activeProject) return;
+      const btn = $('btn-gen-ab-hooks');
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '🎯 Criando 3 Ganchos...';
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/ab-hooks`, { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || 'Falha ao gerar ganchos A/B.');
+        state.activeProject = data.project;
+        renderStudio();
+        showToast(data.message, 'success');
+      } catch (err) {
+        showToast(`✕ ${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    });
+  }
+
+  // Renderizar 3 Vídeos A/B em lote (720p)
+  if ($('btn-render-ab-hooks')) {
+    $('btn-render-ab-hooks').addEventListener('click', async () => {
+      if (!state.activeProject) return;
+      const btn = $('btn-render-ab-hooks');
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/ab-hooks/render`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ quality: 'hd720' })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || 'Falha ao enfileirar lote A/B.');
+        state.activeProject = data.project;
+        renderStudio();
+        subscribeToProjectEvents(state.activeProject.id);
+        showToast('🎯 Lote de 3 vídeos A/B (720p) iniciado!', 'success');
+      } catch (err) {
+        showToast(`✕ ${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+
+  // Gerar Capas / Thumbnails de Alto CTR (9:16 + 16:9)
+  if ($('btn-gen-thumbnail')) {
+    $('btn-gen-thumbnail').addEventListener('click', async () => {
+      if (!state.activeProject) return;
+      const btn = $('btn-gen-thumbnail');
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '🖼️ Gerando Capas...';
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/thumbnail`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({})
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || 'Falha ao gerar capas CTR.');
+        state.activeProject = data.project;
+        renderOutputsPlayer();
+        showToast(data.message, 'success');
+      } catch (err) {
+        showToast(`✕ ${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    });
+  }
+
+  // Formulário Modo Talking Head + B-Roll IA
+  if ($('form-talkinghead')) {
+    $('form-talkinghead').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const file = $('th-video-file').files?.[0];
+      if (!file) return showToast('Selecione um vídeo gravado primeiro.', 'error');
+
+      const btn = $('btn-submit-talkinghead');
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '⏳ Enviando vídeo para edição IA...';
+
+      try {
+        const fd = new FormData();
+        fd.append('video', file);
+        fd.append('title', $('th-title').value.trim());
+        fd.append('format', $('th-format').value);
+        fd.append('captionStyle', $('th-caption-style').value);
+        fd.append('captionMode', $('th-caption-mode').value);
+        fd.append('colorGrade', $('th-color-grade').value);
+        fd.append('musicMood', $('th-music-mood').value);
+        fd.append('removeSilences', String($('th-remove-silences').checked));
+        fd.append('injectBroll', String($('th-inject-broll').checked));
+
+        const res = await fetch('/api/talking-head', { method: 'POST', body: fd });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || 'Falha ao iniciar Talking Head IA.');
+
+        $('form-talkinghead').reset();
+        showToast('🎙️ Talking Head + B-Roll IA iniciado! Acompanhe em tempo real.', 'success');
+        await loadProjects();
+        await openProject(data.project.id);
+      } catch (err) {
+        showToast(`✕ ${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    });
+  }
+
   // Auto-QA Visual + Storyboard 2x2
   if ($('btn-run-visual-qa')) {
     $('btn-run-visual-qa').addEventListener('click', async () => {
@@ -1578,6 +1783,12 @@
       applyBrandKitDefaultsToBrief(),
       loadSocial360Clients(false)
     ]);
+    // Deep-link vindo do Social360 (?project=vid_...)
+    const params = new URLSearchParams(window.location.search);
+    const linkedId = params.get('project');
+    if (linkedId) {
+      await openProject(linkedId);
+    }
   }
 
   bootstrapApp();
