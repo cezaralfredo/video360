@@ -221,7 +221,7 @@ app.get('/api/health', (req, res) => {
   res.json({
     ok: ffmpeg.available,
     service: 'video360-studio',
-    version: '2.4.0',
+    version: '2.4.1',
     ffmpeg,
     remotion,
     capabilities: {
@@ -1183,7 +1183,7 @@ app.get('/api/projects/:id/download-all.zip', requireApiKeyIfExternal, (req, res
   res.send(zipBuf);
 });
 
-// Servir arquivos renderizados (MP4 com suporte a Range streaming + Thumbnails JPG)
+// Servir arquivos renderizados (MP4 com suporte a Range streaming + Thumbnails JPG — sem cache antigo após re-render!)
 app.get('/api/projects/:id/files/:filename', (req, res) => {
   const safeId = String(req.params.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
   const safeFile = path.basename(String(req.params.filename || ''));
@@ -1192,6 +1192,10 @@ app.get('/api/projects/:id/files/:filename', (req, res) => {
   if (!fs.existsSync(filePath)) {
     return res.status(404).json({ error: 'Arquivo não encontrado.' });
   }
+
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
 
   const ext = path.extname(safeFile).toLowerCase();
   if (ext === '.mp4') {
@@ -1205,11 +1209,16 @@ app.get('/api/projects/:id/files/:filename', (req, res) => {
         'Content-Range': `bytes ${start}-${end}/${stat.size}`,
         'Accept-Ranges': 'bytes',
         'Content-Length': (end - start) + 1,
-        'Content-Type': 'video/mp4'
+        'Content-Type': 'video/mp4',
+        'Cache-Control': 'no-store, no-cache, must-revalidate'
       });
       return fs.createReadStream(filePath, { start, end }).pipe(res);
     }
-    res.writeHead(200, { 'Content-Length': stat.size, 'Content-Type': 'video/mp4' });
+    res.writeHead(200, {
+      'Content-Length': stat.size,
+      'Content-Type': 'video/mp4',
+      'Cache-Control': 'no-store, no-cache, must-revalidate'
+    });
     return fs.createReadStream(filePath).pipe(res);
   }
 

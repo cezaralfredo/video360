@@ -517,9 +517,10 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
   const validRawScenes = rawScenes.filter(s => s && typeof s === 'object');
   const scenes = validRawScenes
     .map((s, idx) => {
-      const narration = cleanText(s.narration || s.speech || s.text || s.headline || '');
-      const headline = cleanText(s.headline || s.caption || narration.slice(0, 62));
-      const estimatedDuration = Math.max(3, Math.min(28, Number(s.durationSec) || Math.ceil((narration.split(/\s+/).length / 2.5) + 0.8)));
+      const narration = cleanText(s.narration || s.speech || s.text || '');
+      const headline = s.headline !== undefined ? cleanText(s.headline) : cleanText(s.caption || narration.slice(0, 62));
+      const finalNarration = narration || headline || 'Cena em destaque.';
+      const estimatedDuration = Math.max(2.5, Math.min(28, Number(s.durationSec) || Math.ceil((finalNarration.split(/\s+/).length / 2.5) + 0.8)));
       const role = s.role || (idx === 0 ? 'hook' : (idx === validRawScenes.length - 1 ? 'cta' : 'insight'));
       const { layout, layoutData } = normalizeSceneLayout(
         s,
@@ -527,7 +528,7 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
         validRawScenes.length,
         role,
         headline.slice(0, 88),
-        narration || headline,
+        finalNarration,
         brandName,
         brandHandle
       );
@@ -536,9 +537,9 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
         role,
         layout,
         layoutData,
-        badge: cleanText(s.badge || (idx === 0 ? 'DESTAQUE' : `PONTO 0${idx}`)).toUpperCase().slice(0, 24),
+        badge: s.badge !== undefined ? cleanText(s.badge).toUpperCase().slice(0, 24) : (idx === 0 ? 'DESTAQUE' : `PONTO 0${idx}`),
         headline: headline.slice(0, 88),
-        narration: narration || headline,
+        narration: finalNarration,
         visualQuery: cleanText(s.visualQuery || s.brollQuery || 'modern business technology studio lighting'),
         visualMode: s.visualMode || 'auto', // 'auto' | 'broll' | 'ai_image' | 'source_image' | 'user_upload'
         cameraMotion: CAMERA_MOTIONS.includes(s.cameraMotion) ? s.cameraMotion : CAMERA_MOTIONS[idx % 4],
@@ -548,7 +549,7 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
         customMediaName: s.customMediaName || null
       };
     })
-    .filter(s => s.headline.length >= 3 && s.narration.length >= 6)
+    .filter(s => s.headline.length >= 1 || s.narration.length >= 1)
     .slice(0, 15);
 
   return {
@@ -576,7 +577,7 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
       voice: raw.audio?.voice || fallbackMeta.voice || 'pt-BR',
       speed: Math.max(0.8, Math.min(1.4, Number(raw.audio?.speed || fallbackMeta.speed) || 1.0)),
       musicMood,
-      musicVolume: Math.max(0, Math.min(0.45, Number(raw.audio?.musicVolume ?? fallbackMeta.musicVolume ?? 0.16))),
+      musicVolume: Math.max(0, Math.min(0.55, Number(raw.audio?.musicVolume ?? fallbackMeta.musicVolume ?? 0.24))),
       sfxEnabled: raw.audio?.sfxEnabled !== undefined ? Boolean(raw.audio.sfxEnabled) : (fallbackMeta.sfxEnabled !== false),
       customMusicPath: raw.audio?.customMusicPath || fallbackMeta.customMusicPath || null,
       customMusicName: raw.audio?.customMusicName || fallbackMeta.customMusicName || null

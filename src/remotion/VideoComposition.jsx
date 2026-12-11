@@ -91,20 +91,20 @@ const STYLE_THEMES = {
 
 const COLOR_GRADE_LUT = {
   'teal-orange': {
-    filter: 'contrast(1.12) saturate(1.18) sepia(0.08) hue-rotate(-6deg)',
-    tint: 'linear-gradient(135deg, rgba(6, 182, 212, 0.14) 0%, rgba(15, 23, 42, 0.04) 50%, rgba(249, 115, 22, 0.14) 100%)'
+    filter: 'contrast(1.18) saturate(1.30) sepia(0.14) hue-rotate(-10deg)',
+    tint: 'linear-gradient(135deg, rgba(6, 182, 212, 0.26) 0%, rgba(15, 23, 42, 0.04) 48%, rgba(249, 115, 22, 0.26) 100%)'
   },
   'editorial-moody': {
-    filter: 'contrast(1.16) saturate(0.84) brightness(0.92)',
-    tint: 'linear-gradient(180deg, rgba(15, 23, 42, 0.24) 0%, rgba(30, 58, 138, 0.10) 100%)'
+    filter: 'contrast(1.24) saturate(0.72) brightness(0.88)',
+    tint: 'linear-gradient(180deg, rgba(15, 23, 42, 0.36) 0%, rgba(30, 58, 138, 0.18) 100%)'
   },
   'clean-corporate': {
-    filter: 'contrast(1.06) saturate(1.08) brightness(1.03)',
-    tint: 'linear-gradient(135deg, rgba(56, 189, 248, 0.10) 0%, rgba(15, 23, 42, 0.06) 100%)'
+    filter: 'contrast(1.08) saturate(1.10) brightness(1.05)',
+    tint: 'linear-gradient(135deg, rgba(56, 189, 248, 0.15) 0%, rgba(15, 23, 42, 0.04) 100%)'
   },
   'luxury-warm': {
-    filter: 'contrast(1.10) saturate(1.04) sepia(0.16) brightness(0.96)',
-    tint: 'linear-gradient(135deg, rgba(234, 179, 8, 0.14) 0%, rgba(12, 10, 9, 0.16) 100%)'
+    filter: 'contrast(1.14) saturate(1.08) sepia(0.26) brightness(0.95)',
+    tint: 'linear-gradient(135deg, rgba(234, 179, 8, 0.24) 0%, rgba(12, 10, 9, 0.22) 100%)'
   },
   none: {
     filter: 'none',
@@ -354,7 +354,18 @@ function computeTransitionStyle(transition, frame, transFrames, width, isFirst) 
       flashOpacity: flash
     };
   }
-  // 'fade' ou 'dissolve': cross-dissolve limpo direto sobre a cena anterior
+  if (transition === 'dissolve') {
+    const sc = interpolate(p, [0, 1], [1.05, 1.0]);
+    return {
+      wrapperStyle: {
+        opacity: p,
+        transform: `scale(${sc})`
+      },
+      wipeBarX: null,
+      flashOpacity: 0
+    };
+  }
+  // 'fade': cross-dissolve clássico suave direto sobre a cena anterior
   return {
     wrapperStyle: { opacity: p },
     wipeBarX: null,
@@ -1258,7 +1269,9 @@ export const VideoComposition = ({
   const brandAccent = brand?.colors?.[2] || brand?.colors?.[0] || '#00D2FF';
   const theme = STYLE_THEMES[captionStyle] || STYLE_THEMES['hormozi-bold'];
 
-  const transFrames = transition === 'cut' ? 0 : Math.max(8, Math.round(fps * 0.42));
+  const transFrames = transition === 'cut'
+    ? 0
+    : (transition === 'dissolve' ? Math.max(12, Math.round(fps * 0.58)) : Math.max(8, Math.round(fps * 0.42)));
 
   // Calcula posições acumuladas mantendo áudio 100% sequencial e estendendo a cauda visual para cross-transition sem flash preto!
   let cursor = 0;

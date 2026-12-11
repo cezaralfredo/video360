@@ -505,7 +505,17 @@
         musicBadge.textContent = `🎵 MP3 próprio ativo: ${bp.audio.customMusicName}`;
         rmMusicBtn.classList.remove('hidden');
       } else {
-        musicBadge.textContent = `Usando trilha sintetizada (${bp.audio?.musicMood || 'corporate-modern'}) com auto-ducking`;
+        const moodLabels = {
+          'corporate-modern': 'Corporativo Moderno',
+          'tech-energetic': 'Tech Dinâmico',
+          'cinematic-epic': 'Cinematográfico Épico',
+          'lofi-calm': 'Lo-Fi Editorial',
+          none: 'Sem Trilha Sonora'
+        };
+        const mLabel = moodLabels[bp.audio?.musicMood] || bp.audio?.musicMood || 'Corporativo Moderno';
+        musicBadge.textContent = bp.audio?.musicMood === 'none'
+          ? '🔇 Sem trilha de fundo (apenas voz + SFX)'
+          : `🎵 Trilha ativa: ${mLabel} (auto-ducking · -14 LUFS)`;
         rmMusicBtn.classList.add('hidden');
       }
     }
@@ -513,38 +523,66 @@
     const renderLayoutFieldsHtml = (layout, ld = {}) => {
       if (layout === 'big-stat') {
         return `<div class="scene-layout-fields">
-          <input type="text" class="sc-ld-stat-val" value="${escapeHtml(ld.statValue || '+3×')}" placeholder="Número KPI (ex: +68%, 3×, R$ 500)">
-          <input type="text" class="sc-ld-stat-label" value="${escapeHtml(ld.statLabel || '')}" placeholder="Rótulo do KPI (ex: Mais conversão)">
+          <div>
+            <span class="scene-field-label">📊 Valor KPI (número gigante)</span>
+            <input type="text" class="sc-ld-stat-val" value="${escapeHtml(ld.statValue || '+3×')}" placeholder="Ex: +68%, 3×, R$ 500">
+          </div>
+          <div>
+            <span class="scene-field-label">Texto do Card KPI</span>
+            <input type="text" class="sc-ld-stat-label" value="${escapeHtml(ld.statLabel || '')}" placeholder="Ex: Mais conversão">
+          </div>
         </div>`;
       }
       if (layout === 'bullet-checklist') {
         const bulletsText = Array.isArray(ld.bullets) ? ld.bullets.join('\n') : '';
         return `<div class="scene-layout-fields single-col">
+          <span class="scene-field-label">✅ Itens do Checklist (1 por linha)</span>
           <textarea class="sc-ld-bullets" rows="3" placeholder="1 item por linha (2 a 4 tópicos curtos do checklist)">${escapeHtml(bulletsText)}</textarea>
         </div>`;
       }
       if (layout === 'split-compare') {
         return `<div class="scene-layout-fields">
-          <input type="text" class="sc-ld-before" value="${escapeHtml(ld.beforeText || '')}" placeholder="✕ ANTES (Dor / Problema)">
-          <input type="text" class="sc-ld-after" value="${escapeHtml(ld.afterText || '')}" placeholder="✓ DEPOIS (Solução / Ganho)">
+          <div>
+            <span class="scene-field-label">✕ Painel ANTES</span>
+            <input type="text" class="sc-ld-before" value="${escapeHtml(ld.beforeText || '')}" placeholder="Dor / Problema">
+          </div>
+          <div>
+            <span class="scene-field-label">✓ Painel DEPOIS</span>
+            <input type="text" class="sc-ld-after" value="${escapeHtml(ld.afterText || '')}" placeholder="Solução / Ganho">
+          </div>
+        </div>`;
+      }
+      if (layout === 'quote-spotlight') {
+        return `<div class="scene-layout-fields single-col">
+          <span class="scene-field-label">💬 Autor / Assinatura da Citação</span>
+          <input type="text" class="sc-ld-quote-author" value="${escapeHtml(ld.quoteAuthor || '')}" placeholder="Ex: Anauê Design">
         </div>`;
       }
       if (layout === 'cta-endcard') {
         return `<div class="scene-layout-fields">
-          <input type="text" class="sc-ld-cta-btn" value="${escapeHtml(ld.ctaButton || 'Comece Agora')}" placeholder="Texto do Botão CTA">
-          <input type="text" class="sc-ld-cta-sub" value="${escapeHtml(ld.ctaSub || '')}" placeholder="Subtítulo / @handle / link">
+          <div>
+            <span class="scene-field-label">🚀 Texto do Botão CTA</span>
+            <input type="text" class="sc-ld-cta-btn" value="${escapeHtml(ld.ctaButton || 'Comece Agora')}" placeholder="Texto do Botão CTA">
+          </div>
+          <div>
+            <span class="scene-field-label">Subtítulo / @handle / Link</span>
+            <input type="text" class="sc-ld-cta-sub" value="${escapeHtml(ld.ctaSub || '')}" placeholder="Subtítulo / @handle / link">
+          </div>
         </div>`;
       }
       return '';
     };
 
-    // Scenes editor (com Arquétipo Visual dinâmico + upload de Foto/Vídeo próprio por cena)
+    // Scenes editor (com Arquétipo Visual dinâmico + Badge + rótulos claros + upload de Foto/Vídeo próprio)
     $('scenes-editor-list').innerHTML = (bp.scenes || []).map((s, idx) => {
       const ly = s.layout || 'hero-broll';
       return `
       <div class="scene-card" data-scene-idx="${idx}">
         <div class="scene-card-top">
-          <span class="scene-tag">Cena ${String(idx + 1).padStart(2, '0')} · ${escapeHtml(s.badge || s.role)}</span>
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <span class="scene-tag">Cena ${String(idx + 1).padStart(2, '0')}</span>
+            <input type="text" class="sc-badge sc-badge-inline" value="${escapeHtml(s.badge || '')}" placeholder="TAG / BADGE" title="Tag superior da cena">
+          </div>
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
             <select class="sc-layout scene-layout-select" title="Arquétipo Visual desta cena no Remotion Pro">
               <option value="hero-broll" ${ly === 'hero-broll' ? 'selected' : ''}>🎬 Hero B-Roll</option>
@@ -557,9 +595,12 @@
             <span class="meta-line">~${s.durationSec}s</span>
           </div>
         </div>
-        <input type="text" class="sc-headline" value="${escapeHtml(s.headline)}" placeholder="Manchete na tela">
+        <span class="scene-field-label">Manchete na tela</span>
+        <input type="text" class="sc-headline" data-orig-headline="${escapeHtml(s.headline)}" value="${escapeHtml(s.headline)}" placeholder="Manchete na tela (deixe vazio para ocultar)">
         <div class="sc-layout-extra">${renderLayoutFieldsHtml(ly, s.layoutData || {})}</div>
+        <span class="scene-field-label">Locução / Narração (falada pela voz neural e legenda)</span>
         <textarea class="sc-narration" rows="2" placeholder="Texto falado pela locução">${escapeHtml(s.narration)}</textarea>
+        <span class="scene-field-label">Busca Visual B-Roll / Prompt IA (inglês)</span>
         <input type="text" class="sc-visual" value="${escapeHtml(s.visualQuery)}" placeholder="Busca visual / B-roll (inglês)">
         <div class="scene-media-bar">
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -575,15 +616,43 @@
     `;
     }).join('');
 
-    // Listeners de Arquétipo Visual e upload/remoção de mídia própria por cena
+    // Listeners de Arquétipo Visual, sincronia de manchete e upload/remoção de mídia própria por cena
     document.querySelectorAll('#scenes-editor-list .scene-card').forEach(card => {
       const idx = Number(card.getAttribute('data-scene-idx'));
       const layoutSel = card.querySelector('.sc-layout');
       const extraWrap = card.querySelector('.sc-layout-extra');
+      const headInput = card.querySelector('.sc-headline');
+
+      // Marca estado "não salvo" ao digitar qualquer texto na cena
+      card.querySelectorAll('input, textarea').forEach(el => {
+        el.addEventListener('input', () => markStudioDirty());
+      });
+
+      // Se a cena for big-stat ou split-compare e o rótulo espelhava a manchete anterior, sincroniza automaticamente!
+      if (headInput) {
+        headInput.addEventListener('input', () => {
+          const prevOrig = headInput.getAttribute('data-orig-headline') || '';
+          const statLbl = card.querySelector('.sc-ld-stat-label');
+          if (statLbl && (statLbl.value === '' || statLbl.value === prevOrig)) {
+            statLbl.value = headInput.value;
+          }
+          const splitAfter = card.querySelector('.sc-ld-after');
+          if (splitAfter && (splitAfter.value === '' || splitAfter.value === prevOrig)) {
+            splitAfter.value = headInput.value;
+          }
+          headInput.setAttribute('data-orig-headline', headInput.value);
+        });
+      }
+
       if (layoutSel && extraWrap) {
         layoutSel.addEventListener('change', () => {
           const curScene = bp.scenes?.[idx] || {};
-          extraWrap.innerHTML = renderLayoutFieldsHtml(layoutSel.value, curScene.layoutData || {});
+          const mergedLd = { ...(curScene.layoutData || {}) };
+          if (layoutSel.value === 'big-stat' && !mergedLd.statLabel && headInput) mergedLd.statLabel = headInput.value;
+          if (layoutSel.value === 'split-compare' && !mergedLd.afterText && headInput) mergedLd.afterText = headInput.value;
+          extraWrap.innerHTML = renderLayoutFieldsHtml(layoutSel.value, mergedLd);
+          extraWrap.querySelectorAll('input, textarea').forEach(el => el.addEventListener('input', () => markStudioDirty()));
+          syncStudioEditsToServer({ silent: true, rerender: false });
         });
       }
       const fileInput = card.querySelector('.sc-media-file');
@@ -598,6 +667,7 @@
           upBtn.disabled = true;
           upBtn.textContent = '⏳ Enviando...';
           try {
+            await syncStudioEditsToServer({ silent: true, rerender: false });
             const fd = new FormData();
             fd.append('media', file);
             const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/scenes/${idx}/media`, {
@@ -673,11 +743,13 @@
     });
 
     const chosen = outputs.find(o => o.fileName === state.activeOutputFormat) || outputs[0];
-    const videoUrl = `${chosen.url}?t=${Date.now()}`;
-    stageEl.innerHTML = `<video controls playsinline poster="${chosen.thumbUrl || ''}" src="${videoUrl}"></video>`;
+    const cacheTs = Date.now();
+    const videoUrl = `${chosen.url}?t=${cacheTs}`;
+    const posterUrl = chosen.thumbUrl ? `${chosen.thumbUrl}?t=${cacheTs}` : '';
+    stageEl.innerHTML = `<video controls playsinline poster="${posterUrl}" src="${videoUrl}"></video>`;
 
     dlBar.classList.remove('hidden');
-    $('btn-download-mp4').href = chosen.url;
+    $('btn-download-mp4').href = `${chosen.url}?t=${cacheTs}`;
     $('btn-download-mp4').download = chosen.fileName;
     const zipBtn = $('btn-download-all-zip');
     if (zipBtn) {
@@ -1192,6 +1264,7 @@
     const btn = $('btn-send-chat');
     btn.disabled = true;
     try {
+      await syncStudioEditsToServer({ silent: true, rerender: false });
       const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/revise`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1210,6 +1283,22 @@
     }
   });
 
+  function setSaveStatusPill(text, isDirty = false) {
+    const el = $('studio-save-status');
+    if (!el) return;
+    if (!text) {
+      el.classList.add('hidden');
+      return;
+    }
+    el.textContent = text;
+    el.classList.toggle('dirty', isDirty);
+    el.classList.remove('hidden');
+  }
+
+  function markStudioDirty() {
+    setSaveStatusPill('● Não salvo', true);
+  }
+
   function collectStudioBlueprintEdits() {
     const bp = JSON.parse(JSON.stringify(state.activeProject.blueprint));
     if ($('st-transition')) bp.transition = $('st-transition').value;
@@ -1227,6 +1316,8 @@
     document.querySelectorAll('#scenes-editor-list .scene-card').forEach(card => {
       const idx = Number(card.getAttribute('data-scene-idx'));
       if (bp.scenes[idx]) {
+        const badgeEl = card.querySelector('.sc-badge');
+        if (badgeEl) bp.scenes[idx].badge = badgeEl.value.trim();
         bp.scenes[idx].headline = card.querySelector('.sc-headline').value.trim();
         bp.scenes[idx].narration = card.querySelector('.sc-narration').value.trim();
         bp.scenes[idx].visualQuery = card.querySelector('.sc-visual').value.trim();
@@ -1248,6 +1339,9 @@
             const af = card.querySelector('.sc-ld-after');
             if (bf) ld.beforeText = bf.value.trim();
             if (af) ld.afterText = af.value.trim();
+          } else if (ly === 'quote-spotlight') {
+            const qa = card.querySelector('.sc-ld-quote-author');
+            if (qa) ld.quoteAuthor = qa.value.trim();
           } else if (ly === 'cta-endcard') {
             const cb = card.querySelector('.sc-ld-cta-btn');
             const cs = card.querySelector('.sc-ld-cta-sub');
@@ -1261,24 +1355,91 @@
     return bp;
   }
 
-  $('btn-save-blueprint').addEventListener('click', async () => {
-    if (!state.activeProject) return;
+  async function syncStudioEditsToServer({ silent = true, rerender = false } = {}) {
+    if (!state.activeProject) return null;
     const bp = collectStudioBlueprintEdits();
-
-    try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/blueprint`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ blueprint: bp })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
-      state.activeProject = data.project;
-      renderStudio();
-      showToast('💾 Cenas, formatos e acabamento salvos!', 'success');
-    } catch (err) {
-      showToast(err.message, 'error');
+    const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/blueprint`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ blueprint: bp })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `Falha ao salvar alterações (HTTP ${res.status})`);
     }
+    state.activeProject = data.project;
+    // Atualiza barra de versões e badge de trilha sem destruir foco de texto se rerender=false
+    if (rerender) {
+      renderStudio();
+    } else {
+      const p = data.project;
+      const hist = Array.isArray(p.blueprintHistory) ? p.blueprintHistory : [];
+      const cursor = typeof p.historyCursor === 'number' ? p.historyCursor : Math.max(0, hist.length - 1);
+      if ($('btn-undo-bp')) $('btn-undo-bp').disabled = hist.length <= 1 || cursor <= 0;
+      if ($('btn-redo-bp')) $('btn-redo-bp').disabled = hist.length <= 1 || cursor >= hist.length - 1;
+      if ($('st-version-select') && hist.length > 0) {
+        $('st-version-select').innerHTML = hist.map((h, i) =>
+          `<option value="${i}" ${i === cursor ? 'selected' : ''}>v${h.version} · ${escapeHtml(h.label || 'Versão')}</option>`
+        ).join('');
+      }
+      const moodLabels = {
+        'corporate-modern': 'Corporativo Moderno',
+        'tech-energetic': 'Tech Dinâmico',
+        'cinematic-epic': 'Cinematográfico Épico',
+        'lofi-calm': 'Lo-Fi Editorial',
+        none: 'Sem Trilha Sonora'
+      };
+      const mb = $('project-music-badge');
+      if (mb && !p.blueprint?.audio?.customMusicName) {
+        const m = p.blueprint?.audio?.musicMood || 'corporate-modern';
+        mb.textContent = m === 'none'
+          ? '🔇 Sem trilha de fundo (apenas voz + SFX)'
+          : `🎵 Trilha ativa: ${moodLabels[m] || m} (auto-ducking · -14 LUFS)`;
+      }
+    }
+    setSaveStatusPill('✓ Salvo', false);
+    if (!silent) showToast('💾 Cenas, formatos e acabamento salvos!', 'success');
+    return data.project;
+  }
+
+  $('btn-save-blueprint').addEventListener('click', async () => {
+    try {
+      await syncStudioEditsToServer({ silent: false, rerender: true });
+    } catch (err) {
+      showToast(`✕ ${err.message}`, 'error');
+    }
+  });
+
+  // Auto-save imediato ao alterar qualquer controle em "Cenas & Acabamento" (Transição, LUT, Trilha, Legenda, Formatos, Motor, SFX, Curadoria, Multi-Cut)
+  [
+    'st-transition',
+    'st-color-grade',
+    'st-music-mood',
+    'st-caption-mode',
+    'st-render-engine',
+    'st-sfx-enabled',
+    'st-vision-curation',
+    'st-multi-cut'
+  ].forEach(elId => {
+    const el = $(elId);
+    if (el) {
+      el.addEventListener('change', async () => {
+        try {
+          await syncStudioEditsToServer({ silent: true, rerender: false });
+        } catch (err) {
+          showToast(`✕ ${err.message}`, 'error');
+        }
+      });
+    }
+  });
+  document.querySelectorAll('input[name="st-formats"]').forEach(cb => {
+    cb.addEventListener('change', async () => {
+      try {
+        await syncStudioEditsToServer({ silent: true, rerender: false });
+      } catch (err) {
+        showToast(`✕ ${err.message}`, 'error');
+      }
+    });
   });
 
   // Undo / Redo / Restaurar Versão do Blueprint
@@ -1337,13 +1498,8 @@
     if (btn720) btn720.disabled = true;
     if (btnDraft) btnDraft.disabled = true;
     try {
-      // Sincroniza silenciosamente os formatos/transição/trilha/legenda marcados no Estúdio antes de renderizar
-      const bp = collectStudioBlueprintEdits();
-      await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/blueprint`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ blueprint: bp })
-      });
+      // Salva e valida obrigatoriamente todas as edições de texto/acabamento antes de disparar o render
+      await syncStudioEditsToServer({ silent: true, rerender: false });
 
       const autoHeal = quality !== 'draft' && Boolean($('st-auto-heal')?.checked);
       const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/render`, {
@@ -1416,6 +1572,7 @@
       btn.disabled = true;
       btn.textContent = '🎯 Criando 3 Ganchos...';
       try {
+        await syncStudioEditsToServer({ silent: true, rerender: false });
         const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/ab-hooks`, { method: 'POST' });
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || 'Falha ao gerar ganchos A/B.');
@@ -1438,6 +1595,7 @@
       const btn = $('btn-render-ab-hooks');
       btn.disabled = true;
       try {
+        await syncStudioEditsToServer({ silent: true, rerender: false });
         const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/ab-hooks/render`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1466,6 +1624,7 @@
       btn.disabled = true;
       btn.textContent = '🖼️ Gerando Capas...';
       try {
+        await syncStudioEditsToServer({ silent: true, rerender: false });
         const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/thumbnail`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

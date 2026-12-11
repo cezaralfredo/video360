@@ -390,6 +390,37 @@ button:disabled { opacity: 0.55; cursor: wait; }
   font-size: 0.8rem !important;
   padding: 7px 10px !important;
 }
+.scene-field-label {
+  display: block;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-muted);
+  margin: 4px 0 2px;
+}
+.sc-badge-inline {
+  width: 120px !important;
+  padding: 4px 8px !important;
+  font-size: 0.74rem !important;
+  font-weight: 700 !important;
+  text-transform: uppercase;
+  border-radius: 7px !important;
+}
+.save-status-pill {
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  color: #34d399;
+}
+.save-status-pill.dirty {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fbbf24;
+}
 
 /* Versionamento Undo/Redo e Botões Render Draft/Final */
 .version-toolbar {

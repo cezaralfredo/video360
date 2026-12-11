@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=2.4.0">
+  <link rel="stylesheet" href="/css/style.css?v=2.4.1">
 </head>
 <body>
   <!-- Tela de Login (ativa quando Proteção de Acesso estiver ligada) -->
@@ -232,57 +232,6 @@
             </div>
           </div>
 
-          <!-- Card 4: Segurança & Login do Painel -->
-          <div class="panel-card">
-            <div class="panel-header compact">
-              <div>
-                <h2>🔐 Segurança &amp; Login do Painel</h2>
-                <p>Proteja suas API Keys e projetos exigindo usuário e senha para acessar a interface web (Social360 interno e MCP com X-API-Key continuam funcionando normalmente).</p>
-              </div>
-              <button type="button" id="btn-save-auth" class="btn-ghost-sm">🔐 Salvar Segurança</button>
-            </div>
-
-            <div style="margin-bottom: 14px;">
-              <label class="checkbox-inline" style="color: var(--text); font-weight: 600;">
-                <input type="checkbox" id="cfg-auth-enabled">
-                <span>Exigir login (usuário e senha) para abrir o Video360 Studio</span>
-              </label>
-            </div>
-
-            <div class="grid-2">
-              <div class="field-group">
-                <label for="cfg-auth-user">Usuário Administrador</label>
-                <input type="text" id="cfg-auth-user" value="admin" placeholder="admin">
-              </div>
-              <div class="field-group">
-                <label for="cfg-auth-pass">Definir / Alterar Senha</label>
-                <div class="secret-input-wrap">
-                  <input type="password" id="cfg-auth-pass" placeholder="Mínimo 4 caracteres (deixe vazio para manter atual)">
-                  <button type="button" class="btn-eye" data-target="cfg-auth-pass" title="Mostrar/Ocultar">👁️</button>
-                </div>
-              </div>
-            </div>
-
-            <div id="auth-save-feedback" class="test-feedback hidden"></div>
-          </div>
-
-          <!-- Card 5: Armazenamento & Limpeza de Disco -->
-          <div class="panel-card">
-            <div class="panel-header compact">
-              <div>
-                <h2>🧹 Armazenamento &amp; Limpeza Automática</h2>
-                <p>Monitore o espaço usado pelos vídeos renderizados e uploads no servidor Docker.</p>
-              </div>
-              <div style="display:flex; gap:8px;">
-                <button type="button" id="btn-refresh-storage" class="btn-ghost-sm">↻ Atualizar</button>
-                <button type="button" id="btn-run-cleanup" class="btn-danger-sm">🧹 Limpar Temporários &amp; Antigos (&gt;15d)</button>
-              </div>
-            </div>
-            <div id="storage-summary-box" class="jev-audit-content">
-              <span class="meta-line">Carregando uso de disco...</span>
-            </div>
-          </div>
-
           <div class="form-footer-actions">
             <div style="display:flex; flex-direction:column; gap:8px;">
               <label class="checkbox-inline">
@@ -380,7 +329,8 @@
                 <button type="button" id="btn-undo-bp" class="btn-ghost-sm" title="Desfazer (Undo)" disabled>↩️ Desfazer</button>
                 <button type="button" id="btn-redo-bp" class="btn-ghost-sm" title="Refazer (Redo)" disabled>↪️ Refazer</button>
                 <select id="st-version-select" class="version-select" title="Histórico de versões do Blueprint"></select>
-                <button id="btn-save-blueprint" class="btn-ghost-sm">💾 Salvar</button>
+                <button id="btn-save-blueprint" type="button" class="btn-ghost-sm">💾 Salvar</button>
+                <span id="studio-save-status" class="save-status-pill hidden"></span>
               </div>
             </div>
 
@@ -1095,6 +1045,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="/js/app.js?v=2.4.0"></script>
+  <script src="/js/app.js?v=2.4.1"></script>
 </body>
 </html>

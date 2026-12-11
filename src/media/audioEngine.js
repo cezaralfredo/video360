@@ -150,7 +150,7 @@ async function mixBackgroundMusicAndSfx({
   popOffsets = [],
   hookBoom = true,
   musicMood = 'corporate-modern',
-  musicVolume = 0.16,
+  musicVolume = 0.24,
   sfxEnabled = true,
   customMusicPath = null
 }) {
@@ -205,15 +205,15 @@ async function mixBackgroundMusicAndSfx({
   }
 
   const fadeOutStart = Math.max(0.2, durationSec - 1.2).toFixed(2);
-  const vol = Math.max(0.02, Math.min(0.45, Number(musicVolume) || 0.16)).toFixed(2);
+  const vol = Math.max(0.02, Math.min(0.55, Number(musicVolume) || 0.24)).toFixed(2);
   const filterParts = [];
   const mixInputs = [];
 
-  // Limpeza vocal de estúdio (remove rumble abaixo de 75Hz e uniformiza presença)
+  // Limpeza vocal de estúdio (remove rumble abaixo de 75Hz) + auto-ducking calibrado (música audível e musical!)
   if (musicIdx >= 0) {
     filterParts.push(`[0:a]aformat=sample_rates=48000:channel_layouts=stereo,highpass=f=75,asplit=2[vo_main][vo_sc]`);
     filterParts.push(`[${musicIdx}:a]aformat=sample_rates=48000:channel_layouts=stereo,volume=${vol},afade=t=in:st=0:d=0.6,afade=t=out:st=${fadeOutStart}:d=1.2[bgm_raw]`);
-    filterParts.push(`[bgm_raw][vo_sc]sidechaincompress=threshold=0.03:ratio=5:attack=40:release=320[bgm_ducked]`);
+    filterParts.push(`[bgm_raw][vo_sc]sidechaincompress=threshold=0.06:ratio=2.8:attack=35:release=240[bgm_ducked]`);
     mixInputs.push('[vo_main]', '[bgm_ducked]');
   } else {
     filterParts.push(`[0:a]aformat=sample_rates=48000:channel_layouts=stereo,highpass=f=75[vo_main]`);

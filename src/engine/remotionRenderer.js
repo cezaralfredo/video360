@@ -53,6 +53,8 @@ async function getOrBuildRemotionBundle() {
   }
 
   const { bundle } = require('@remotion/bundler');
+  // Limpa diretório de bundle anterior no volume persistente para nunca reutilizar chunks antigos após deploy
+  try { fs.rmSync(BUNDLE_OUT_DIR, { recursive: true, force: true }); } catch {}
   fs.mkdirSync(BUNDLE_OUT_DIR, { recursive: true });
   console.log('📦 [Remotion] Compilando bundle React Motion Graphics (cacheado para próximos renders)...');
 

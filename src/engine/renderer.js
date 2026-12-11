@@ -21,6 +21,34 @@ const {
  * com Ken Burns suave / B-roll HD, locução neural sincronizada e legendas dinâmicas por tempo.
  */
 
+/**
+ * Converte o preset de Color Grading (LUT Cinema) em filtros reais do FFmpeg (eq + colorbalance)
+ * para garantir que tanto o Preview 480p quanto o FFmpeg Clássico apliquem o grading escolhido!
+ */
+function buildColorGradeFfmpegFilter(colorGrade = 'auto', captionStyle = 'hormozi-bold') {
+  const styleDefaultMap = {
+    'hormozi-bold': 'teal-orange',
+    'editorial-clean': 'editorial-moody',
+    'news-alert': 'clean-corporate',
+    'luxury-gold': 'luxury-warm',
+    'viral-hook': 'teal-orange'
+  };
+  const key = (!colorGrade || colorGrade === 'auto') ? (styleDefaultMap[captionStyle] || 'teal-orange') : colorGrade;
+  if (key === 'teal-orange') {
+    return ',eq=contrast=1.14:saturation=1.22:brightness=0.01,colorbalance=rs=-0.08:gs=0.04:bs=0.10:rh=0.12:gh=0.03:bh=-0.10';
+  }
+  if (key === 'editorial-moody') {
+    return ',eq=contrast=1.20:saturation=0.78:brightness=-0.05,colorbalance=rs=-0.06:gs=-0.02:bs=0.09';
+  }
+  if (key === 'clean-corporate') {
+    return ',eq=contrast=1.08:saturation=1.08:brightness=0.03,colorbalance=bs=0.05';
+  }
+  if (key === 'luxury-warm') {
+    return ',eq=contrast=1.12:saturation=1.06:brightness=-0.02,colorbalance=rs=0.10:gs=0.05:bs=-0.10:rh=0.10:gh=0.06:bh=-0.08';
+  }
+  return '';
+}
+
 function buildKenBurnsFilter(motion, width, height, fps, totalFrames) {
   const frames = Math.max(20, totalFrames);
   // A imagem já entra pré-dimensionada em 1.10x pelo Sharp (evita scale redundante no FFmpeg -> ~2x mais rápido!)
@@ -113,13 +141,14 @@ async function renderSingleScene({
     chunkOverlays.push({ path: chPath, start: ch.start, end: ch.end });
   }
 
-  // 3. Monta comando FFmpeg com filter_complex encadeado (visual + chrome + legendas temporizadas)
+  // 3. Monta comando FFmpeg com filter_complex encadeado (visual + color grading LUT + chrome + legendas temporizadas)
+  const gradeFilter = buildColorGradeFfmpegFilter(blueprint.colorGrade, blueprint.captionStyle);
   const inputs = [];
   let baseFilter = '';
 
   if (visualAsset.type === 'video') {
     inputs.push('-stream_loop', '-1', '-t', durationSec.toFixed(2), '-i', visualAsset.path);
-    baseFilter = `[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=${fps},setsar=1[v0]`;
+    baseFilter = `[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=${fps},setsar=1${gradeFilter}[v0]`;
   } else {
     const scaleMult = isDraft ? 1.0 : 1.10;
     const preppedImg = path.join(workDir, `prep_${formatSpec.id.replace(':', 'x')}_${sceneIndex}.jpg`);
@@ -130,11 +159,11 @@ async function renderSingleScene({
 
     if (isDraft) {
       inputs.push('-loop', '1', '-framerate', String(fps), '-t', durationSec.toFixed(2), '-i', preppedImg);
-      baseFilter = `[0:v]fps=${fps},setsar=1[v0]`;
+      baseFilter = `[0:v]fps=${fps},setsar=1${gradeFilter}[v0]`;
     } else {
       inputs.push('-loop', '1', '-t', durationSec.toFixed(2), '-i', preppedImg);
       const kb = buildKenBurnsFilter(scene.cameraMotion, width, height, fps, totalFrames);
-      baseFilter = `[0:v]${kb},setsar=1[v0]`;
+      baseFilter = `[0:v]${kb},setsar=1${gradeFilter}[v0]`;
     }
   }
 
@@ -402,9 +431,10 @@ async function renderVideoProject({
         });
       }
 
-      const rawTrans = isDraft ? 'cut' : (blueprint.transition || 'smoothleft');
+      // Agora tanto o Preview 480p quanto o FFmpeg Clássico respeitam a transição escolhida no Estúdio!
+      const rawTrans = blueprint.transition || 'smoothleft';
       const transitionStyle = rawTrans === 'zoom' ? 'zoomin' : rawTrans;
-      const xfadeDur = 0.35;
+      const xfadeDur = isDraft ? 0.30 : 0.38;
       const segDurations = [];
       for (let si = 0; si < sceneFiles.length; si++) {
         const d = await getMediaDuration(sceneFiles[si]);
@@ -448,8 +478,8 @@ async function renderVideoProject({
             '-map', '[vout]',
             '-map', '[aout]',
             '-c:v', 'libx264',
-            '-preset', 'veryfast',
-            '-crf', '21',
+            '-preset', isDraft ? 'ultrafast' : (is720 ? 'superfast' : 'veryfast'),
+            '-crf', isDraft ? '26' : (is720 ? '23' : '21'),
             '-pix_fmt', 'yuv420p',
             '-c:a', 'aac',
             '-b:a', '192k',
@@ -510,7 +540,7 @@ async function renderVideoProject({
       popOffsets,
       hookBoom: !isDraft,
       musicMood: blueprint.audio?.musicMood || 'corporate-modern',
-      musicVolume: blueprint.audio?.musicVolume ?? 0.16,
+      musicVolume: blueprint.audio?.musicVolume ?? 0.24,
       sfxEnabled: blueprint.audio?.sfxEnabled !== false,
       customMusicPath: blueprint.audio?.customMusicPath || null
     });
