@@ -220,9 +220,11 @@ const KineticKaraokeCaption = ({ narration, durationSec, wordTimings, theme, cap
   );
 };
 
-const SceneSlide = ({ scene, sceneIndex, totalScenes, brand, captionStyle, captionMode, safeTop, safeBottom }) => {
+const SceneSlide = ({ scene, sceneIndex, totalScenes, brand, captionStyle, captionMode, safeTop, safeBottom, logicalWidth, logicalHeight }) => {
   const frame = useCurrentFrame();
-  const { fps, width, height, durationInFrames } = useVideoConfig();
+  const { fps, durationInFrames } = useVideoConfig();
+  const width = logicalWidth;
+  const height = logicalHeight;
   const isLandscape = width > height;
   const brandAccent = brand?.colors?.[2] || brand?.colors?.[0] || '#00D2FF';
   const baseTheme = STYLE_THEMES[captionStyle] || STYLE_THEMES['hormozi-bold'];
@@ -400,13 +402,19 @@ export const VideoComposition = ({
   brand = {},
   captionStyle = 'hormozi-bold',
   captionMode = 'karaoke',
+  baseWidth = null,
+  baseHeight = null,
   safeTop = 210,
   safeBottom = 340,
   scenes = []
 }) => {
   const frame = useCurrentFrame();
   const { fps, width, height, durationInFrames } = useVideoConfig();
-  const isLandscape = width > height;
+  // Escala proporcional perfeita: permite renderizar em 720p (~2.2x mais rápido) com layout 100% idêntico ao 1080p!
+  const logicalW = baseWidth || width;
+  const logicalH = baseHeight || height;
+  const scaleFactor = width / logicalW;
+  const isLandscape = logicalW > logicalH;
   const padX = isLandscape ? 88 : 64;
   const brandAccent = brand?.colors?.[2] || brand?.colors?.[0] || '#00D2FF';
   const theme = STYLE_THEMES[captionStyle] || STYLE_THEMES['hormozi-bold'];
@@ -425,113 +433,126 @@ export const VideoComposition = ({
   const logoPos = brand?.logoPosition || 'top-left';
 
   return (
-    <AbsoluteFill style={{ backgroundColor: '#050814', fontFamily: "'Montserrat', 'Liberation Sans', sans-serif" }}>
-      {/* Sequências de Cenas */}
-      {timelineScenes.map((sc) => (
-        <Sequence key={sc.id || sc.sceneIndex} from={sc.from} durationInFrames={sc.durFrames}>
-          <SceneSlide
-            scene={sc}
-            sceneIndex={sc.sceneIndex}
-            totalScenes={timelineScenes.length}
-            brand={brand}
-            captionStyle={captionStyle}
-            captionMode={captionMode}
-            safeTop={safeTop}
-            safeBottom={safeBottom}
-          />
-        </Sequence>
-      ))}
-
-      {/* HUD Global Persistente: Barra de Progresso Contínua Fluida + Logo PNG / Marca + Contador */}
+    <AbsoluteFill style={{ backgroundColor: '#050814', overflow: 'hidden' }}>
       <div
         style={{
-          position: 'absolute',
-          top: safeTop - 24,
-          left: padX,
-          right: padX,
-          pointerEvents: 'none'
+          position: 'relative',
+          width: logicalW,
+          height: logicalH,
+          transform: scaleFactor !== 1 ? `scale(${scaleFactor})` : 'none',
+          transformOrigin: '0 0',
+          fontFamily: "'Montserrat', 'Liberation Sans', sans-serif"
         }}
       >
+        {/* Sequências de Cenas */}
+        {timelineScenes.map((sc) => (
+          <Sequence key={sc.id || sc.sceneIndex} from={sc.from} durationInFrames={sc.durFrames}>
+            <SceneSlide
+              scene={sc}
+              sceneIndex={sc.sceneIndex}
+              totalScenes={timelineScenes.length}
+              brand={brand}
+              captionStyle={captionStyle}
+              captionMode={captionMode}
+              safeTop={safeTop}
+              safeBottom={safeBottom}
+              logicalWidth={logicalW}
+              logicalHeight={logicalH}
+            />
+          </Sequence>
+        ))}
+
+        {/* HUD Global Persistente: Barra de Progresso Contínua Fluida + Logo PNG / Marca + Contador */}
         <div
           style={{
-            width: '100%',
-            height: 7,
-            borderRadius: 999,
-            backgroundColor: 'rgba(255, 255, 255, 0.20)',
-            overflow: 'hidden',
-            marginBottom: 14
+            position: 'absolute',
+            top: safeTop - 24,
+            left: padX,
+            right: padX,
+            pointerEvents: 'none'
           }}
         >
           <div
             style={{
-              width: `${progressPct}%`,
-              height: '100%',
+              width: '100%',
+              height: 7,
               borderRadius: 999,
-              background: `linear-gradient(90deg, ${brandAccent}, ${theme.accent})`,
-              boxShadow: `0 0 14px ${theme.accent}`
+              backgroundColor: 'rgba(255, 255, 255, 0.20)',
+              overflow: 'hidden',
+              marginBottom: 14
             }}
-          />
-        </div>
-
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            {brand?.logoUrl && logoPos === 'top-left' ? (
-              <Img src={brand.logoUrl} style={{ maxHeight: 46, maxWidth: 210, objectFit: 'contain' }} />
-            ) : (
-              <span
-                style={{
-                  fontWeight: 800,
-                  fontSize: 21,
-                  letterSpacing: 2.2,
-                  color: '#FFFFFF',
-                  textTransform: 'uppercase',
-                  textShadow: '0 3px 12px rgba(0,0,0,0.85)'
-                }}
-              >
-                {brand?.name || 'VIDEO360'}
-              </span>
-            )}
+          >
+            <div
+              style={{
+                width: `${progressPct}%`,
+                height: '100%',
+                borderRadius: 999,
+                background: `linear-gradient(90deg, ${brandAccent}, ${theme.accent})`,
+                boxShadow: `0 0 14px ${theme.accent}`
+              }}
+            />
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            {brand?.logoUrl && logoPos === 'top-right' ? (
-              <Img src={brand.logoUrl} style={{ maxHeight: 46, maxWidth: 210, objectFit: 'contain' }} />
-            ) : (
-              <span
-                style={{
-                  fontWeight: 700,
-                  fontSize: 19,
-                  color: '#E2E8F0',
-                  textShadow: '0 3px 12px rgba(0,0,0,0.85)'
-                }}
-              >
-                {String(currentSceneObj?.sceneIndex || 1).padStart(2, '0')} / {String(timelineScenes.length || 1).padStart(2, '0')}
-              </span>
-            )}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              {brand?.logoUrl && logoPos === 'top-left' ? (
+                <Img src={brand.logoUrl} style={{ maxHeight: 46, maxWidth: 210, objectFit: 'contain' }} />
+              ) : (
+                <span
+                  style={{
+                    fontWeight: 800,
+                    fontSize: 21,
+                    letterSpacing: 2.2,
+                    color: '#FFFFFF',
+                    textTransform: 'uppercase',
+                    textShadow: '0 3px 12px rgba(0,0,0,0.85)'
+                  }}
+                >
+                  {brand?.name || 'VIDEO360'}
+                </span>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              {brand?.logoUrl && logoPos === 'top-right' ? (
+                <Img src={brand.logoUrl} style={{ maxHeight: 46, maxWidth: 210, objectFit: 'contain' }} />
+              ) : (
+                <span
+                  style={{
+                    fontWeight: 700,
+                    fontSize: 19,
+                    color: '#E2E8F0',
+                    textShadow: '0 3px 12px rgba(0,0,0,0.85)'
+                  }}
+                >
+                  {String(currentSceneObj?.sceneIndex || 1).padStart(2, '0')} / {String(timelineScenes.length || 1).padStart(2, '0')}
+                </span>
+              )}
+            </div>
           </div>
         </div>
+
+        {/* Assinatura @handle na Safe Zone inferior */}
+        {brand?.handle ? (
+          <div
+            style={{
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              bottom: Math.max(46, safeBottom - 108),
+              textAlign: 'center',
+              fontWeight: 700,
+              fontSize: 21,
+              letterSpacing: 1,
+              color: 'rgba(255, 255, 255, 0.88)',
+              textShadow: '0 3px 12px rgba(0,0,0,0.85)',
+              pointerEvents: 'none'
+            }}
+          >
+            {brand.handle}
+          </div>
+        ) : null}
       </div>
-
-      {/* Assinatura @handle na Safe Zone inferior */}
-      {brand?.handle ? (
-        <div
-          style={{
-            position: 'absolute',
-            left: 0,
-            right: 0,
-            bottom: Math.max(46, safeBottom - 108),
-            textAlign: 'center',
-            fontWeight: 700,
-            fontSize: 21,
-            letterSpacing: 1,
-            color: 'rgba(255, 255, 255, 0.88)',
-            textShadow: '0 3px 12px rgba(0,0,0,0.85)',
-            pointerEvents: 'none'
-          }}
-        >
-          {brand.handle}
-        </div>
-      ) : null}
     </AbsoluteFill>
   );
 };

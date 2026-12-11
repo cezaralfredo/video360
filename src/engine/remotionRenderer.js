@@ -134,6 +134,7 @@ async function renderFormatWithRemotion({
   preparedScenes,
   formatSpec,
   blueprint,
+  quality = 'final',
   brandLogoPath = null,
   brandLogoPosition = 'top-left',
   outputMp4Path,
@@ -176,13 +177,16 @@ async function renderFormatWithRemotion({
       };
     });
 
+    const is720 = quality === 'hd720';
     const inputProps = {
       title: blueprint.projectTitle || 'Video360 Studio',
-      fps: 24, // Padrão cinema: 20% mais rápido com fluidez cinematográfica
+      fps: 24, // Padrão cinema: fluidez cinematográfica com ótima velocidade
       width: formatSpec.width,
       height: formatSpec.height,
-      safeTop: formatSpec.safeTop,
-      safeBottom: formatSpec.safeBottom,
+      baseWidth: formatSpec.baseWidth || formatSpec.width,
+      baseHeight: formatSpec.baseHeight || formatSpec.height,
+      safeTop: formatSpec.baseSafeTop || formatSpec.safeTop,
+      safeBottom: formatSpec.baseSafeBottom || formatSpec.safeBottom,
       captionStyle: blueprint.captionStyle || 'hormozi-bold',
       captionMode: blueprint.captionMode || 'karaoke',
       transition: blueprint.transition || 'fade',
@@ -216,9 +220,9 @@ async function renderFormatWithRemotion({
       serveUrl: bundleLocation,
       codec: 'h264',
       imageFormat: 'jpeg',
-      jpegQuality: 88,
+      jpegQuality: is720 ? 84 : 88,
       pixelFormat: 'yuv420p',
-      crf: 21,
+      crf: is720 ? 23 : 21,
       concurrency,
       outputLocation: outputMp4Path,
       inputProps,

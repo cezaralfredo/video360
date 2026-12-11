@@ -55,7 +55,8 @@ async function renderSingleScene({
   blueprint,
   workDir,
   outSceneMp4,
-  isDraft = false
+  isDraft = false,
+  is720 = false
 }) {
   const { width, height, fps, safeTop, safeBottom } = formatSpec;
   const totalFrames = Math.max(20, Math.ceil(durationSec * fps));
@@ -171,11 +172,11 @@ async function renderSingleScene({
     '-vsync', 'cfr',
     '-r', String(fps),
     '-c:v', 'libx264',
-    '-preset', isDraft ? 'ultrafast' : 'veryfast',
-    '-crf', isDraft ? '26' : '21',
+    '-preset', isDraft ? 'ultrafast' : (is720 ? 'superfast' : 'veryfast'),
+    '-crf', isDraft ? '26' : (is720 ? '23' : '21'),
     '-pix_fmt', 'yuv420p',
     '-c:a', 'aac',
-    '-b:a', isDraft ? '128k' : '192k',
+    '-b:a', isDraft ? '128k' : (is720 ? '160k' : '192k'),
     '-ar', '48000',
     '-ac', '2',
     outSceneMp4
@@ -194,12 +195,13 @@ async function renderVideoProject({
   outputDir,
   sourceImagePath = null,
   useAiVisuals = true,
-  quality = 'final', // 'final' (1080p Full HD) | 'draft' (Preview Rápido 480p)
+  quality = 'final', // 'final' (1080p Full HD) | 'hd720' (Rápido 720p estilo CapCut) | 'draft' (Preview Rápido 480p)
   onProgress = () => {}
 }) {
   const isDraft = quality === 'draft';
+  const is720 = quality === 'hd720';
   fs.mkdirSync(outputDir, { recursive: true });
-  const workDir = path.join(outputDir, isDraft ? 'work_draft' : 'work');
+  const workDir = path.join(outputDir, isDraft ? 'work_draft' : (is720 ? 'work_720' : 'work'));
   fs.mkdirSync(workDir, { recursive: true });
 
   const scenes = blueprint.scenes || [];
@@ -216,7 +218,9 @@ async function renderVideoProject({
     stage: 'preparing_media',
     message: isDraft
       ? `⚡ Preview Rápido 480p: preparando narração para ${scenes.length} cenas...`
-      : `Preparando narração neural e mídia HD para ${scenes.length} cenas...`
+      : (is720
+        ? `⚡ Rápido 720p (CapCut): preparando narração neural e mídia otimizada para ${scenes.length} cenas...`
+        : `Preparando narração neural e mídia Full HD para ${scenes.length} cenas...`)
   });
 
   // Etapa 1: Gerar áudios TTS + resolver visuais em lotes paralelos de 2 (2x mais rápido sem saturar APIs!)
@@ -241,7 +245,7 @@ async function renderVideoProject({
           brandColors: blueprint.brand?.colors,
           sourceImagePath,
           useAiVisuals: isDraft ? false : useAiVisuals,
-          preferFastTiny: isDraft
+          preferFastTiny: isDraft || is720
         })
       ]);
 
@@ -271,24 +275,40 @@ async function renderVideoProject({
   for (let fIdx = 0; fIdx < formats.length; fIdx++) {
     const fmtId = formats[fIdx];
     const baseSpec = VIDEO_FORMATS[fmtId];
-    // No modo Preview Rápido 480p, reduz dimensões para 50% (números pares p/ H.264) e 20fps
+    // Escala proporcional exata (números pares p/ H.264):
+    // - draft (480p): 50% (ex: 540x960 @ 20fps)
+    // - hd720 (720p CapCut): 2/3 (ex: 720x1280, 1280x720, 720x900, 720x720 @ 24fps) — 55% menos pixels!
+    // - final (1080p Full HD): 100% (ex: 1080x1920)
     const even = (n) => Math.max(2, Math.floor(n / 2) * 2);
-    const formatSpec = isDraft
+    const scaleRatio = isDraft ? 0.5 : (is720 ? (2 / 3) : 1.0);
+    const formatSpec = scaleRatio === 1.0
       ? {
           ...baseSpec,
-          width: even(baseSpec.width * 0.5),
-          height: even(baseSpec.height * 0.5),
-          fps: 20,
-          safeTop: Math.round(baseSpec.safeTop * 0.5),
-          safeBottom: Math.round(baseSpec.safeBottom * 0.5)
+          baseWidth: baseSpec.width,
+          baseHeight: baseSpec.height,
+          baseSafeTop: baseSpec.safeTop,
+          baseSafeBottom: baseSpec.safeBottom
         }
-      : baseSpec;
+      : {
+          ...baseSpec,
+          width: even(Math.round(baseSpec.width * scaleRatio)),
+          height: even(Math.round(baseSpec.height * scaleRatio)),
+          fps: isDraft ? 20 : (is720 ? 24 : baseSpec.fps),
+          safeTop: Math.round(baseSpec.safeTop * scaleRatio),
+          safeBottom: Math.round(baseSpec.safeBottom * scaleRatio),
+          baseWidth: baseSpec.width,
+          baseHeight: baseSpec.height,
+          baseSafeTop: baseSpec.safeTop,
+          baseSafeBottom: baseSpec.safeBottom
+        };
 
     const fmtSlug = fmtId.replace(':', 'x');
     const sceneFiles = [];
 
     const rawMergedPath = path.join(workDir, `merged_${fmtSlug}.mp4`);
-    const finalMp4Name = isDraft ? `preview_draft_${fmtSlug}.mp4` : `video_${fmtSlug}.mp4`;
+    const finalMp4Name = isDraft
+      ? `preview_draft_${fmtSlug}.mp4`
+      : (is720 ? `video_720p_${fmtSlug}.mp4` : `video_${fmtSlug}.mp4`);
     const finalMp4Path = path.join(outputDir, finalMp4Name);
 
     const wantsRemotion = !isDraft && (blueprint.renderEngine || 'remotion') === 'remotion' && checkRemotionAvailable().available;
@@ -308,16 +328,18 @@ async function renderVideoProject({
           transitionOffsets.push(accOff);
         }
 
+        const qualLabel = is720 ? '720p Rápido' : '1080p Full HD';
         onProgress({
           percent: 44 + Math.round((fIdx / formats.length) * 46),
           stage: 'rendering_remotion',
-          message: `✨ Remotion Pro (${fmtId} HD 30fps): renderizando Motion Graphics...`
+          message: `✨ Remotion Pro (${fmtId} · ${qualLabel}): renderizando Motion Graphics...`
         });
 
         await renderFormatWithRemotion({
           preparedScenes,
           formatSpec,
           blueprint,
+          quality,
           brandLogoPath,
           brandLogoPosition,
           outputMp4Path: rawMergedPath,
@@ -327,7 +349,7 @@ async function renderVideoProject({
             onProgress({
               percent: pct,
               stage: 'rendering_remotion',
-              message: `✨ Remotion Pro (${fmtId} HD 30fps) — ${Math.round(frac * 100)}%`
+              message: `✨ Remotion Pro (${fmtId} · ${qualLabel}) — ${Math.round(frac * 100)}%`
             });
           }
         });
@@ -357,7 +379,8 @@ async function renderVideoProject({
           blueprint,
           workDir,
           outSceneMp4,
-          isDraft
+          isDraft,
+          is720
         });
 
         sceneFiles.push(outSceneMp4);
@@ -369,7 +392,9 @@ async function renderVideoProject({
           stage: 'rendering',
           message: isDraft
             ? `⚡ Preview 480p (${fmtId}) — Cena ${sIdx + 1}/${preparedScenes.length}...`
-            : `Renderizando ${fmtId} HD — Cena ${sIdx + 1}/${preparedScenes.length}...`
+            : (is720
+              ? `⚡ Rápido 720p (${fmtId}) — Cena ${sIdx + 1}/${preparedScenes.length}...`
+              : `Renderizando ${fmtId} 1080p HD — Cena ${sIdx + 1}/${preparedScenes.length}...`)
         });
       }
 
@@ -473,7 +498,9 @@ async function renderVideoProject({
     });
 
     // Extrai thumbnail do primeiro segundo
-    const thumbName = isDraft ? `thumb_draft_${fmtSlug}.jpg` : `thumb_${fmtSlug}.jpg`;
+    const thumbName = isDraft
+      ? `thumb_draft_${fmtSlug}.jpg`
+      : (is720 ? `thumb_720p_${fmtSlug}.jpg` : `thumb_${fmtSlug}.jpg`);
     const thumbPath = path.join(outputDir, thumbName);
     try {
       await runFfmpeg([
@@ -489,9 +516,11 @@ async function renderVideoProject({
     const stat = fs.statSync(finalMp4Path);
     renderedOutputs.push({
       format: fmtId,
-      name: isDraft ? `⚡ Preview 480p (${fmtId})` : formatSpec.name,
+      name: isDraft
+        ? `⚡ Preview 480p (${fmtId})`
+        : (is720 ? `⚡ HD 720p (${fmtId})` : formatSpec.name),
       isDraft,
-      quality: isDraft ? 'draft' : 'final',
+      quality: isDraft ? 'draft' : (is720 ? 'hd720' : 'final'),
       renderEngine: usedRemotion ? 'remotion' : 'ffmpeg',
       width: formatSpec.width,
       height: formatSpec.height,

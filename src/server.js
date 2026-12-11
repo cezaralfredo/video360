@@ -217,7 +217,7 @@ app.get('/api/health', (req, res) => {
   res.json({
     ok: ffmpeg.available,
     service: 'video360-studio',
-    version: '2.0.1',
+    version: '2.1.0',
     ffmpeg,
     remotion,
     capabilities: {
@@ -669,10 +669,11 @@ app.delete('/api/projects/:id/music', requireApiKeyIfExternal, (req, res) => {
   res.json({ ok: true, project: updated, message: 'Trilha customizada removida (voltando ao mood padrão).' });
 });
 
-// Disparar renderização assíncrona multi-formato (suporta quality: 'draft' 480p rápido ou 'final' 1080p HD)
+// Disparar renderização assíncrona multi-formato (quality: 'draft' 480p | 'hd720' 720p rápido CapCut | 'final' 1080p Full HD)
 app.post('/api/projects/:id/render', requireApiKeyIfExternal, (req, res) => {
   try {
-    const quality = req.body?.quality === 'draft' ? 'draft' : 'final';
+    const q = req.body?.quality;
+    const quality = ['draft', 'hd720', 'final'].includes(q) ? q : 'final';
     const project = enqueueRenderJob(req.params.id, {
       useAiVisuals: req.body?.useAiVisuals !== false,
       quality

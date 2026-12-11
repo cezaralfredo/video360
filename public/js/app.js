@@ -540,9 +540,12 @@
 
     tabsEl.classList.remove('hidden');
     tabsEl.innerHTML = outputs.map(o => {
-      const label = o.isDraft ? `⚡ 480p Draft ${o.format}` : `🎬 HD ${o.format}`;
-      const draftCls = o.isDraft ? 'draft-tab' : '';
-      return `<button type="button" class="output-tab ${draftCls} ${o.fileName === state.activeOutputFormat ? 'active' : ''}" data-file="${escapeHtml(o.fileName)}">${escapeHtml(label)} (${o.sizeMb} MB)</button>`;
+      const is720 = o.quality === 'hd720';
+      const label = o.isDraft
+        ? `⚡ 480p Draft ${o.format}`
+        : (is720 ? `⚡ 720p HD ${o.format}` : `🎬 1080p HD ${o.format}`);
+      const qualCls = o.isDraft ? 'draft-tab' : (is720 ? 'hd720-tab' : '');
+      return `<button type="button" class="output-tab ${qualCls} ${o.fileName === state.activeOutputFormat ? 'active' : ''}" data-file="${escapeHtml(o.fileName)}">${escapeHtml(label)} (${o.sizeMb} MB)</button>`;
     }).join('');
 
     tabsEl.querySelectorAll('.output-tab').forEach(btn => {
@@ -569,7 +572,9 @@
       ? '⚡ Preview 480p'
       : (chosen.clipNumber
         ? `✂️ Corte #${chosen.clipNumber} (★ ${chosen.viralScore}/10)`
-        : (chosen.renderEngine === 'remotion' ? '✨ Remotion Pro 1080p HD' : '🚀 Final 1080p HD'));
+        : (chosen.quality === 'hd720'
+          ? (chosen.renderEngine === 'remotion' ? '⚡ Remotion Pro 720p HD' : '⚡ Rápido 720p HD')
+          : (chosen.renderEngine === 'remotion' ? '✨ Remotion Pro 1080p HD' : '🚀 Final 1080p HD')));
     $('output-meta-info').textContent = `${tagQual} · ${chosen.width}x${chosen.height} · ${chosen.durationSec}s · ${chosen.sizeMb} MB`;
 
     // Auto-QA Visual & Storyboard 2x2 (se já rodou neste projeto)
@@ -620,18 +625,25 @@
       stopProgressWatchers();
       box.classList.add('hidden');
       $('btn-render-now').disabled = false;
+      if ($('btn-render-720')) $('btn-render-720').disabled = false;
       if ($('btn-render-draft')) $('btn-render-draft').disabled = false;
       state.activeProject = project;
       state.activeOutputFormat = project?.outputs?.[0]?.fileName || null;
       renderStudio();
       await loadProjects();
-      showToast(quality === 'draft' ? '⚡ Preview Rápido 480p pronto!' : '✨ Vídeo(s) MP4 HD renderizado(s) com sucesso!', 'success');
+      const msg = quality === 'draft'
+        ? '⚡ Preview Rápido 480p pronto!'
+        : (quality === 'hd720'
+          ? '⚡ Vídeo(s) MP4 720p HD (modo rápido) renderizado(s) com sucesso!'
+          : '✨ Vídeo(s) MP4 Full HD 1080p renderizado(s) com sucesso!');
+      showToast(msg, 'success');
     };
 
     const finishError = async (errMsg, project) => {
       stopProgressWatchers();
       box.classList.add('hidden');
       $('btn-render-now').disabled = false;
+      if ($('btn-render-720')) $('btn-render-720').disabled = false;
       if ($('btn-render-draft')) $('btn-render-draft').disabled = false;
       if (project) {
         state.activeProject = project;
@@ -675,7 +687,8 @@
         if (!proj) return;
         if (proj.progress) updateBar(proj.progress);
         if (proj.status === 'completed') {
-          await finishSuccess(proj, proj.outputs?.[0]?.isDraft ? 'draft' : 'final');
+          const outQ = proj.outputs?.[0]?.quality || (proj.outputs?.[0]?.isDraft ? 'draft' : 'final');
+          await finishSuccess(proj, outQ);
         } else if (proj.status === 'error') {
           await finishError(proj.error || 'Falha na renderização.', proj);
         }
@@ -1117,8 +1130,10 @@
   async function triggerRender(quality = 'final') {
     if (!state.activeProject) return;
     const btnFinal = $('btn-render-now');
+    const btn720 = $('btn-render-720');
     const btnDraft = $('btn-render-draft');
     btnFinal.disabled = true;
+    if (btn720) btn720.disabled = true;
     if (btnDraft) btnDraft.disabled = true;
     try {
       // Sincroniza silenciosamente os formatos/transição/trilha/legenda marcados no Estúdio antes de renderizar
@@ -1141,12 +1156,14 @@
       subscribeToProjectEvents(state.activeProject.id);
     } catch (err) {
       btnFinal.disabled = false;
+      if (btn720) btn720.disabled = false;
       if (btnDraft) btnDraft.disabled = false;
       showToast(err.message, 'error');
     }
   }
 
   $('btn-render-now').addEventListener('click', () => triggerRender('final'));
+  if ($('btn-render-720')) $('btn-render-720').addEventListener('click', () => triggerRender('hd720'));
   if ($('btn-render-draft')) $('btn-render-draft').addEventListener('click', () => triggerRender('draft'));
 
   // Formulário Modo Auto-Clipping (OpusClip: Vídeo Longo -> Cortes Virais)

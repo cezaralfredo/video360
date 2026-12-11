@@ -380,7 +380,7 @@ async function processNextJob() {
 
     const sourceImagePath = options.sourceImagePath || await downloadSourceImageIfNeeded(project.sourceImageUrl, projDir);
 
-    const quality = options.quality === 'draft' ? 'draft' : 'final';
+    const quality = ['draft', 'hd720', 'final'].includes(options.quality) ? options.quality : 'final';
     const result = await renderVideoProject({
       projectId,
       blueprint: project.blueprint,
@@ -397,28 +397,26 @@ async function processNextJob() {
     const finished = updateProject(projectId, p => {
       let nextOutputs;
       if (quality === 'draft') {
-        // Mantém MP4s finais já renderizados e coloca/atualiza o preview draft no início
         const finals = (p.outputs || []).filter(o => !o.isDraft);
         nextOutputs = [...result.outputs, ...finals];
       } else {
         nextOutputs = result.outputs;
       }
+      const doneMsg = quality === 'draft'
+        ? '⚡ Preview Rápido 480p pronto!'
+        : (quality === 'hd720' ? '⚡ Render Rápido 720p HD concluído!' : '🚀 Renderização Full HD 1080p concluída!');
       return {
         ...p,
         status: 'completed',
         outputs: nextOutputs,
         totalDurationSec: result.totalDurationSec,
-        progress: {
-          percent: 100,
-          stage: 'completed',
-          message: quality === 'draft' ? '⚡ Preview Rápido 480p pronto!' : '🚀 Renderização HD 1080p concluída!'
-        },
+        progress: { percent: 100, stage: 'completed', message: doneMsg },
         error: null
       };
     });
 
     emitProjectEvent(projectId, 'done', { project: finished, quality });
-    if (quality === 'final') {
+    if (quality === 'final' || quality === 'hd720') {
       await notifyCompletionWebhook(finished);
     }
   } catch (err) {

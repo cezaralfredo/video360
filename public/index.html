@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=2.0.1">
+  <link rel="stylesheet" href="/css/style.css?v=2.1.0">
 </head>
 <body>
   <!-- Tela de Login (ativa quando Proteção de Acesso estiver ligada) -->
@@ -303,7 +303,7 @@
           <div class="next-steps-grid">
             <div class="ns-item"><span>1</span> Revise as cenas à esquerda (ou peça mudanças no <strong>Chat Diretor</strong>)</div>
             <div class="ns-item"><span>2</span> Opcional: envie foto/vídeo próprio na cena ou rode <strong>⚡ Auditar Gancho</strong></div>
-            <div class="ns-item"><span>3</span> Clique em <strong>⚡ Preview 480p</strong> ou <strong>🚀 Render Final HD</strong> à direita para gerar o MP4</div>
+            <div class="ns-item"><span>3</span> Clique em <strong>⚡ Preview 480p</strong>, <strong>⚡ Rápido 720p</strong> ou <strong>🚀 Final 1080p</strong> à direita para gerar o MP4</div>
           </div>
         </div>
 
@@ -423,11 +423,14 @@
             </div>
 
             <div class="render-cta-row">
-              <button id="btn-render-draft" type="button" class="btn-draft-lg">
-                ⚡ Preview Rápido (480p)
+              <button id="btn-render-draft" type="button" class="btn-draft-lg" title="Preview ultra-rápido 480p (apenas 1º formato, sem B-Roll pesado)">
+                ⚡ Preview (480p)
               </button>
-              <button id="btn-render-now" type="button" class="btn-primary-lg">
-                🚀 Render Final HD (1080p)
+              <button id="btn-render-720" type="button" class="btn-720-lg" title="Renderização HD 720p estilo CapCut (~2.2x mais rápido que 1080p, todos os formatos selecionados)">
+                ⚡ Rápido HD (720p)
+              </button>
+              <button id="btn-render-now" type="button" class="btn-primary-lg render-full-span" title="Renderização máxima Full HD 1080p (todos os formatos selecionados)">
+                🚀 Render Final Full HD (1080p)
               </button>
             </div>
 
@@ -917,6 +920,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="/js/app.js?v=2.0.1"></script>
+  <script src="/js/app.js?v=2.1.0"></script>
 </body>
 </html>
