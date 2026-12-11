@@ -16,7 +16,8 @@ export const RemotionRoot = () => {
         brand: { name: 'Anauê Design', handle: '@anauedesign', colors: ['#0052FF', '#0A0E17', '#00D2FF'], logoUrl: null, logoPosition: 'top-left' },
         captionStyle: 'hormozi-bold',
         captionMode: 'karaoke',
-        transition: 'fade',
+        colorGrade: 'auto',
+        transition: 'smoothleft',
         safeTop: 210,
         safeBottom: 340,
         scenes: []

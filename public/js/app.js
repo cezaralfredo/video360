@@ -392,8 +392,9 @@
     ).join('');
     $('chat-messages').scrollTop = $('chat-messages').scrollHeight;
 
-    // Controles de Acabamento (Transição, Trilha, Modo Legenda, Formatos, SFX e MP3 customizado)
-    if ($('st-transition')) $('st-transition').value = bp.transition || 'fade';
+    // Controles de Acabamento (Transição, Color Grading, Trilha, Modo Legenda, Formatos, SFX e MP3 customizado)
+    if ($('st-transition')) $('st-transition').value = bp.transition || 'smoothleft';
+    if ($('st-color-grade')) $('st-color-grade').value = bp.colorGrade || 'auto';
     if ($('st-music-mood')) $('st-music-mood').value = bp.audio?.musicMood || 'corporate-modern';
     if ($('st-caption-mode')) $('st-caption-mode').value = bp.captionMode || 'karaoke';
     if ($('st-render-engine')) $('st-render-engine').value = bp.renderEngine || 'remotion';
@@ -443,14 +444,55 @@
       }
     }
 
-    // Scenes editor (com upload de Foto/Vídeo próprio por cena)
-    $('scenes-editor-list').innerHTML = (bp.scenes || []).map((s, idx) => `
+    const renderLayoutFieldsHtml = (layout, ld = {}) => {
+      if (layout === 'big-stat') {
+        return `<div class="scene-layout-fields">
+          <input type="text" class="sc-ld-stat-val" value="${escapeHtml(ld.statValue || '+3×')}" placeholder="Número KPI (ex: +68%, 3×, R$ 500)">
+          <input type="text" class="sc-ld-stat-label" value="${escapeHtml(ld.statLabel || '')}" placeholder="Rótulo do KPI (ex: Mais conversão)">
+        </div>`;
+      }
+      if (layout === 'bullet-checklist') {
+        const bulletsText = Array.isArray(ld.bullets) ? ld.bullets.join('\n') : '';
+        return `<div class="scene-layout-fields single-col">
+          <textarea class="sc-ld-bullets" rows="3" placeholder="1 item por linha (2 a 4 tópicos curtos do checklist)">${escapeHtml(bulletsText)}</textarea>
+        </div>`;
+      }
+      if (layout === 'split-compare') {
+        return `<div class="scene-layout-fields">
+          <input type="text" class="sc-ld-before" value="${escapeHtml(ld.beforeText || '')}" placeholder="✕ ANTES (Dor / Problema)">
+          <input type="text" class="sc-ld-after" value="${escapeHtml(ld.afterText || '')}" placeholder="✓ DEPOIS (Solução / Ganho)">
+        </div>`;
+      }
+      if (layout === 'cta-endcard') {
+        return `<div class="scene-layout-fields">
+          <input type="text" class="sc-ld-cta-btn" value="${escapeHtml(ld.ctaButton || 'Comece Agora')}" placeholder="Texto do Botão CTA">
+          <input type="text" class="sc-ld-cta-sub" value="${escapeHtml(ld.ctaSub || '')}" placeholder="Subtítulo / @handle / link">
+        </div>`;
+      }
+      return '';
+    };
+
+    // Scenes editor (com Arquétipo Visual dinâmico + upload de Foto/Vídeo próprio por cena)
+    $('scenes-editor-list').innerHTML = (bp.scenes || []).map((s, idx) => {
+      const ly = s.layout || 'hero-broll';
+      return `
       <div class="scene-card" data-scene-idx="${idx}">
         <div class="scene-card-top">
           <span class="scene-tag">Cena ${String(idx + 1).padStart(2, '0')} · ${escapeHtml(s.badge || s.role)}</span>
-          <span class="meta-line">Câmera: ${escapeHtml(s.cameraMotion)} · ~${s.durationSec}s</span>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <select class="sc-layout scene-layout-select" title="Arquétipo Visual desta cena no Remotion Pro">
+              <option value="hero-broll" ${ly === 'hero-broll' ? 'selected' : ''}>🎬 Hero B-Roll</option>
+              <option value="big-stat" ${ly === 'big-stat' ? 'selected' : ''}>📊 KPI / Número Gigante</option>
+              <option value="bullet-checklist" ${ly === 'bullet-checklist' ? 'selected' : ''}>✅ Checklist Animado</option>
+              <option value="split-compare" ${ly === 'split-compare' ? 'selected' : ''}>⚡ Antes × Depois</option>
+              <option value="quote-spotlight" ${ly === 'quote-spotlight' ? 'selected' : ''}>💬 Citação Editorial</option>
+              <option value="cta-endcard" ${ly === 'cta-endcard' ? 'selected' : ''}>🚀 End-Card CTA</option>
+            </select>
+            <span class="meta-line">~${s.durationSec}s</span>
+          </div>
         </div>
         <input type="text" class="sc-headline" value="${escapeHtml(s.headline)}" placeholder="Manchete na tela">
+        <div class="sc-layout-extra">${renderLayoutFieldsHtml(ly, s.layoutData || {})}</div>
         <textarea class="sc-narration" rows="2" placeholder="Texto falado pela locução">${escapeHtml(s.narration)}</textarea>
         <input type="text" class="sc-visual" value="${escapeHtml(s.visualQuery)}" placeholder="Busca visual / B-roll (inglês)">
         <div class="scene-media-bar">
@@ -460,15 +502,24 @@
             ${s.customMediaName
               ? `<span class="scene-media-badge">${s.customMediaType === 'video' ? '📹' : '🖼️'} ${escapeHtml(s.customMediaName)}</span>
                  <button type="button" class="btn-danger-sm btn-remove-scene-media" title="Remover mídia própria">✕</button>`
-              : `<span class="meta-line">Automático (Pexels / IA Visual)</span>`}
+              : `<span class="meta-line">Automático (Pixabay / IA Visual)</span>`}
           </div>
         </div>
       </div>
-    `).join('');
+    `;
+    }).join('');
 
-    // Listeners de upload/remoção de mídia própria por cena
+    // Listeners de Arquétipo Visual e upload/remoção de mídia própria por cena
     document.querySelectorAll('#scenes-editor-list .scene-card').forEach(card => {
       const idx = Number(card.getAttribute('data-scene-idx'));
+      const layoutSel = card.querySelector('.sc-layout');
+      const extraWrap = card.querySelector('.sc-layout-extra');
+      if (layoutSel && extraWrap) {
+        layoutSel.addEventListener('change', () => {
+          const curScene = bp.scenes?.[idx] || {};
+          extraWrap.innerHTML = renderLayoutFieldsHtml(layoutSel.value, curScene.layoutData || {});
+        });
+      }
       const fileInput = card.querySelector('.sc-media-file');
       const upBtn = card.querySelector('.btn-upload-scene-media');
       const rmBtn = card.querySelector('.btn-remove-scene-media');
@@ -987,7 +1038,8 @@
           captionMode: $('in-caption-mode')?.value || 'karaoke',
           targetDurationSec: Math.max(10, Math.min(300, Number($('in-target-duration')?.value) || 30)),
           renderEngine: $('in-render-engine')?.value || 'remotion',
-          transition: $('in-transition')?.value || 'fade',
+          transition: $('in-transition')?.value || 'smoothleft',
+          colorGrade: $('in-color-grade')?.value || 'auto',
           musicMood: $('in-music-mood')?.value || 'corporate-modern',
           sfxEnabled: $('in-sfx-enabled') ? $('in-sfx-enabled').checked : true,
           formats,
@@ -1041,6 +1093,7 @@
   function collectStudioBlueprintEdits() {
     const bp = JSON.parse(JSON.stringify(state.activeProject.blueprint));
     if ($('st-transition')) bp.transition = $('st-transition').value;
+    if ($('st-color-grade')) bp.colorGrade = $('st-color-grade').value;
     if ($('st-caption-mode')) bp.captionMode = $('st-caption-mode').value;
     if ($('st-render-engine')) bp.renderEngine = $('st-render-engine').value;
     const checkedFmts = Array.from(document.querySelectorAll('input[name="st-formats"]:checked')).map(el => el.value);
@@ -1055,6 +1108,32 @@
         bp.scenes[idx].headline = card.querySelector('.sc-headline').value.trim();
         bp.scenes[idx].narration = card.querySelector('.sc-narration').value.trim();
         bp.scenes[idx].visualQuery = card.querySelector('.sc-visual').value.trim();
+        const layoutSel = card.querySelector('.sc-layout');
+        if (layoutSel) {
+          const ly = layoutSel.value;
+          bp.scenes[idx].layout = ly;
+          const ld = { ...(bp.scenes[idx].layoutData || {}) };
+          if (ly === 'big-stat') {
+            const sv = card.querySelector('.sc-ld-stat-val');
+            const sl = card.querySelector('.sc-ld-stat-label');
+            if (sv) ld.statValue = sv.value.trim();
+            if (sl) ld.statLabel = sl.value.trim();
+          } else if (ly === 'bullet-checklist') {
+            const bl = card.querySelector('.sc-ld-bullets');
+            if (bl) ld.bullets = bl.value.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 4);
+          } else if (ly === 'split-compare') {
+            const bf = card.querySelector('.sc-ld-before');
+            const af = card.querySelector('.sc-ld-after');
+            if (bf) ld.beforeText = bf.value.trim();
+            if (af) ld.afterText = af.value.trim();
+          } else if (ly === 'cta-endcard') {
+            const cb = card.querySelector('.sc-ld-cta-btn');
+            const cs = card.querySelector('.sc-ld-cta-sub');
+            if (cb) ld.ctaButton = cb.value.trim();
+            if (cs) ld.ctaSub = cs.value.trim();
+          }
+          bp.scenes[idx].layoutData = ld;
+        }
       }
     });
     return bp;

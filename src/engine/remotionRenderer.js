@@ -165,6 +165,8 @@ async function renderFormatWithRemotion({
       return {
         id: ps.scene.id || i,
         role: ps.scene.role,
+        layout: ps.scene.layout || 'hero-broll',
+        layoutData: ps.scene.layoutData || {},
         badge: ps.scene.badge,
         headline: ps.scene.headline,
         narration: ps.scene.narration,
@@ -189,7 +191,8 @@ async function renderFormatWithRemotion({
       safeBottom: formatSpec.baseSafeBottom || formatSpec.safeBottom,
       captionStyle: blueprint.captionStyle || 'hormozi-bold',
       captionMode: blueprint.captionMode || 'karaoke',
-      transition: blueprint.transition || 'fade',
+      colorGrade: blueprint.colorGrade || 'auto',
+      transition: blueprint.transition || 'smoothleft',
       brand: {
         name: blueprint.brand?.name || 'Anauê Design',
         handle: blueprint.brand?.handle || '@anauedesign',

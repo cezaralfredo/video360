@@ -398,7 +398,8 @@ async function renderVideoProject({
         });
       }
 
-      const transitionStyle = isDraft ? 'cut' : (blueprint.transition || 'fade');
+      const rawTrans = isDraft ? 'cut' : (blueprint.transition || 'smoothleft');
+      const transitionStyle = rawTrans === 'zoom' ? 'zoomin' : rawTrans;
       const xfadeDur = 0.35;
       const segDurations = [];
       for (let si = 0; si < sceneFiles.length; si++) {
@@ -479,11 +480,22 @@ async function renderVideoProject({
       }
     }
 
-    // Mixagem final de Trilha Sonora (auto-ducking) + SFX whoosh de transição
+    // Calcula timestamps de micro-SFX "Pop" para cenas com cards gráficos (KPI, Checklist, Split, End-Card)
+    const popOffsets = [];
+    let sceneStartCursor = 0;
+    for (let i = 0; i < preparedScenes.length; i++) {
+      const ly = preparedScenes[i].scene?.layout || 'hero-broll';
+      if (i > 0 && ['big-stat', 'bullet-checklist', 'split-compare', 'cta-endcard'].includes(ly)) {
+        popOffsets.push(Number((sceneStartCursor + 0.16).toFixed(2)));
+      }
+      sceneStartCursor += preparedScenes[i].durationSec || 5;
+    }
+
+    // Mixagem final de Trilha Sonora (auto-ducking) + Micro-SFX + Masterização Broadcast (-14 LUFS)
     onProgress({
       percent: Math.min(96, 44 + Math.round(((fIdx + 0.92) / formats.length) * 50)),
       stage: 'mixing_audio',
-      message: `Mixando trilha sonora (${blueprint.audio?.musicMood || 'corporate-modern'}) e SFX em ${fmtId}...`
+      message: `Masterizando áudio (-14 LUFS), trilha e SFX em ${fmtId}...`
     });
 
     await mixBackgroundMusicAndSfx({
@@ -491,6 +503,8 @@ async function renderVideoProject({
       outputVideoPath: finalMp4Path,
       durationSec: Number(mergedDuration.toFixed(2)),
       transitionOffsets,
+      popOffsets,
+      hookBoom: !isDraft,
       musicMood: blueprint.audio?.musicMood || 'corporate-modern',
       musicVolume: blueprint.audio?.musicVolume ?? 0.16,
       sfxEnabled: blueprint.audio?.sfxEnabled !== false,

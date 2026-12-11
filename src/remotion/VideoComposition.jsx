@@ -2,6 +2,7 @@ import React from 'react';
 import {
   AbsoluteFill,
   Audio,
+  Easing,
   Img,
   OffthreadVideo,
   Sequence,
@@ -12,12 +13,17 @@ import {
 } from 'remotion';
 
 /**
- * Composição Cinematográfica Motion Graphics (Video360 Studio v2.0 — Remotion React 30fps)
- * - Barra de progresso contínua frame-a-frame
- * - Tipografia cinética com física spring()
- * - Legenda Karaokê estilo Captions/OpusClip sincronizada com WordBoundaries reais do Edge Neural TTS
- * - B-Roll Vídeo (<OffthreadVideo>) ou Imagem IA (<Img>) com Ken Burns GPU/CSS suave
- * - Brand Kit com Logo PNG animado e cartão de CTA
+ * Composição Cinematográfica Broadcast Motion Graphics (Video360 Studio v2.2 — Remotion Pro)
+ * - 6 Arquétipos Visuais Dinâmicos por Cena:
+ *   1. hero-broll       (B-Roll/IA full-bleed + Pattern Interrupt no Gancho)
+ *   2. big-stat         (KPI / Número Gigante com contador animado + barra glassmorphism)
+ *   3. bullet-checklist (Checklist animado com checkmarks spring sincronizados)
+ *   4. split-compare    (Antes × Depois / Dor vs Solução em alta retenção)
+ *   5. quote-spotlight  (Citação editorial de autoridade com spotlight atmosférico)
+ *   6. cta-endcard      (Tela final comercial com Logo PNG, botão pulsante e @handle)
+ * - Transições Reais em Motion Graphics sem flash preto (smoothleft, smoothright, wipeleft, circleopen, zoom, dissolve/fade, cut)
+ * - Color Grading Unificado (LUT presets + vinheta óptica + ambient light leak)
+ * - Legenda Karaokê palavra-por-palavra sincronizada com WordBoundaries reais do Edge Neural TTS
  */
 
 const STYLE_THEMES = {
@@ -30,7 +36,8 @@ const STYLE_THEMES = {
     headlineFont: "'Montserrat', 'Liberation Sans', sans-serif",
     headlineColor: '#FFFFFF',
     uppercase: true,
-    centered: false
+    centered: false,
+    defaultGrade: 'teal-orange'
   },
   'editorial-clean': {
     accent: '#38BDF8',
@@ -41,7 +48,8 @@ const STYLE_THEMES = {
     headlineFont: "'Montserrat', 'Liberation Sans', sans-serif",
     headlineColor: '#F8FAFC',
     uppercase: false,
-    centered: false
+    centered: false,
+    defaultGrade: 'editorial-moody'
   },
   'news-alert': {
     accent: '#E11D48',
@@ -52,7 +60,8 @@ const STYLE_THEMES = {
     headlineFont: "'Montserrat', 'Liberation Sans', sans-serif",
     headlineColor: '#FFFFFF',
     uppercase: true,
-    centered: false
+    centered: false,
+    defaultGrade: 'clean-corporate'
   },
   'luxury-gold': {
     accent: '#F3E29B',
@@ -63,7 +72,8 @@ const STYLE_THEMES = {
     headlineFont: "'Playfair Display', Georgia, serif",
     headlineColor: '#FFF8DC',
     uppercase: false,
-    centered: true
+    centered: true,
+    defaultGrade: 'luxury-warm'
   },
   'viral-hook': {
     accent: '#38BDF8',
@@ -74,7 +84,31 @@ const STYLE_THEMES = {
     headlineFont: "'Montserrat', 'Liberation Sans', sans-serif",
     headlineColor: '#FFFFFF',
     uppercase: true,
-    centered: true
+    centered: true,
+    defaultGrade: 'teal-orange'
+  }
+};
+
+const COLOR_GRADE_LUT = {
+  'teal-orange': {
+    filter: 'contrast(1.12) saturate(1.18) sepia(0.08) hue-rotate(-6deg)',
+    tint: 'linear-gradient(135deg, rgba(6, 182, 212, 0.14) 0%, rgba(15, 23, 42, 0.04) 50%, rgba(249, 115, 22, 0.14) 100%)'
+  },
+  'editorial-moody': {
+    filter: 'contrast(1.16) saturate(0.84) brightness(0.92)',
+    tint: 'linear-gradient(180deg, rgba(15, 23, 42, 0.24) 0%, rgba(30, 58, 138, 0.10) 100%)'
+  },
+  'clean-corporate': {
+    filter: 'contrast(1.06) saturate(1.08) brightness(1.03)',
+    tint: 'linear-gradient(135deg, rgba(56, 189, 248, 0.10) 0%, rgba(15, 23, 42, 0.06) 100%)'
+  },
+  'luxury-warm': {
+    filter: 'contrast(1.10) saturate(1.04) sepia(0.16) brightness(0.96)',
+    tint: 'linear-gradient(135deg, rgba(234, 179, 8, 0.14) 0%, rgba(12, 10, 9, 0.16) 100%)'
+  },
+  none: {
+    filter: 'none',
+    tint: 'none'
   }
 };
 
@@ -124,33 +158,64 @@ function groupIntoCaptionWindows(timedWords, windowSize = 4) {
   return windows;
 }
 
-const KineticKaraokeCaption = ({ narration, durationSec, wordTimings, theme, captionMode, isLandscape, safeBottom, brandAccent }) => {
+/**
+ * Formata um valor numérico animado para o arquétipo `big-stat` (ex: "+68%" -> "+0%".."+68%").
+ */
+function formatAnimatedStat(rawStat = '+3×', progress = 1) {
+  const str = String(rawStat || '+3×').trim();
+  const m = str.match(/^([^0-9]*)(\d+(?:[.,]\d+)?)(.*)$/);
+  if (!m) return str;
+  const [, prefix, numStr, suffix] = m;
+  const usesComma = numStr.includes(',');
+  const decimals = numStr.includes('.') || usesComma ? (numStr.split(/[.,]/)[1]?.length || 0) : 0;
+  const target = parseFloat(numStr.replace(',', '.'));
+  if (!Number.isFinite(target)) return str;
+  const current = target * Math.max(0, Math.min(1, progress));
+  let formatted = decimals > 0 ? current.toFixed(decimals) : String(Math.round(current));
+  if (usesComma) formatted = formatted.replace('.', ',');
+  return `${prefix}${formatted}${suffix}`;
+}
+
+const KineticKaraokeCaption = ({
+  narration,
+  durationSec,
+  wordTimings,
+  theme,
+  captionMode,
+  isLandscape,
+  safeBottom,
+  brandAccent
+}) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
+
   if (captionMode === 'none') return null;
 
-  const currentTimeSec = frame / fps;
   const timedWords = React.useMemo(
     () => buildWordTimeline(narration, durationSec, wordTimings),
     [narration, durationSec, wordTimings]
   );
-  const windows = React.useMemo(() => groupIntoCaptionWindows(timedWords, isLandscape ? 6 : 4), [timedWords, isLandscape]);
+  const windows = React.useMemo(
+    () => groupIntoCaptionWindows(timedWords, isLandscape ? 6 : 4),
+    [timedWords, isLandscape]
+  );
 
-  const activeWin = windows.find(w => currentTimeSec >= w.start && currentTimeSec <= w.end + 0.12)
-    || (currentTimeSec < (windows[0]?.start || 0) ? windows[0] : windows[windows.length - 1]);
+  if (windows.length === 0) return null;
 
-  if (!activeWin) return null;
+  const currentTimeSec = frame / fps;
+  let activeWin = windows.find(w => currentTimeSec >= w.start && currentTimeSec <= w.end + 0.08);
+  if (!activeWin) {
+    activeWin = currentTimeSec < windows[0].start ? windows[0] : windows[windows.length - 1];
+  }
 
   const winStartFrame = Math.round(activeWin.start * fps);
-  const winPop = spring({
+  const entrance = spring({
     frame: Math.max(0, frame - winStartFrame),
     fps,
     config: { damping: 14, stiffness: 220, mass: 0.6 }
   });
-  const winScale = interpolate(winPop, [0, 1], [0.92, 1]);
-  const winOpacity = interpolate(winPop, [0, 1], [0.2, 1]);
-
-  const fontSize = isLandscape ? 42 : 48;
+  const popScale = interpolate(entrance, [0, 1], [0.92, 1]);
+  const fontSize = isLandscape ? 42 : 46;
   const activeBg = theme.activePillBg || brandAccent || '#FACC15';
   const activeTxt = theme.activePillText || '#090D16';
 
@@ -158,28 +223,29 @@ const KineticKaraokeCaption = ({ narration, durationSec, wordTimings, theme, cap
     <div
       style={{
         position: 'absolute',
-        left: isLandscape ? 90 : 48,
-        right: isLandscape ? 90 : 48,
-        bottom: safeBottom,
+        left: isLandscape ? 90 : 46,
+        right: isLandscape ? 90 : 46,
+        bottom: Math.max(96, safeBottom - 36),
         display: 'flex',
         justifyContent: 'center',
+        alignItems: 'center',
         pointerEvents: 'none',
-        transform: `scale(${winScale})`,
-        opacity: winOpacity
+        zIndex: 30
       }}
     >
       <div
         style={{
+          transform: `scale(${popScale})`,
           display: 'inline-flex',
           flexWrap: 'wrap',
           justifyContent: 'center',
           alignItems: 'center',
-          gap: '8px 11px',
+          gap: '8px 12px',
           padding: '16px 26px',
-          borderRadius: 24,
-          backgroundColor: 'rgba(7, 11, 22, 0.78)',
+          borderRadius: 20,
+          backgroundColor: 'rgba(7, 11, 22, 0.82)',
           border: `2px solid ${theme.accent}66`,
-          boxShadow: '0 16px 40px rgba(0, 0, 0, 0.65)',
+          boxShadow: '0 16px 40px rgba(0, 0, 0, 0.68)',
           maxWidth: '100%'
         }}
       >
@@ -220,52 +286,169 @@ const KineticKaraokeCaption = ({ narration, durationSec, wordTimings, theme, cap
   );
 };
 
-const SceneSlide = ({ scene, sceneIndex, totalScenes, brand, captionStyle, captionMode, safeTop, safeBottom, logicalWidth, logicalHeight }) => {
+/**
+ * Calcula estilos de entrada para transições cinematográficas reais (sem flash preto).
+ */
+function computeTransitionStyle(transition, frame, transFrames, width, isFirst) {
+  if (isFirst || transition === 'cut' || transFrames <= 0 || frame >= transFrames) {
+    return { wrapperStyle: {}, wipeBarX: null, flashOpacity: 0 };
+  }
+
+  const p = interpolate(frame, [0, transFrames], [0, 1], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+    easing: Easing.out(Easing.cubic)
+  });
+
+  if (transition === 'smoothleft') {
+    const tx = interpolate(p, [0, 1], [width, 0]);
+    return {
+      wrapperStyle: {
+        transform: `translateX(${tx}px)`,
+        boxShadow: '-24px 0 60px rgba(0, 0, 0, 0.72)'
+      },
+      wipeBarX: null,
+      flashOpacity: 0
+    };
+  }
+  if (transition === 'smoothright') {
+    const tx = interpolate(p, [0, 1], [-width, 0]);
+    return {
+      wrapperStyle: {
+        transform: `translateX(${tx}px)`,
+        boxShadow: '24px 0 60px rgba(0, 0, 0, 0.72)'
+      },
+      wipeBarX: null,
+      flashOpacity: 0
+    };
+  }
+  if (transition === 'wipeleft') {
+    const rightClip = Math.max(0, (1 - p) * 100);
+    return {
+      wrapperStyle: {
+        clipPath: `inset(0 ${rightClip}% 0 0)`
+      },
+      wipeBarX: `${p * 100}%`,
+      flashOpacity: 0
+    };
+  }
+  if (transition === 'circleopen') {
+    const radius = p * 150;
+    return {
+      wrapperStyle: {
+        clipPath: `circle(${radius}% at 50% 50%)`
+      },
+      wipeBarX: null,
+      flashOpacity: 0
+    };
+  }
+  if (transition === 'zoom') {
+    const sc = interpolate(p, [0, 1], [1.18, 1.0]);
+    const flash = interpolate(frame, [0, 3, transFrames], [0.22, 0.08, 0], { extrapolateRight: 'clamp' });
+    return {
+      wrapperStyle: {
+        opacity: p,
+        transform: `scale(${sc})`
+      },
+      wipeBarX: null,
+      flashOpacity: flash
+    };
+  }
+  // 'fade' ou 'dissolve': cross-dissolve limpo direto sobre a cena anterior
+  return {
+    wrapperStyle: { opacity: p },
+    wipeBarX: null,
+    flashOpacity: 0
+  };
+}
+
+const SceneSlide = ({
+  scene,
+  sceneIndex,
+  totalScenes,
+  brand,
+  captionStyle,
+  captionMode,
+  colorGrade,
+  transition,
+  transFrames,
+  audioDurFrames,
+  safeTop,
+  safeBottom,
+  logicalWidth,
+  logicalHeight
+}) => {
   const frame = useCurrentFrame();
-  const { fps, durationInFrames } = useVideoConfig();
+  const { fps } = useVideoConfig();
   const width = logicalWidth;
   const height = logicalHeight;
   const isLandscape = width > height;
+  const isSquare = Math.abs(width - height) < 40;
+  const brandPrimary = brand?.colors?.[0] || '#0052FF';
   const brandAccent = brand?.colors?.[2] || brand?.colors?.[0] || '#00D2FF';
   const baseTheme = STYLE_THEMES[captionStyle] || STYLE_THEMES['hormozi-bold'];
   const theme = captionStyle === 'editorial-clean' ? { ...baseTheme, accent: brandAccent, badgeText: brandAccent } : baseTheme;
 
-  // Entrada e saída suaves (cross-dissolve cinematográfico)
-  const fadeIn = interpolate(frame, [0, 10], [0, 1], { extrapolateRight: 'clamp' });
-  const fadeOut = interpolate(frame, [Math.max(0, durationInFrames - 9), durationInFrames], [1, 0], { extrapolateLeft: 'clamp' });
-  const sceneOpacity = Math.min(fadeIn, fadeOut);
+  const activeGradeKey = colorGrade && colorGrade !== 'auto' ? colorGrade : (baseTheme.defaultGrade || 'teal-orange');
+  const lut = COLOR_GRADE_LUT[activeGradeKey] || COLOR_GRADE_LUT['teal-orange'];
 
-  // Movimento Ken Burns suave em CSS para imagens
+  const layout = scene.layout || (sceneIndex === totalScenes ? 'cta-endcard' : 'hero-broll');
+  const ld = scene.layoutData || {};
+  const isFirst = sceneIndex === 1;
+  const isHookPunch = isFirst && layout === 'hero-broll';
+
+  // Transição real de entrada da cena (sem fade-out para preto!)
+  const { wrapperStyle, wipeBarX, flashOpacity } = computeTransitionStyle(transition, frame, transFrames, width, isFirst);
+
+  // Movimento Ken Burns suave + Hook Punch nos primeiros 10 frames da Cena 1
   const motion = scene.cameraMotion || 'zoom-in';
   let mediaScale = 1.06;
   let mediaTx = 0;
   if (motion === 'zoom-in') {
-    mediaScale = interpolate(frame, [0, durationInFrames], [1.0, 1.12]);
+    mediaScale = interpolate(frame, [0, audioDurFrames], [1.0, 1.12], { extrapolateRight: 'clamp' });
   } else if (motion === 'zoom-out') {
-    mediaScale = interpolate(frame, [0, durationInFrames], [1.13, 1.01]);
+    mediaScale = interpolate(frame, [0, audioDurFrames], [1.13, 1.01], { extrapolateRight: 'clamp' });
   } else if (motion === 'pan-left') {
     mediaScale = 1.12;
-    mediaTx = interpolate(frame, [0, durationInFrames], [28, -28]);
+    mediaTx = interpolate(frame, [0, audioDurFrames], [28, -28], { extrapolateRight: 'clamp' });
   } else if (motion === 'pan-right') {
     mediaScale = 1.12;
-    mediaTx = interpolate(frame, [0, durationInFrames], [-28, 28]);
+    mediaTx = interpolate(frame, [0, audioDurFrames], [-28, 28], { extrapolateRight: 'clamp' });
   }
+
+  if (isHookPunch) {
+    const punch = spring({ frame, fps, config: { damping: 14, stiffness: 190 } });
+    mediaScale *= interpolate(punch, [0, 1], [1.10, 1.0]);
+  }
+
+  // Blur suave de fundo para layouts focados em gráficos/cards (garante leitura impecável)
+  const needsSoftBg = layout === 'big-stat' || layout === 'bullet-checklist' || layout === 'split-compare' || layout === 'quote-spotlight' || layout === 'cta-endcard';
+  const bgFilterStr = [
+    lut.filter !== 'none' ? lut.filter : '',
+    needsSoftBg ? (layout === 'quote-spotlight' || layout === 'cta-endcard' ? 'blur(9px) brightness(0.42)' : 'blur(6px) brightness(0.48)') : ''
+  ].filter(Boolean).join(' ') || 'none';
 
   // Física spring() para badge e manchete
   const badgeSpring = spring({ frame: Math.max(0, frame - 2), fps, config: { damping: 14, stiffness: 180 } });
-  const badgeY = interpolate(badgeSpring, [0, 1], [-24, 0]);
-
+  const badgeY = interpolate(badgeSpring, [0, 1], [-22, 0]);
   const headSpring = spring({ frame: Math.max(0, frame - 6), fps, config: { damping: 15, stiffness: 150 } });
-  const headY = interpolate(headSpring, [0, 1], [32, 0]);
+  const headY = interpolate(headSpring, [0, 1], [28, 0]);
 
-  const padX = isLandscape ? 88 : 64;
+  const padX = isLandscape ? 88 : 60;
   const headText = theme.uppercase ? String(scene.headline || '').toUpperCase() : String(scene.headline || '');
-  const headFontSize = isLandscape ? 54 : (headText.length > 52 ? 52 : 62);
-  const isCta = scene.role === 'cta' || sceneIndex === totalScenes;
+  const compactHeadSize = isLandscape ? 42 : (isSquare ? 40 : 46);
+  const heroHeadSize = isLandscape ? 54 : (headText.length > 52 ? 50 : 60);
+
+  // Ambient light leak sutil na entrada de cada cena
+  const lightLeakOpacity = interpolate(frame, [0, 5, 16], [0.28, 0.16, 0], { extrapolateRight: 'clamp' });
+
+  // Safe center bounds (entre header superior e legenda inferior)
+  const contentTop = safeTop + (isLandscape ? 168 : 220);
+  const contentBottom = Math.max(175, safeBottom + (captionMode === 'none' ? 30 : 120));
 
   return (
-    <AbsoluteFill style={{ opacity: sceneOpacity, backgroundColor: '#050814', overflow: 'hidden' }}>
-      {/* 1. Camada Visual de Fundo (Vídeo B-Roll HD ou Imagem IA / Branded com Ken Burns) */}
+    <AbsoluteFill style={{ backgroundColor: '#050814', overflow: 'hidden', ...wrapperStyle }}>
+      {/* 1. Camada Visual de Fundo (B-Roll HD ou Imagem IA) com Color Grading unificado */}
       {scene.visualUrl && scene.visualType === 'video' ? (
         <OffthreadVideo
           src={scene.visualUrl}
@@ -274,7 +457,8 @@ const SceneSlide = ({ scene, sceneIndex, totalScenes, brand, captionStyle, capti
             width: '100%',
             height: '100%',
             objectFit: 'cover',
-            transform: `scale(${interpolate(frame, [0, durationInFrames], [1.02, 1.06])})`
+            filter: bgFilterStr,
+            transform: `scale(${interpolate(frame, [0, audioDurFrames], [1.03, 1.08], { extrapolateRight: 'clamp' })})`
           }}
         />
       ) : scene.visualUrl ? (
@@ -284,6 +468,7 @@ const SceneSlide = ({ scene, sceneIndex, totalScenes, brand, captionStyle, capti
             width: '100%',
             height: '100%',
             objectFit: 'cover',
+            filter: bgFilterStr,
             transform: `scale(${mediaScale}) translateX(${mediaTx}px)`
           }}
         />
@@ -292,98 +477,652 @@ const SceneSlide = ({ scene, sceneIndex, totalScenes, brand, captionStyle, capti
           style={{
             width: '100%',
             height: '100%',
-            background: `radial-gradient(circle at 25% 25%, ${brandAccent}44, transparent 55%), radial-gradient(circle at 80% 75%, ${brand?.colors?.[0] || '#0052FF'}44, transparent 55%), linear-gradient(135deg, #050814, #0B1328)`
+            background: `radial-gradient(circle at 25% 25%, ${brandAccent}44, transparent 55%), radial-gradient(circle at 80% 75%, ${brandPrimary}44, transparent 55%), linear-gradient(135deg, #050814, #0B1328)`
           }}
         />
       )}
 
-      {/* 2. Scrim Cinematográfico (contraste perfeito no topo e rodapé, deixando o centro vivo!) */}
+      {/* 2. LUT Tint + Vinheta Óptica + Scrim Cinematográfico */}
+      {lut.tint !== 'none' ? (
+        <AbsoluteFill style={{ background: lut.tint, pointerEvents: 'none' }} />
+      ) : null}
       <AbsoluteFill
         style={{
-          background: 'linear-gradient(180deg, rgba(5,8,18,0.82) 0%, rgba(5,8,18,0.28) 36%, rgba(5,8,18,0.22) 64%, rgba(5,8,18,0.88) 100%)'
+          background: needsSoftBg
+            ? 'linear-gradient(180deg, rgba(5,8,18,0.84) 0%, rgba(5,8,18,0.52) 50%, rgba(5,8,18,0.88) 100%)'
+            : 'linear-gradient(180deg, rgba(5,8,18,0.84) 0%, rgba(5,8,18,0.24) 36%, rgba(5,8,18,0.22) 64%, rgba(5,8,18,0.90) 100%)',
+          pointerEvents: 'none'
+        }}
+      />
+      <AbsoluteFill
+        style={{
+          background: 'radial-gradient(ellipse at center, transparent 48%, rgba(2, 6, 18, 0.56) 100%)',
+          pointerEvents: 'none'
         }}
       />
 
-      {/* 3. Cabeçalho da Cena: Badge + Manchete com Tipografia Cinética */}
-      <div
-        style={{
-          position: 'absolute',
-          top: safeTop + 62,
-          left: padX,
-          right: padX,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: theme.centered ? 'center' : 'flex-start',
-          textAlign: theme.centered ? 'center' : 'left'
-        }}
-      >
+      {/* Ambient Light Leak sutil na cor da marca ao entrar a cena */}
+      {lightLeakOpacity > 0.01 ? (
+        <AbsoluteFill
+          style={{
+            background: `radial-gradient(circle at 18% 15%, ${theme.accent}55, transparent 55%)`,
+            opacity: lightLeakOpacity,
+            pointerEvents: 'none'
+          }}
+        />
+      ) : null}
+
+      {/* 3. CONTEÚDO PRINCIPAL POR ARQUÉTIPO VISUAL */}
+      {layout === 'hero-broll' ? (
         <div
           style={{
-            transform: `translateY(${badgeY}px)`,
-            opacity: badgeSpring,
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '8px 20px',
-            borderRadius: 999,
-            backgroundColor: theme.badgeBg,
-            color: theme.badgeText,
-            fontFamily: "'Montserrat', sans-serif",
-            fontWeight: 800,
-            fontSize: 18,
-            letterSpacing: 1.8,
-            textTransform: 'uppercase',
-            boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
-            marginBottom: 22
+            position: 'absolute',
+            top: safeTop + 62,
+            left: padX,
+            right: padX,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: theme.centered ? 'center' : 'flex-start',
+            textAlign: theme.centered ? 'center' : 'left'
           }}
         >
-          <span>{scene.badge || `CENA ${sceneIndex}`}</span>
-        </div>
-
-        <div
-          style={{
-            transform: `translateY(${headY}px)`,
-            opacity: headSpring,
-            fontFamily: theme.headlineFont,
-            fontWeight: 900,
-            fontSize: headFontSize,
-            lineHeight: 1.12,
-            letterSpacing: -1,
-            color: theme.headlineColor,
-            textShadow: '0 6px 24px rgba(0, 0, 0, 0.88)',
-            borderLeft: !theme.centered && captionStyle === 'editorial-clean' ? `6px solid ${theme.accent}` : 'none',
-            paddingLeft: !theme.centered && captionStyle === 'editorial-clean' ? 22 : 0
-          }}
-        >
-          {headText}
-        </div>
-
-        {isCta && brand?.handle ? (
           <div
             style={{
-              marginTop: 28,
-              opacity: spring({ frame: Math.max(0, frame - 14), fps, config: { damping: 14 } }),
-              padding: '12px 24px',
-              borderRadius: 14,
-              backgroundColor: 'rgba(10, 16, 32, 0.72)',
-              border: `2px solid ${theme.accent}`,
-              color: '#FFFFFF',
+              transform: `translateY(${badgeY}px)`,
+              opacity: badgeSpring,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '8px 20px',
+              borderRadius: 999,
+              backgroundColor: theme.badgeBg,
+              color: theme.badgeText,
               fontFamily: "'Montserrat', sans-serif",
               fontWeight: 800,
-              fontSize: 24,
-              letterSpacing: 0.6,
-              boxShadow: `0 0 28px ${theme.accent}44`
+              fontSize: 18,
+              letterSpacing: 1.8,
+              textTransform: 'uppercase',
+              boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+              marginBottom: 20
             }}
           >
-            ✨ {brand.name} · {brand.handle}
+            <span>{scene.badge || `CENA ${sceneIndex}`}</span>
           </div>
-        ) : null}
-      </div>
+
+          <div
+            style={{
+              transform: `translateY(${headY}px)`,
+              opacity: headSpring,
+              fontFamily: theme.headlineFont,
+              fontWeight: 900,
+              fontSize: heroHeadSize,
+              lineHeight: 1.12,
+              letterSpacing: -1,
+              color: theme.headlineColor,
+              textShadow: '0 6px 24px rgba(0, 0, 0, 0.88)',
+              borderLeft: !theme.centered && captionStyle === 'editorial-clean' ? `6px solid ${theme.accent}` : 'none',
+              paddingLeft: !theme.centered && captionStyle === 'editorial-clean' ? 22 : 0
+            }}
+          >
+            {headText}
+          </div>
+
+          {/* Pattern Interrupt: barra cinética animada no Gancho (Cena 1) */}
+          {isHookPunch ? (
+            <div
+              style={{
+                marginTop: 22,
+                height: 6,
+                width: `${interpolate(spring({ frame: Math.max(0, frame - 9), fps, config: { damping: 16 } }), [0, 1], [0, isLandscape ? 220 : 180])}px`,
+                borderRadius: 999,
+                background: `linear-gradient(90deg, ${theme.accent}, ${brandAccent})`,
+                boxShadow: `0 0 20px ${theme.accent}88`
+              }}
+            />
+          ) : null}
+        </div>
+      ) : null}
+
+      {layout === 'big-stat' ? (() => {
+        const cardSpring = spring({ frame: Math.max(0, frame - 4), fps, config: { damping: 14, stiffness: 160 } });
+        const countProgress = interpolate(frame, [5, 28], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.out(Easing.cubic) });
+        const displayStat = formatAnimatedStat(ld.statValue || '+3×', countProgress);
+        const barPct = Math.max(15, Math.min(100, Number(ld.statProgress) || 82)) * countProgress;
+        return (
+          <div
+            style={{
+              position: 'absolute',
+              top: safeTop + 68,
+              bottom: contentBottom,
+              left: padX,
+              right: padX,
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'center',
+              alignItems: 'center'
+            }}
+          >
+            <div
+              style={{
+                width: '100%',
+                maxWidth: isLandscape ? 980 : 920,
+                padding: isLandscape ? '38px 52px' : '46px 40px',
+                borderRadius: 30,
+                backgroundColor: 'rgba(8, 13, 28, 0.80)',
+                border: `2px solid ${theme.accent}66`,
+                boxShadow: `0 24px 64px rgba(0, 0, 0, 0.72), 0 0 50px ${theme.accent}22`,
+                transform: `scale(${interpolate(cardSpring, [0, 1], [0.88, 1])}) translateY(${interpolate(cardSpring, [0, 1], [36, 0])}px)`,
+                opacity: cardSpring,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                textAlign: 'center'
+              }}
+            >
+              <div
+                style={{
+                  padding: '8px 20px',
+                  borderRadius: 999,
+                  backgroundColor: theme.badgeBg,
+                  color: theme.badgeText,
+                  fontFamily: "'Montserrat', sans-serif",
+                  fontWeight: 800,
+                  fontSize: 17,
+                  letterSpacing: 2,
+                  textTransform: 'uppercase',
+                  marginBottom: 18
+                }}
+              >
+                {scene.badge || 'DADO DE IMPACTO'}
+              </div>
+
+              <div
+                style={{
+                  fontFamily: "'Montserrat', sans-serif",
+                  fontWeight: 900,
+                  fontSize: isLandscape ? 118 : (isSquare ? 108 : 132),
+                  lineHeight: 1.0,
+                  letterSpacing: -3,
+                  color: theme.accent,
+                  textShadow: `0 0 36px ${theme.accent}66`,
+                  marginBottom: 18
+                }}
+              >
+                {displayStat}
+              </div>
+
+              {/* Barra animada com ponta luminosa */}
+              <div
+                style={{
+                  width: '82%',
+                  height: 12,
+                  borderRadius: 999,
+                  backgroundColor: 'rgba(255, 255, 255, 0.14)',
+                  overflow: 'hidden',
+                  marginBottom: 24
+                }}
+              >
+                <div
+                  style={{
+                    width: `${barPct}%`,
+                    height: '100%',
+                    borderRadius: 999,
+                    background: `linear-gradient(90deg, ${brandPrimary}, ${theme.accent})`,
+                    boxShadow: `0 0 18px ${theme.accent}`
+                  }}
+                />
+              </div>
+
+              <div
+                style={{
+                  fontFamily: theme.headlineFont,
+                  fontWeight: 800,
+                  fontSize: isLandscape ? 36 : 40,
+                  lineHeight: 1.2,
+                  color: '#FFFFFF',
+                  maxWidth: '92%'
+                }}
+              >
+                {ld.statLabel || scene.headline}
+              </div>
+            </div>
+          </div>
+        );
+      })() : null}
+
+      {layout === 'bullet-checklist' ? (() => {
+        const bullets = Array.isArray(ld.bullets) && ld.bullets.length >= 2
+          ? ld.bullets.slice(0, 4)
+          : [scene.headline, 'Execução ágil orientada por dados', 'Escala previsível de resultados'];
+        const stepFrames = Math.max(10, Math.min(24, Math.floor((audioDurFrames - 18) / Math.max(1, bullets.length))));
+        return (
+          <div
+            style={{
+              position: 'absolute',
+              top: safeTop + 62,
+              bottom: contentBottom,
+              left: padX,
+              right: padX,
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'flex-start'
+            }}
+          >
+            <div style={{ marginBottom: isLandscape ? 22 : 30 }}>
+              <div
+                style={{
+                  transform: `translateY(${badgeY}px)`,
+                  opacity: badgeSpring,
+                  display: 'inline-flex',
+                  padding: '7px 18px',
+                  borderRadius: 999,
+                  backgroundColor: theme.badgeBg,
+                  color: theme.badgeText,
+                  fontFamily: "'Montserrat', sans-serif",
+                  fontWeight: 800,
+                  fontSize: 16,
+                  letterSpacing: 1.8,
+                  textTransform: 'uppercase',
+                  marginBottom: 14
+                }}
+              >
+                {scene.badge || 'PASSO A PASSO'}
+              </div>
+              <div
+                style={{
+                  transform: `translateY(${headY}px)`,
+                  opacity: headSpring,
+                  fontFamily: theme.headlineFont,
+                  fontWeight: 900,
+                  fontSize: compactHeadSize,
+                  lineHeight: 1.15,
+                  color: theme.headlineColor,
+                  textShadow: '0 4px 18px rgba(0,0,0,0.85)'
+                }}
+              >
+                {headText}
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: isLandscape ? 14 : 18 }}>
+              {bullets.map((item, bIdx) => {
+                const startF = 8 + bIdx * stepFrames;
+                const sp = spring({ frame: Math.max(0, frame - startF), fps, config: { damping: 14, stiffness: 170 } });
+                return (
+                  <div
+                    key={bIdx}
+                    style={{
+                      transform: `translateX(${interpolate(sp, [0, 1], [-48, 0])}px)`,
+                      opacity: sp,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 20,
+                      padding: isLandscape ? '18px 24px' : '22px 26px',
+                      borderRadius: 20,
+                      backgroundColor: 'rgba(10, 16, 34, 0.80)',
+                      border: `1.5px solid ${theme.accent}55`,
+                      boxShadow: '0 12px 32px rgba(0, 0, 0, 0.55)'
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: 48,
+                        height: 48,
+                        minWidth: 48,
+                        borderRadius: 999,
+                        backgroundColor: theme.accent,
+                        color: '#090D16',
+                        fontFamily: "'Montserrat', sans-serif",
+                        fontWeight: 900,
+                        fontSize: 26,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        boxShadow: `0 0 20px ${theme.accent}66`
+                      }}
+                    >
+                      ✓
+                    </div>
+                    <div
+                      style={{
+                        fontFamily: "'Montserrat', sans-serif",
+                        fontWeight: 700,
+                        fontSize: isLandscape ? 28 : 32,
+                        lineHeight: 1.24,
+                        color: '#F8FAFC'
+                      }}
+                    >
+                      {item}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })() : null}
+
+      {layout === 'split-compare' ? (() => {
+        const beforeSp = spring({ frame: Math.max(0, frame - 5), fps, config: { damping: 14, stiffness: 160 } });
+        const afterSp = spring({ frame: Math.max(0, frame - 14), fps, config: { damping: 14, stiffness: 160 } });
+        return (
+          <div
+            style={{
+              position: 'absolute',
+              top: safeTop + 62,
+              bottom: contentBottom,
+              left: padX,
+              right: padX,
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'center',
+              gap: isLandscape ? 20 : 24
+            }}
+          >
+            <div
+              style={{
+                textAlign: 'center',
+                opacity: headSpring,
+                transform: `translateY(${headY}px)`,
+                fontFamily: theme.headlineFont,
+                fontWeight: 900,
+                fontSize: compactHeadSize,
+                lineHeight: 1.15,
+                color: '#FFFFFF',
+                textShadow: '0 4px 18px rgba(0,0,0,0.85)'
+              }}
+            >
+              {headText}
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: isLandscape ? 'row' : 'column',
+                alignItems: 'stretch',
+                gap: isLandscape ? 24 : 20
+              }}
+            >
+              {/* Painel ANTES */}
+              <div
+                style={{
+                  flex: 1,
+                  padding: isLandscape ? '30px 32px' : '32px 30px',
+                  borderRadius: 24,
+                  backgroundColor: 'rgba(69, 10, 18, 0.78)',
+                  border: '2px solid rgba(251, 113, 133, 0.55)',
+                  boxShadow: '0 16px 40px rgba(0, 0, 0, 0.55)',
+                  transform: `translateX(${interpolate(beforeSp, [0, 1], [-60, 0])}px)`,
+                  opacity: beforeSp,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 14
+                }}
+              >
+                <span
+                  style={{
+                    alignSelf: 'flex-start',
+                    padding: '6px 16px',
+                    borderRadius: 999,
+                    backgroundColor: 'rgba(244, 63, 94, 0.25)',
+                    color: '#FDA4AF',
+                    fontFamily: "'Montserrat', sans-serif",
+                    fontWeight: 800,
+                    fontSize: 17,
+                    letterSpacing: 1.5
+                  }}
+                >
+                  ✕ {ld.beforeLabel || 'ANTES'}
+                </span>
+                <div
+                  style={{
+                    fontFamily: "'Montserrat', sans-serif",
+                    fontWeight: 700,
+                    fontSize: isLandscape ? 30 : 34,
+                    lineHeight: 1.25,
+                    color: '#FFE4E6'
+                  }}
+                >
+                  {ld.beforeText || 'Processos manuais lentos e retrabalho'}
+                </div>
+              </div>
+
+              {/* Painel DEPOIS */}
+              <div
+                style={{
+                  flex: 1,
+                  padding: isLandscape ? '30px 32px' : '32px 30px',
+                  borderRadius: 24,
+                  backgroundColor: 'rgba(6, 78, 59, 0.78)',
+                  border: '2px solid rgba(52, 211, 153, 0.72)',
+                  boxShadow: '0 16px 46px rgba(16, 185, 129, 0.25)',
+                  transform: `translateX(${interpolate(afterSp, [0, 1], [60, 0])}px)`,
+                  opacity: afterSp,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 14
+                }}
+              >
+                <span
+                  style={{
+                    alignSelf: 'flex-start',
+                    padding: '6px 16px',
+                    borderRadius: 999,
+                    backgroundColor: 'rgba(16, 185, 129, 0.28)',
+                    color: '#6EE7B7',
+                    fontFamily: "'Montserrat', sans-serif",
+                    fontWeight: 800,
+                    fontSize: 17,
+                    letterSpacing: 1.5
+                  }}
+                >
+                  ✓ {ld.afterLabel || 'DEPOIS'}
+                </span>
+                <div
+                  style={{
+                    fontFamily: "'Montserrat', sans-serif",
+                    fontWeight: 800,
+                    fontSize: isLandscape ? 30 : 34,
+                    lineHeight: 1.25,
+                    color: '#ECFDF5'
+                  }}
+                >
+                  {ld.afterText || scene.headline}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })() : null}
+
+      {layout === 'quote-spotlight' ? (() => {
+        const qSp = spring({ frame: Math.max(0, frame - 4), fps, config: { damping: 15, stiffness: 140 } });
+        return (
+          <div
+            style={{
+              position: 'absolute',
+              top: safeTop + 68,
+              bottom: contentBottom,
+              left: padX,
+              right: padX,
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'center',
+              alignItems: 'center',
+              textAlign: 'center'
+            }}
+          >
+            <div
+              style={{
+                fontFamily: "'Playfair Display', Georgia, serif",
+                fontSize: isLandscape ? 130 : 150,
+                lineHeight: 0.65,
+                color: theme.accent,
+                opacity: 0.42 * qSp,
+                marginBottom: 14
+              }}
+            >
+              “
+            </div>
+            <div
+              style={{
+                transform: `scale(${interpolate(qSp, [0, 1], [0.93, 1])})`,
+                opacity: qSp,
+                fontFamily: theme.headlineFont,
+                fontWeight: 900,
+                fontSize: isLandscape ? 50 : 56,
+                lineHeight: 1.18,
+                color: '#FFFFFF',
+                textShadow: '0 8px 30px rgba(0, 0, 0, 0.9)',
+                maxWidth: '94%'
+              }}
+            >
+              {headText}
+            </div>
+            <div
+              style={{
+                marginTop: 28,
+                width: `${interpolate(qSp, [0, 1], [0, 140])}px`,
+                height: 4,
+                borderRadius: 999,
+                backgroundColor: theme.accent
+              }}
+            />
+            <div
+              style={{
+                marginTop: 18,
+                opacity: qSp,
+                fontFamily: "'Montserrat', sans-serif",
+                fontWeight: 700,
+                fontSize: 22,
+                letterSpacing: 2.2,
+                textTransform: 'uppercase',
+                color: theme.accent
+              }}
+            >
+              — {ld.quoteAuthor || brand?.name || 'VIDEO360'}
+            </div>
+          </div>
+        );
+      })() : null}
+
+      {layout === 'cta-endcard' ? (() => {
+        const cardSp = spring({ frame: Math.max(0, frame - 3), fps, config: { damping: 14, stiffness: 150 } });
+        const btnSp = spring({ frame: Math.max(0, frame - 12), fps, config: { damping: 12, stiffness: 180 } });
+        const pulse = 1 + 0.032 * Math.sin((frame / fps) * Math.PI * 2.2);
+        return (
+          <div
+            style={{
+              position: 'absolute',
+              top: safeTop + 62,
+              bottom: contentBottom,
+              left: padX,
+              right: padX,
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'center',
+              alignItems: 'center',
+              textAlign: 'center'
+            }}
+          >
+            <div
+              style={{
+                width: '100%',
+                maxWidth: isLandscape ? 1020 : 920,
+                padding: isLandscape ? '38px 50px' : '48px 36px',
+                borderRadius: 32,
+                background: `radial-gradient(circle at 50% 0%, ${brandAccent}28, rgba(8, 13, 28, 0.86) 70%)`,
+                border: `2px solid ${theme.accent}77`,
+                boxShadow: `0 24px 70px rgba(0, 0, 0, 0.78), 0 0 60px ${brandAccent}24`,
+                transform: `scale(${interpolate(cardSp, [0, 1], [0.9, 1])})`,
+                opacity: cardSp,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: isLandscape ? 20 : 26
+              }}
+            >
+              {brand?.logoUrl ? (
+                <Img
+                  src={brand.logoUrl}
+                  style={{
+                    maxHeight: isLandscape ? 88 : 110,
+                    maxWidth: isLandscape ? 380 : 420,
+                    objectFit: 'contain',
+                    filter: 'drop-shadow(0 8px 22px rgba(0,0,0,0.65))'
+                  }}
+                />
+              ) : (
+                <div
+                  style={{
+                    padding: '12px 28px',
+                    borderRadius: 16,
+                    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                    border: `1.5px solid ${theme.accent}66`,
+                    fontFamily: "'Montserrat', sans-serif",
+                    fontWeight: 900,
+                    fontSize: 30,
+                    letterSpacing: 3,
+                    textTransform: 'uppercase',
+                    color: '#FFFFFF'
+                  }}
+                >
+                  {brand?.name || 'VIDEO360'}
+                </div>
+              )}
+
+              <div
+                style={{
+                  fontFamily: theme.headlineFont,
+                  fontWeight: 900,
+                  fontSize: isLandscape ? 46 : 52,
+                  lineHeight: 1.14,
+                  color: '#FFFFFF',
+                  textShadow: '0 4px 18px rgba(0,0,0,0.75)'
+                }}
+              >
+                {headText}
+              </div>
+
+              <div
+                style={{
+                  transform: `scale(${btnSp * pulse})`,
+                  opacity: btnSp,
+                  padding: isLandscape ? '18px 46px' : '22px 52px',
+                  borderRadius: 999,
+                  background: `linear-gradient(135deg, ${brandPrimary}, ${theme.accent})`,
+                  color: '#050814',
+                  fontFamily: "'Montserrat', sans-serif",
+                  fontWeight: 900,
+                  fontSize: isLandscape ? 28 : 32,
+                  letterSpacing: 1,
+                  textTransform: 'uppercase',
+                  boxShadow: `0 12px 34px ${theme.accent}66`
+                }}
+              >
+                🚀 {ld.ctaButton || 'Comece Agora'}
+              </div>
+
+              <div
+                style={{
+                  fontFamily: "'Montserrat', sans-serif",
+                  fontWeight: 700,
+                  fontSize: isLandscape ? 22 : 24,
+                  color: '#CBD5E1',
+                  letterSpacing: 0.8
+                }}
+              >
+                {ld.ctaSub || `${brand?.name || ''} · ${brand?.handle || ''}`}
+              </div>
+            </div>
+          </div>
+        );
+      })() : null}
 
       {/* 4. Legenda Karaokê Animada (nível Captions / OpusClip) */}
       <KineticKaraokeCaption
         narration={scene.narration}
-        durationSec={scene.durationSec || (durationInFrames / fps)}
+        durationSec={scene.durationSec || (audioDurFrames / fps)}
         wordTimings={scene.wordTimings}
         theme={theme}
         captionMode={captionMode}
@@ -391,6 +1130,35 @@ const SceneSlide = ({ scene, sceneIndex, totalScenes, brand, captionStyle, capti
         safeBottom={safeBottom}
         brandAccent={brandAccent}
       />
+
+      {/* Feixe luminoso editorial na borda da transição wipeleft */}
+      {wipeBarX ? (
+        <div
+          style={{
+            position: 'absolute',
+            top: 0,
+            bottom: 0,
+            left: wipeBarX,
+            width: 8,
+            backgroundColor: theme.accent,
+            boxShadow: `0 0 28px ${theme.accent}`,
+            pointerEvents: 'none',
+            zIndex: 40
+          }}
+        />
+      ) : null}
+
+      {/* Flash cinematográfico suave na transição zoom */}
+      {flashOpacity > 0.005 ? (
+        <AbsoluteFill
+          style={{
+            backgroundColor: '#FFFFFF',
+            opacity: flashOpacity,
+            pointerEvents: 'none',
+            zIndex: 45
+          }}
+        />
+      ) : null}
 
       {/* 5. Áudio da Locução da Cena */}
       {scene.audioUrl ? <Audio src={scene.audioUrl} /> : null}
@@ -402,6 +1170,8 @@ export const VideoComposition = ({
   brand = {},
   captionStyle = 'hormozi-bold',
   captionMode = 'karaoke',
+  colorGrade = 'auto',
+  transition = 'smoothleft',
   baseWidth = null,
   baseHeight = null,
   safeTop = 210,
@@ -415,20 +1185,24 @@ export const VideoComposition = ({
   const logicalH = baseHeight || height;
   const scaleFactor = width / logicalW;
   const isLandscape = logicalW > logicalH;
-  const padX = isLandscape ? 88 : 64;
+  const padX = isLandscape ? 88 : 60;
   const brandAccent = brand?.colors?.[2] || brand?.colors?.[0] || '#00D2FF';
   const theme = STYLE_THEMES[captionStyle] || STYLE_THEMES['hormozi-bold'];
 
-  // Calcula posições acumuladas de cada cena em frames
+  const transFrames = transition === 'cut' ? 0 : Math.max(8, Math.round(fps * 0.42));
+
+  // Calcula posições acumuladas mantendo áudio 100% sequencial e estendendo a cauda visual para cross-transition sem flash preto!
   let cursor = 0;
   const timelineScenes = scenes.map((sc, idx) => {
-    const durFrames = Math.max(30, Math.round((sc.durationSec || 5) * fps));
+    const audioDurFrames = Math.max(30, Math.round((sc.durationSec || 5) * fps));
     const from = cursor;
-    cursor += durFrames;
-    return { ...sc, from, durFrames, sceneIndex: idx + 1 };
+    cursor += audioDurFrames;
+    const isLast = idx === scenes.length - 1;
+    const visualDurFrames = isLast ? audioDurFrames : audioDurFrames + transFrames;
+    return { ...sc, from, audioDurFrames, visualDurFrames, sceneIndex: idx + 1 };
   });
 
-  const currentSceneObj = timelineScenes.find(s => frame >= s.from && frame < s.from + s.durFrames) || timelineScenes[timelineScenes.length - 1];
+  const currentSceneObj = timelineScenes.find(s => frame >= s.from && frame < s.from + s.audioDurFrames) || timelineScenes[timelineScenes.length - 1];
   const progressPct = Math.min(100, Math.max(0, (frame / Math.max(1, durationInFrames - 1)) * 100));
   const logoPos = brand?.logoPosition || 'top-left';
 
@@ -444,9 +1218,14 @@ export const VideoComposition = ({
           fontFamily: "'Montserrat', 'Liberation Sans', sans-serif"
         }}
       >
-        {/* Sequências de Cenas */}
+        {/* Sequências de Cenas com sobreposição limpa para transições reais */}
         {timelineScenes.map((sc) => (
-          <Sequence key={sc.id || sc.sceneIndex} from={sc.from} durationInFrames={sc.durFrames}>
+          <Sequence
+            key={sc.id || sc.sceneIndex}
+            from={sc.from}
+            durationInFrames={sc.visualDurFrames}
+            style={{ zIndex: sc.sceneIndex }}
+          >
             <SceneSlide
               scene={sc}
               sceneIndex={sc.sceneIndex}
@@ -454,6 +1233,10 @@ export const VideoComposition = ({
               brand={brand}
               captionStyle={captionStyle}
               captionMode={captionMode}
+              colorGrade={colorGrade}
+              transition={transition}
+              transFrames={transFrames}
+              audioDurFrames={sc.audioDurFrames}
               safeTop={safeTop}
               safeBottom={safeBottom}
               logicalWidth={logicalW}
@@ -469,7 +1252,8 @@ export const VideoComposition = ({
             top: safeTop - 24,
             left: padX,
             right: padX,
-            pointerEvents: 'none'
+            pointerEvents: 'none',
+            zIndex: 100
           }}
         >
           <div
@@ -532,8 +1316,8 @@ export const VideoComposition = ({
           </div>
         </div>
 
-        {/* Assinatura @handle na Safe Zone inferior */}
-        {brand?.handle ? (
+        {/* Assinatura @handle na Safe Zone inferior (oculta no cta-endcard para não duplicar) */}
+        {brand?.handle && currentSceneObj?.layout !== 'cta-endcard' ? (
           <div
             style={{
               position: 'absolute',
@@ -546,7 +1330,8 @@ export const VideoComposition = ({
               letterSpacing: 1,
               color: 'rgba(255, 255, 255, 0.88)',
               textShadow: '0 3px 12px rgba(0,0,0,0.85)',
-              pointerEvents: 'none'
+              pointerEvents: 'none',
+              zIndex: 100
             }}
           >
             {brand.handle}

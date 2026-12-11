@@ -56,6 +56,109 @@ const CAPTION_STYLES = [
 
 const CAMERA_MOTIONS = ['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'static'];
 
+const SCENE_LAYOUTS = [
+  { id: 'hero-broll', name: 'Hero B-Roll Cinemático', icon: '🎬', desc: 'Vídeo/Imagem full-bleed com tipografia cinética' },
+  { id: 'big-stat', name: 'KPI / Número Gigante', icon: '📊', desc: 'Cartão glassmorphism com contador animado e barra de destaque' },
+  { id: 'bullet-checklist', name: 'Checklist Passo a Passo', icon: '✅', desc: 'Tópicos entrando sincronizados com checkmarks spring' },
+  { id: 'split-compare', name: 'Antes × Depois (Split)', icon: '⚡', desc: 'Comparação visual de alto contraste (Dor vs Solução)' },
+  { id: 'quote-spotlight', name: 'Citação Editorial', icon: '💬', desc: 'Pausa visual elegante focada em frase de autoridade' },
+  { id: 'cta-endcard', name: 'End-Card de Marca (CTA)', icon: '🚀', desc: 'Tela final comercial com logo, botão pulsante e @handle' }
+];
+
+const COLOR_GRADES = [
+  { id: 'auto', name: 'Automático (pelo Estilo)', icon: '✨' },
+  { id: 'teal-orange', name: 'Teal & Orange (Cinema)', icon: '🎬' },
+  { id: 'editorial-moody', name: 'Editorial Dark Moody', icon: '🌑' },
+  { id: 'clean-corporate', name: 'Clean Corporate HD', icon: '💼' },
+  { id: 'luxury-warm', name: 'Luxury Warm Gold', icon: '👑' },
+  { id: 'none', name: 'Natural (Sem LUT)', icon: '🚫' }
+];
+
+/**
+ * Extrai automaticamente um KPI/número de impacto de um texto para popular `big-stat`.
+ */
+function extractMetricFromText(text = '') {
+  const s = String(text || '');
+  const m = s.match(/([+-]?\s?\d+(?:[.,]\d+)?\s?(?:%|×|(?:x|X|h|min|seg|mil|k|K|M)\b)|R\$\s?\d+(?:[.,]\d+)?|24\/7)/);
+  if (!m) return null;
+  const val = m[1].replace(/\s+/g, '').replace(/x$/i, '×');
+  const numMatch = val.match(/\d+(?:[.,]\d+)?/);
+  const num = numMatch ? parseFloat(numMatch[0].replace(',', '.')) : 78;
+  const pct = val.includes('%') ? Math.max(15, Math.min(100, Math.round(num))) : 82;
+  return { statValue: val, statProgress: pct };
+}
+
+/**
+ * Quebra uma narração ou lista em 2-3 bullets curtos para o layout `bullet-checklist`.
+ */
+function deriveBulletsFromText(headline = '', narration = '') {
+  const parts = String(narration || '')
+    .split(/[.;!?•\n]+|,\s+(?=[a-zA-ZÀ-ÿ]{3,})/)
+    .map(x => cleanText(x))
+    .filter(x => x.length >= 10 && x.length <= 72);
+  if (parts.length >= 2) return parts.slice(0, 3);
+  const words = cleanText(narration || headline).split(/\s+/).filter(Boolean);
+  if (words.length >= 9) {
+    const step = Math.ceil(words.length / 3);
+    return [
+      words.slice(0, step).join(' '),
+      words.slice(step, step * 2).join(' '),
+      words.slice(step * 2).join(' ')
+    ].filter(Boolean);
+  }
+  return [headline || 'Estratégia validada', 'Execução ágil e escalável', 'Resultado mensurável'];
+}
+
+/**
+ * Normaliza layout e layoutData de cada cena, garantindo riqueza visual automática.
+ */
+function normalizeSceneLayout(rawScene, idx, totalScenes, role, headline, narration, brandName, brandHandle) {
+  const validLayouts = SCENE_LAYOUTS.map(l => l.id);
+  let layout = validLayouts.includes(rawScene.layout) ? rawScene.layout : null;
+  const rawLd = (rawScene.layoutData && typeof rawScene.layoutData === 'object') ? rawScene.layoutData : {};
+
+  // Escolha inteligente caso a LLM ou um projeto antigo não tenha definido layout
+  if (!layout) {
+    if (idx === 0 || role === 'hook') {
+      layout = 'hero-broll';
+    } else if (idx === totalScenes - 1 || role === 'cta') {
+      layout = 'cta-endcard';
+    } else {
+      const metric = extractMetricFromText(`${headline} ${narration}`);
+      if (metric) {
+        layout = 'big-stat';
+      } else if (totalScenes >= 4 && idx === 2) {
+        layout = 'bullet-checklist';
+      } else {
+        layout = 'hero-broll';
+      }
+    }
+  }
+
+  const layoutData = {};
+  if (layout === 'big-stat') {
+    const autoMetric = extractMetricFromText(`${headline} ${narration}`);
+    layoutData.statValue = cleanText(rawLd.statValue || autoMetric?.statValue || '+3×').slice(0, 14);
+    layoutData.statLabel = cleanText(rawLd.statLabel || headline || 'Impacto Comprovado').slice(0, 62);
+    layoutData.statProgress = Math.max(15, Math.min(100, Number(rawLd.statProgress) || autoMetric?.statProgress || 82));
+  } else if (layout === 'bullet-checklist') {
+    const rawBullets = Array.isArray(rawLd.bullets) ? rawLd.bullets.map(cleanText).filter(Boolean).slice(0, 4) : [];
+    layoutData.bullets = rawBullets.length >= 2 ? rawBullets : deriveBulletsFromText(headline, narration);
+  } else if (layout === 'split-compare') {
+    layoutData.beforeLabel = cleanText(rawLd.beforeLabel || 'ANTES').toUpperCase().slice(0, 18);
+    layoutData.beforeText = cleanText(rawLd.beforeText || 'Processos manuais lentos e inconsistentes').slice(0, 68);
+    layoutData.afterLabel = cleanText(rawLd.afterLabel || 'DEPOIS').toUpperCase().slice(0, 18);
+    layoutData.afterText = cleanText(rawLd.afterText || headline || 'Operação automatizada com alta escala').slice(0, 68);
+  } else if (layout === 'quote-spotlight') {
+    layoutData.quoteAuthor = cleanText(rawLd.quoteAuthor || brandName || 'Direção Editorial').slice(0, 42);
+  } else if (layout === 'cta-endcard') {
+    layoutData.ctaButton = cleanText(rawLd.ctaButton || 'Comece Agora').slice(0, 32);
+    layoutData.ctaSub = cleanText(rawLd.ctaSub || `Siga ${brandHandle || '@anauedesign'} · Salve este vídeo`).slice(0, 56);
+  }
+
+  return { layout, layoutData };
+}
+
 function cleanText(raw) {
   if (!raw) return '';
   return String(raw)
@@ -387,10 +490,15 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
   const brandLogoPath = raw.brand?.logoPath !== undefined ? raw.brand.logoPath : (fallbackMeta.brandLogoPath || savedBrandKit.logoPath || '');
   const brandLogoPosition = raw.brand?.logoPosition || fallbackMeta.brandLogoPosition || savedBrandKit.logoPosition || 'top-left';
 
-  const validTransitions = ['fade', 'smoothleft', 'smoothright', 'wipeleft', 'dissolve', 'circleopen', 'cut'];
+  const validTransitions = ['fade', 'smoothleft', 'smoothright', 'wipeleft', 'dissolve', 'circleopen', 'zoom', 'cut'];
   const transition = validTransitions.includes(raw.transition)
     ? raw.transition
-    : (validTransitions.includes(fallbackMeta.transition) ? fallbackMeta.transition : 'fade');
+    : (validTransitions.includes(fallbackMeta.transition) ? fallbackMeta.transition : 'smoothleft');
+
+  const validGrades = COLOR_GRADES.map(g => g.id);
+  const colorGrade = validGrades.includes(raw.colorGrade)
+    ? raw.colorGrade
+    : (validGrades.includes(fallbackMeta.colorGrade) ? fallbackMeta.colorGrade : 'auto');
 
   const validMoods = ['corporate-modern', 'tech-energetic', 'cinematic-epic', 'lofi-calm', 'none'];
   const musicMood = validMoods.includes(raw.audio?.musicMood)
@@ -406,15 +514,28 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
   const renderEngine = (raw.renderEngine === 'ffmpeg' || fallbackMeta.renderEngine === 'ffmpeg') ? 'ffmpeg' : 'remotion';
 
   const rawScenes = Array.isArray(raw.scenes) ? raw.scenes : [];
-  const scenes = rawScenes
-    .filter(s => s && typeof s === 'object')
+  const validRawScenes = rawScenes.filter(s => s && typeof s === 'object');
+  const scenes = validRawScenes
     .map((s, idx) => {
       const narration = cleanText(s.narration || s.speech || s.text || s.headline || '');
       const headline = cleanText(s.headline || s.caption || narration.slice(0, 62));
       const estimatedDuration = Math.max(3, Math.min(28, Number(s.durationSec) || Math.ceil((narration.split(/\s+/).length / 2.5) + 0.8)));
+      const role = s.role || (idx === 0 ? 'hook' : (idx === validRawScenes.length - 1 ? 'cta' : 'insight'));
+      const { layout, layoutData } = normalizeSceneLayout(
+        s,
+        idx,
+        validRawScenes.length,
+        role,
+        headline.slice(0, 88),
+        narration || headline,
+        brandName,
+        brandHandle
+      );
       return {
         id: idx + 1,
-        role: s.role || (idx === 0 ? 'hook' : (idx === rawScenes.length - 1 ? 'cta' : 'insight')),
+        role,
+        layout,
+        layoutData,
         badge: cleanText(s.badge || (idx === 0 ? 'DESTAQUE' : `PONTO 0${idx}`)).toUpperCase().slice(0, 24),
         headline: headline.slice(0, 88),
         narration: narration || headline,
@@ -431,7 +552,7 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
     .slice(0, 15);
 
   return {
-    version: '1.1',
+    version: '1.2',
     projectTitle: cleanText(raw.projectTitle || fallbackMeta.title || 'Vídeo Estratégico'),
     brand: {
       name: brandName,
@@ -443,6 +564,7 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
     formats,
     captionStyle,
     captionMode,
+    colorGrade,
     targetDurationSec,
     renderEngine,
     transition,
@@ -598,16 +720,24 @@ REGRAS ESTRITAS:
 - Cada "narration" deve ser natural para locução em voz alta (~${targetWordsPerScene} palavras, entre ${minChars} e ${maxChars} caracteres, sem emojis e sem links) para que a soma das cenas fique próxima de ${targetDur} segundos.
 - Cada "visualQuery" deve ser em INGLÊS (4 a 8 palavras descrevendo uma cena física/cinematográfica para busca de B-Roll HD ou geração por IA, sem texto na imagem).
 - "cameraMotion" deve ser um entre: "zoom-in", "zoom-out", "pan-left", "pan-right".
+- ARQUÉTIPOS VISUAIS POR CENA ("layout" + "layoutData") — NÃO use o mesmo layout em todas as cenas! Varie como um editor sênior:
+  * Cena 1 (hook): use "hero-broll".
+  * Cenas intermediárias: alterne entre "hero-broll", "big-stat" (quando citar números/ganhos/métricas, com layoutData: { "statValue": "+3×", "statLabel": "Rótulo curto", "statProgress": 85 }), "bullet-checklist" (para passos ou benefícios, com layoutData: { "bullets": ["Item 1", "Item 2", "Item 3"] }), "split-compare" (para Antes vs Depois / Dor vs Solução, com layoutData: { "beforeLabel": "ANTES", "beforeText": "Dor curta", "afterLabel": "DEPOIS", "afterText": "Solução curta" }) e "quote-spotlight" (para frase de autoridade, com layoutData: { "quoteAuthor": "Nome/Marca" }).
+  * Última cena (cta): use "cta-endcard" com layoutData: { "ctaButton": "Texto curto do botão", "ctaSub": "Ação complementar curta" }.
 - Responda EXCLUSIVAMENTE com um objeto JSON válido seguindo o schema:
 {
   "projectTitle": "Título do projeto",
   "formats": ["9:16"],
   "captionStyle": "hormozi-bold | editorial-clean | news-alert | luxury-gold | viral-hook",
+  "colorGrade": "auto | teal-orange | editorial-moody | clean-corporate | luxury-warm",
+  "transition": "smoothleft | fade | wipeleft | zoom | dissolve | circleopen",
   "pace": "fast | dynamic | calm",
   "audio": { "speed": 1.05, "musicMood": "corporate-modern", "musicVolume": 0.16 },
   "scenes": [
     {
       "role": "hook | insight | cta",
+      "layout": "hero-broll | big-stat | bullet-checklist | split-compare | quote-spotlight | cta-endcard",
+      "layoutData": {},
       "badge": "TAG CURTA",
       "headline": "Manchete na tela",
       "narration": "Texto falado pela locução",
@@ -697,6 +827,9 @@ async function reviseVideoBlueprint(currentBlueprint, instruction, llmOptions = 
 Aplique EXATAMENTE as alterações solicitadas pelo usuário mantendo a estrutura válida do JSON.
 Formatos aceitos em "formats": "9:16", "16:9", "4:5", "1:1".
 Estilos aceitos em "captionStyle": "hormozi-bold", "editorial-clean", "news-alert", "luxury-gold", "viral-hook".
+Arquétipos visuais aceitos em cada cena ("layout"): "hero-broll", "big-stat", "bullet-checklist", "split-compare", "quote-spotlight", "cta-endcard" (com "layoutData" correspondente).
+Color grading aceito em "colorGrade": "auto", "teal-orange", "editorial-moody", "clean-corporate", "luxury-warm", "none".
+Transições aceitas em "transition": "fade", "smoothleft", "smoothright", "wipeleft", "dissolve", "circleopen", "zoom", "cut".
 Movimentos aceitos em "cameraMotion": "zoom-in", "zoom-out", "pan-left", "pan-right", "static".
 
 Responda EXCLUSIVAMENTE em JSON no formato:
@@ -811,6 +944,8 @@ module.exports = {
   VIDEO_FORMATS,
   CAPTION_STYLES,
   CAMERA_MOTIONS,
+  SCENE_LAYOUTS,
+  COLOR_GRADES,
   directVideoBlueprint,
   reviseVideoBlueprint,
   sanitizeBlueprint,

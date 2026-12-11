@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=2.1.0">
+  <link rel="stylesheet" href="/css/style.css?v=2.2.0">
 </head>
 <body>
   <!-- Tela de Login (ativa quando Proteção de Acesso estiver ligada) -->
@@ -113,12 +113,12 @@
             <textarea id="in-instruction" rows="4" placeholder="Ex: Tom executivo e direto ao ponto, foco em ROI para diretores de marketing. Crie um gancho forte nos primeiros 3 segundos e feche convidando para salvar o vídeo..."></textarea>
           </div>
 
-          <div class="grid-2">
+          <div class="grid-3">
             <div class="field-group">
-              <label for="in-social360-client">Importar Marca do Social360 (Opcional)</label>
+              <label for="in-social360-client">Importar Marca do Social360</label>
               <div style="display:flex; gap:8px;">
                 <select id="in-social360-client">
-                  <option value="">✨ Usar Brand Kit padrão do Video360</option>
+                  <option value="">✨ Brand Kit padrão</option>
                 </select>
                 <button type="button" id="btn-sync-social360-clients" class="btn-ghost-sm" title="Sincronizar clientes do Social360">↻</button>
               </div>
@@ -126,13 +126,25 @@
             <div class="field-group">
               <label for="in-transition">🎞️ Transição entre Cenas</label>
               <select id="in-transition">
-                <option value="fade" selected>🎞️ Fade Cinematográfico</option>
-                <option value="smoothleft">➡️ Deslize Suave (Esquerda)</option>
+                <option value="smoothleft" selected>➡️ Deslize Suave (Esquerda)</option>
                 <option value="smoothright">⬅️ Deslize Suave (Direita)</option>
-                <option value="wipeleft">⚡ Wipe Editorial</option>
+                <option value="zoom">🚀 Zoom Cinematográfico (Flash)</option>
+                <option value="wipeleft">⚡ Wipe Editorial (Feixe Neon)</option>
+                <option value="fade">🎞️ Cross-Dissolve Suave</option>
+                <option value="circleopen">⭕ Abertura Circular (Íris)</option>
                 <option value="dissolve">✨ Dissolve Dinâmico</option>
-                <option value="circleopen">⭕ Abertura Circular</option>
                 <option value="cut">✂️ Corte Seco (Direto)</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="in-color-grade">🎨 Color Grading (LUT Cinema)</label>
+              <select id="in-color-grade">
+                <option value="auto" selected>✨ Automático (pelo Estilo)</option>
+                <option value="teal-orange">🎬 Teal &amp; Orange (Cinema)</option>
+                <option value="editorial-moody">🌑 Editorial Dark Moody</option>
+                <option value="clean-corporate">💼 Clean Corporate HD</option>
+                <option value="luxury-warm">👑 Luxury Warm Gold</option>
+                <option value="none">🚫 Natural (Sem LUT)</option>
               </select>
             </div>
           </div>
@@ -356,19 +368,31 @@
 
             <div class="studio-finish-bar">
               <div class="field-group">
-                <label for="st-transition">Transição</label>
+                <label for="st-transition">🎞️ Transição</label>
                 <select id="st-transition">
-                  <option value="fade">🎞️ Fade</option>
                   <option value="smoothleft">➡️ Deslize Esq.</option>
                   <option value="smoothright">⬅️ Deslize Dir.</option>
-                  <option value="wipeleft">⚡ Wipe</option>
-                  <option value="dissolve">✨ Dissolve</option>
+                  <option value="zoom">🚀 Zoom Flash</option>
+                  <option value="wipeleft">⚡ Wipe Neon</option>
+                  <option value="fade">🎞️ Cross-Dissolve</option>
                   <option value="circleopen">⭕ Circular</option>
+                  <option value="dissolve">✨ Dissolve</option>
                   <option value="cut">✂️ Corte Seco</option>
                 </select>
               </div>
               <div class="field-group">
-                <label for="st-music-mood">Trilha Sonora</label>
+                <label for="st-color-grade">🎨 Color Grading (LUT)</label>
+                <select id="st-color-grade">
+                  <option value="auto">✨ Automático</option>
+                  <option value="teal-orange">🎬 Teal &amp; Orange</option>
+                  <option value="editorial-moody">🌑 Editorial Moody</option>
+                  <option value="clean-corporate">💼 Clean Corporate</option>
+                  <option value="luxury-warm">👑 Luxury Warm</option>
+                  <option value="none">🚫 Natural</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="st-music-mood">🎵 Trilha Sonora</label>
                 <select id="st-music-mood">
                   <option value="corporate-modern">💼 Corporativo</option>
                   <option value="tech-energetic">⚡ Tech Dinâmico</option>
@@ -378,7 +402,7 @@
                 </select>
               </div>
               <div class="field-group">
-                <label for="st-caption-mode">Legenda</label>
+                <label for="st-caption-mode">🗣️ Legenda</label>
                 <select id="st-caption-mode">
                   <option value="karaoke">🎤 Karaokê</option>
                   <option value="block">💬 Blocos</option>
@@ -400,9 +424,9 @@
             </div>
 
             <div class="custom-music-row">
-              <label class="checkbox-inline" style="margin-right: 6px;">
+              <label class="checkbox-inline" style="margin-right: 6px;" title="Ativa Hook Boom na abertura, Whoosh nas transições, Pop nos cards e masterização -14 LUFS">
                 <input type="checkbox" id="st-sfx-enabled" checked>
-                <span>🔊 SFX</span>
+                <span>🔊 SFX + -14 LUFS</span>
               </label>
               <input type="file" id="in-project-music" accept="audio/mpeg,audio/wav,audio/mp3,audio/*" class="hidden">
               <button type="button" id="btn-upload-project-music" class="btn-ghost-sm">🎵 Enviar MP3/WAV Próprio</button>
@@ -920,6 +944,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="/js/app.js?v=2.1.0"></script>
+  <script src="/js/app.js?v=2.2.0"></script>
 </body>
 </html>
