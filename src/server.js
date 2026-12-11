@@ -217,7 +217,7 @@ app.get('/api/health', (req, res) => {
   res.json({
     ok: ffmpeg.available,
     service: 'video360-studio',
-    version: '2.2.0',
+    version: '2.3.0',
     ffmpeg,
     remotion,
     capabilities: {
@@ -676,11 +676,65 @@ app.post('/api/projects/:id/render', requireApiKeyIfExternal, (req, res) => {
     const quality = ['draft', 'hd720', 'final'].includes(q) ? q : 'final';
     const project = enqueueRenderJob(req.params.id, {
       useAiVisuals: req.body?.useAiVisuals !== false,
-      quality
+      quality,
+      autoHeal: Boolean(req.body?.autoHeal),
+      minQaScore: Number(req.body?.minQaScore) || 8.0
     });
-    res.json({ ok: true, quality, project });
+    res.json({ ok: true, quality, autoHeal: Boolean(req.body?.autoHeal), project });
   } catch (err) {
     res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+// Auto-Correção em 1 clique a partir do Auto-QA Visual (corrige Blueprint e re-renderiza com re-auditoria)
+app.post('/api/projects/:id/auto-heal', requireApiKeyIfExternal, async (req, res) => {
+  try {
+    const project = getProjectById(req.params.id);
+    if (!project) return res.status(404).json({ ok: false, error: 'Projeto não encontrado.' });
+
+    const qa = project.visualQa || {};
+    const customPrompt = String(req.body?.fixPrompt || '').trim();
+    const issuesText = (qa.issues || []).filter(Boolean).join('; ');
+    const fixInstruction = customPrompt
+      || [qa.recommendedFixPrompt || '', issuesText ? `Corrija os seguintes pontos: ${issuesText}` : ''].filter(Boolean).join('. ')
+      || 'Otimize contraste, encurte manchetes longas para evitar corte nas bordas e melhore o visualQuery das cenas.';
+
+    const rev = await reviseVideoBlueprint(project.blueprint, fixInstruction);
+    if (!rev?.blueprint) {
+      return res.status(500).json({ ok: false, error: 'Agente Diretor não conseguiu gerar correção para o Blueprint.' });
+    }
+
+    const now = new Date().toISOString();
+    updateProject(project.id, p => {
+      const hist = appendBlueprintHistory(p, rev.blueprint, `🤖 Auto-Correção QA`);
+      return {
+        ...p,
+        title: rev.blueprint.projectTitle || p.title,
+        blueprint: rev.blueprint,
+        ...hist,
+        chatHistory: [
+          ...(p.chatHistory || []),
+          { role: 'director', text: `🤖 [Auto-Correção 1-Clique] ${rev.reply}`, at: now }
+        ]
+      };
+    });
+
+    const lastOut = project.outputs?.[0];
+    const requestedQ = req.body?.quality;
+    const quality = ['hd720', 'final'].includes(requestedQ)
+      ? requestedQ
+      : (lastOut?.quality === 'final' ? 'final' : 'hd720');
+
+    const queued = enqueueRenderJob(project.id, {
+      useAiVisuals: true,
+      quality,
+      runPostQa: true,
+      initialQaScore: qa.overallScore || null
+    });
+
+    res.json({ ok: true, quality, reply: rev.reply, project: queued });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
   }
 });
 

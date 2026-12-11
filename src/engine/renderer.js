@@ -245,7 +245,9 @@ async function renderVideoProject({
           brandColors: blueprint.brand?.colors,
           sourceImagePath,
           useAiVisuals: isDraft ? false : useAiVisuals,
-          preferFastTiny: isDraft || is720
+          preferFastTiny: isDraft || is720,
+          enableVisionCuration: !isDraft && blueprint.visionCuration !== false,
+          wantSecondaryClip: !isDraft && blueprint.multiCut !== false && (scene.durationSec || 5) >= 4.6
         })
       ]);
 
@@ -255,15 +257,17 @@ async function renderVideoProject({
         wordTimings: ttsRes.wordTimings || [],
         durationSec: ttsRes.durationSec,
         ttsProvider: ttsRes.provider,
-        visual: visualRes
+        visual: visualRes,
+        secondaryVisual: visualRes.secondaryVisual || null
       };
 
       readyCount++;
       const pct = 10 + Math.round((readyCount / scenes.length) * 30);
+      const mcTag = visualRes.secondaryVisual ? ' + Multi-Cut' : '';
       onProgress({
         percent: pct,
         stage: 'media_ready',
-        message: `Cena ${readyCount}/${scenes.length} pronta (${ttsRes.durationSec.toFixed(1)}s · ${visualRes.source})...`
+        message: `Cena ${readyCount}/${scenes.length} pronta (${ttsRes.durationSec.toFixed(1)}s · ${visualRes.source}${mcTag})...`
       });
     }));
   }

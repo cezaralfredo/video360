@@ -399,6 +399,8 @@
     if ($('st-caption-mode')) $('st-caption-mode').value = bp.captionMode || 'karaoke';
     if ($('st-render-engine')) $('st-render-engine').value = bp.renderEngine || 'remotion';
     if ($('st-sfx-enabled')) $('st-sfx-enabled').checked = bp.audio?.sfxEnabled !== false;
+    if ($('st-vision-curation')) $('st-vision-curation').checked = bp.visionCuration !== false;
+    if ($('st-multi-cut')) $('st-multi-cut').checked = bp.multiCut !== false;
     const activeFmts = Array.isArray(bp.formats) && bp.formats.length > 0 ? bp.formats : ['9:16'];
     document.querySelectorAll('input[name="st-formats"]').forEach(cb => {
       cb.checked = activeFmts.includes(cb.value);
@@ -639,12 +641,44 @@
         scoreEl.textContent = `${qa.approved ? '✓ Aprovado' : '⚠ Ajustes'} · ★ ${qa.overallScore}/10`;
         const strengthsHtml = (qa.strengths || []).map(x => `<div>✅ ${escapeHtml(x)}</div>`).join('');
         const issuesHtml = (qa.issues || []).map(x => `<div>⚠️ ${escapeHtml(x)}</div>`).join('');
-        const fixBtn = qa.recommendedFixPrompt
-          ? `<button type="button" id="btn-apply-qa-fix" class="btn-ghost-sm" style="align-self:flex-start; margin-top:4px;">⚡ Aplicar sugestão no Chat Diretor</button>`
+        const healBadgeHtml = qa.autoHeal?.status === 'healed'
+          ? `<div class="qa-heal-badge">🤖 Self-Healing concluído: ★ ${qa.autoHeal.initialScore}/10 → ★ ${qa.autoHeal.finalScore}/10</div>`
           : '';
-        $('visual-qa-details').innerHTML = `${strengthsHtml}${issuesHtml}<div class="meta-line">Motor: ${escapeHtml(qa.engine || 'vision')} · ${qa.latencyMs || 0}ms</div>${fixBtn}`;
+        const needsFixActions = Boolean(qa.recommendedFixPrompt || (qa.issues && qa.issues.length > 0) || (qa.overallScore && qa.overallScore < 8.5));
+        const actionBtns = needsFixActions
+          ? `<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:6px;">
+              <button type="button" id="btn-auto-heal-now" class="btn-primary-sm" style="background:linear-gradient(135deg,#6366f1,#10b981);">🤖 Auto-Corrigir &amp; Re-Renderizar</button>
+              ${qa.recommendedFixPrompt ? `<button type="button" id="btn-apply-qa-fix" class="btn-ghost-sm">⚡ Copiar p/ Chat Diretor</button>` : ''}
+            </div>`
+          : '';
+        $('visual-qa-details').innerHTML = `${healBadgeHtml}${strengthsHtml}${issuesHtml}<div class="meta-line">Motor: ${escapeHtml(qa.engine || 'vision')} · ${qa.latencyMs || 0}ms</div>${actionBtns}`;
         $('visual-qa-storyboard').src = qa.storyboardUrl;
         $('visual-qa-img-link').href = qa.storyboardUrl;
+        const healBtn = $('btn-auto-heal-now');
+        if (healBtn) {
+          healBtn.addEventListener('click', async () => {
+            if (!state.activeProject) return;
+            healBtn.disabled = true;
+            healBtn.textContent = '🤖 Corrigindo...';
+            try {
+              const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/auto-heal`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({})
+              });
+              const data = await res.json();
+              if (!res.ok || !data.ok) throw new Error(data.error || 'Falha na auto-correção.');
+              state.activeProject = data.project;
+              renderStudio();
+              subscribeToProjectEvents(state.activeProject.id);
+              showToast('🤖 Agente Diretor aplicou correções e iniciou novo render!', 'success');
+            } catch (err) {
+              healBtn.disabled = false;
+              healBtn.textContent = '🤖 Auto-Corrigir & Re-Renderizar';
+              showToast(`✕ ${err.message}`, 'error');
+            }
+          });
+        }
         const applyBtn = $('btn-apply-qa-fix');
         if (applyBtn) {
           applyBtn.addEventListener('click', () => {
@@ -1101,6 +1135,8 @@
     bp.audio = bp.audio || {};
     if ($('st-music-mood')) bp.audio.musicMood = $('st-music-mood').value;
     if ($('st-sfx-enabled')) bp.audio.sfxEnabled = $('st-sfx-enabled').checked;
+    if ($('st-vision-curation')) bp.visionCuration = $('st-vision-curation').checked;
+    if ($('st-multi-cut')) bp.multiCut = $('st-multi-cut').checked;
 
     document.querySelectorAll('#scenes-editor-list .scene-card').forEach(card => {
       const idx = Number(card.getAttribute('data-scene-idx'));
@@ -1223,10 +1259,11 @@
         body: JSON.stringify({ blueprint: bp })
       });
 
+      const autoHeal = quality !== 'draft' && Boolean($('st-auto-heal')?.checked);
       const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/render`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ useAiVisuals: true, quality })
+        body: JSON.stringify({ useAiVisuals: true, quality, autoHeal })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);

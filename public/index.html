@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=2.2.0">
+  <link rel="stylesheet" href="/css/style.css?v=2.3.0">
 </head>
 <body>
   <!-- Tela de Login (ativa quando Proteção de Acesso estiver ligada) -->
@@ -428,6 +428,14 @@
                 <input type="checkbox" id="st-sfx-enabled" checked>
                 <span>🔊 SFX + -14 LUFS</span>
               </label>
+              <label class="checkbox-inline" style="margin-right: 6px;" title="O Crítico de Visão avalia 3 clipes candidatos por cena e gera cena via IA se nenhum atingir nota 7/10">
+                <input type="checkbox" id="st-vision-curation" checked>
+                <span>👁️ Curadoria B-Roll IA</span>
+              </label>
+              <label class="checkbox-inline" style="margin-right: 6px;" title="Pacing CapCut/MrBeast: alterna automaticamente para um 2º clipe B-Roll na metade de cenas longas (>= 5s)">
+                <input type="checkbox" id="st-multi-cut" checked>
+                <span>✂️ Multi-Cut (~3s)</span>
+              </label>
               <input type="file" id="in-project-music" accept="audio/mpeg,audio/wav,audio/mp3,audio/*" class="hidden">
               <button type="button" id="btn-upload-project-music" class="btn-ghost-sm">🎵 Enviar MP3/WAV Próprio</button>
               <span id="project-music-badge" class="meta-line">Usando trilha sintetizada do mood selecionado</span>
@@ -445,6 +453,14 @@
               <h3>⚡ Renderização &amp; Preview MP4</h3>
               <span id="st-status-badge" class="status-badge">Rascunho</span>
             </div>
+
+            <label class="autopilot-toggle-box" title="Após renderizar 720p/1080p, roda o Auto-QA Visual 2x2 e — se a nota for menor que 8/10 — corrige o Blueprint e re-renderiza sozinho">
+              <input type="checkbox" id="st-auto-heal">
+              <div>
+                <strong>🤖 Piloto Automático (Self-Healing QA ≥ 8/10)</strong>
+                <span>Audita o vídeo pronto e auto-corrige + re-renderiza se detectar falhas visuais.</span>
+              </div>
+            </label>
 
             <div class="render-cta-row">
               <button id="btn-render-draft" type="button" class="btn-draft-lg" title="Preview ultra-rápido 480p (apenas 1º formato, sem B-Roll pesado)">
@@ -944,6 +960,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="/js/app.js?v=2.2.0"></script>
+  <script src="/js/app.js?v=2.3.0"></script>
 </body>
 </html>

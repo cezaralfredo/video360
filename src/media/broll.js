@@ -3,12 +3,122 @@ const path = require('path');
 const sharp = require('sharp');
 const { loadSettings } = require('../config/settingsStore');
 const { selectBestBrollWithJev } = require('../director/jevDecider');
+const { callVisionCriticJson } = require('../director/visualQa');
 
 /**
- * Buscador de Mídia por Cena (Upload Próprio + Pixabay HD + Pexels HD + IA Visual + Branded)
+ * Buscador de Mídia Agêntico por Cena (Video360 Studio v2.3)
+ * - Upload Próprio + Pixabay HD + Pexels HD + IA Visual + Branded
+ * - Curadoria Visual com Visão (1x3 Contact Sheet -> Vision Critic escolhe o melhor ou aciona IA se nota < 7)
+ * - Multi-Cut automático (Pacing CapCut ~3s): seleciona 2º clipe complementar para cenas >= 5s
  */
 
-async function fetchPixabayVideo(query, destPath, apiKey, scene = {}, preferFastTiny = false) {
+async function downloadBufferWithTimeout(url, timeoutMs = 6000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    return buf.length > 1000 ? buf : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Monta uma folha de contato 1xN numerada (1, 2, 3) com thumbnails dos clipes candidatos
+ * e pede ao Crítico de Visão para ranquear aderência temática real (0..10).
+ * Se nenhum atingir >= 7, sugere acionar geração por IA com prompt refinado!
+ */
+async function curateBrollCandidatesWithVision(scene, candidates = [], getThumbUrl) {
+  const top = candidates.slice(0, 3);
+  if (top.length === 0) return null;
+
+  const tileW = 320;
+  const tileH = 220;
+  const loaded = [];
+
+  await Promise.all(top.map(async (cand, idx) => {
+    const tUrl = getThumbUrl(cand);
+    if (!tUrl) return;
+    const buf = await downloadBufferWithTimeout(tUrl, 5500);
+    if (!buf) return;
+    try {
+      const badgeSvg = Buffer.from(
+        `<svg width="46" height="46" xmlns="http://www.w3.org/2000/svg"><rect x="4" y="4" width="38" height="38" rx="10" fill="#FACC15"/><text x="23" y="31" font-family="sans-serif" font-weight="900" font-size="24" text-anchor="middle" fill="#090D16">${idx + 1}</text></svg>`
+      );
+      const tile = await sharp(buf)
+        .resize(tileW, tileH, { fit: 'cover', position: 'center' })
+        .composite([{ input: badgeSvg, left: 10, top: 10 }])
+        .jpeg({ quality: 78 })
+        .toBuffer();
+      loaded.push({ idx, tile, cand });
+    } catch {}
+  }));
+
+  if (loaded.length === 0) return null;
+  loaded.sort((a, b) => a.idx - b.idx);
+
+  const totalW = tileW * loaded.length;
+  const stripBuf = await sharp({
+    create: { width: totalW, height: tileH, channels: 3, background: { r: 8, g: 12, b: 24 } }
+  })
+    .composite(loaded.map((item, pos) => ({ input: item.tile, left: pos * tileW, top: 0 })))
+    .jpeg({ quality: 80 })
+    .toBuffer();
+
+  const prompt = `You are a Senior Video Director curating stock B-Roll for one scene.
+Scene Headline: "${scene.headline || ''}"
+Scene Narration: "${scene.narration || ''}"
+Requested Visual: "${scene.visualQuery || ''}"
+
+Look at the ${loaded.length} numbered video frames (left to right: ${loaded.map(x => x.idx + 1).join(', ')}).
+Evaluate thematic relevance to the narration, visual quality, and absence of ugly text/watermarks.
+Respond ONLY in valid JSON:
+{
+  "bestNumber": 1,
+  "bestScore": 8,
+  "secondNumber": 2,
+  "useAiImage": false,
+  "improvedAiPrompt": "concise cinematic English prompt if useAiImage is true, else empty"
+}
+Set "useAiImage": true ONLY if ALL frames score below 7/10 (completely off-topic or poor quality).`;
+
+  try {
+    const res = await callVisionCriticJson({
+      imgBase64: stripBuf.toString('base64'),
+      prompt,
+      timeoutMs: 14000
+    });
+    const parsed = res?.parsed;
+    if (!parsed) return null;
+
+    const bestScore = Number(parsed.bestScore) || 7;
+    const bestNum = Number(parsed.bestNumber) || (loaded[0].idx + 1);
+    const secondNum = Number(parsed.secondNumber) || 0;
+    const bestObj = loaded.find(x => x.idx + 1 === bestNum) || loaded[0];
+    const secondObj = loaded.find(x => x.idx + 1 === secondNum && x.idx !== bestObj.idx)
+      || loaded.find(x => x.idx !== bestObj.idx)
+      || null;
+
+    console.log(`👁️ [Curadoria B-Roll] Cena ${scene.id || 1}: #${bestObj.idx + 1} (★${bestScore}/10 · aiFallback=${Boolean(parsed.useAiImage || bestScore < 6.5)})`);
+    return {
+      best: bestObj.cand,
+      second: secondObj ? secondObj.cand : null,
+      bestScore,
+      useAiImage: Boolean(parsed.useAiImage) || bestScore < 6.5,
+      improvedAiPrompt: String(parsed.improvedAiPrompt || '').trim()
+    };
+  } catch (err) {
+    console.warn(`⚠️ [Curadoria B-Roll] Visão indisponível na cena ${scene.id || 1} (${err.message}), usando fallback rápido.`);
+    return null;
+  }
+}
+
+async function fetchPixabayVideo(query, destPath, apiKey, scene = {}, options = {}) {
+  const { preferFastTiny = false, enableVisionCuration = false, wantSecondaryClip = false, secondaryDestPath = null } = options;
   const cleanQ = String(query || 'modern business technology').replace(/[^\w\sÀ-ÿ-]/g, ' ').replace(/\s+/g, ' ').trim();
   const shortQ = cleanQ.split(' ').slice(0, 2).join(' ') || 'business';
   const queriesToTry = [cleanQ.slice(0, 95)];
@@ -28,22 +138,75 @@ async function fetchPixabayVideo(query, destPath, apiKey, scene = {}, preferFast
 
   if (hits.length === 0) throw new Error('Nenhum vídeo Pixabay encontrado');
 
-  const chosen = (await selectBestBrollWithJev(scene, hits)) || hits[0];
-  const vMap = chosen.videos || {};
-  // No Preview 480p baixa a variante tiny/small (~1 MB em <1s!); no Final HD baixa large/medium
-  const videoUrl = preferFastTiny
-    ? (vMap.small?.url || vMap.tiny?.url || vMap.medium?.url || vMap.large?.url)
-    : (vMap.large?.url || vMap.medium?.url || vMap.small?.url || vMap.tiny?.url);
+  const getPixabayThumb = (h) => h?.videos?.small?.thumbnail
+    || h?.videos?.tiny?.thumbnail
+    || h?.videos?.medium?.thumbnail
+    || (h?.picture_id ? `https://i.vimeocdn.com/video/${h.picture_id}_640x360.jpg` : null);
+
+  let chosen = null;
+  let secondaryCand = null;
+  let visionScore = null;
+
+  if (enableVisionCuration) {
+    const curated = await curateBrollCandidatesWithVision(scene, hits, getPixabayThumb);
+    if (curated) {
+      if (curated.useAiImage) {
+        return {
+          type: 'reject_for_ai',
+          improvedAiPrompt: curated.improvedAiPrompt || query,
+          visionScore: curated.bestScore
+        };
+      }
+      chosen = curated.best;
+      secondaryCand = curated.second;
+      visionScore = curated.bestScore;
+    }
+  }
+
+  if (!chosen) {
+    chosen = (await selectBestBrollWithJev(scene, hits)) || hits[0];
+  }
+  if (!secondaryCand && hits.length >= 2) {
+    secondaryCand = hits.find(h => h.id !== chosen.id) || null;
+  }
+
+  const pickUrl = (item) => {
+    const vMap = item?.videos || {};
+    return preferFastTiny
+      ? (vMap.small?.url || vMap.tiny?.url || vMap.medium?.url || vMap.large?.url)
+      : (vMap.large?.url || vMap.medium?.url || vMap.small?.url || vMap.tiny?.url);
+  };
+
+  const videoUrl = pickUrl(chosen);
   if (!videoUrl) throw new Error('Sem link MP4 no Pixabay');
 
   const dlRes = await fetch(videoUrl);
   if (!dlRes.ok) throw new Error(`Download Pixabay HTTP ${dlRes.status}`);
-  const buf = Buffer.from(await dlRes.arrayBuffer());
-  fs.writeFileSync(destPath, buf);
-  return { type: 'video', path: destPath, source: preferFastTiny ? 'pixabay-preview' : 'pixabay-hd' };
+  fs.writeFileSync(destPath, Buffer.from(await dlRes.arrayBuffer()));
+
+  // Multi-Cut automático: baixa 2º clipe complementar em paralelo/sequência se cena for longa
+  let secondaryVisual = null;
+  if (wantSecondaryClip && secondaryCand && secondaryDestPath) {
+    const secUrl = pickUrl(secondaryCand);
+    if (secUrl) {
+      try {
+        const secBuf = await downloadBufferWithTimeout(secUrl, 12000);
+        if (secBuf && secBuf.length > 20000) {
+          fs.writeFileSync(secondaryDestPath, secBuf);
+          secondaryVisual = { type: 'video', path: secondaryDestPath, source: 'pixabay-multicut' };
+        }
+      } catch {}
+    }
+  }
+
+  const srcTag = visionScore
+    ? `pixabay-vision ★${visionScore}`
+    : (preferFastTiny ? 'pixabay-preview' : 'pixabay-hd');
+  return { type: 'video', path: destPath, source: srcTag, visionScore, secondaryVisual };
 }
 
-async function fetchPexelsVideo(query, orientation = 'portrait', destPath, apiKey, scene = {}) {
+async function fetchPexelsVideo(query, orientation = 'portrait', destPath, apiKey, scene = {}, options = {}) {
+  const { enableVisionCuration = false, wantSecondaryClip = false, secondaryDestPath = null } = options;
   const url = `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&orientation=${orientation}&per_page=6&size=medium`;
   const res = await fetch(url, {
     headers: { 'Authorization': apiKey }
@@ -53,18 +216,68 @@ async function fetchPexelsVideo(query, orientation = 'portrait', destPath, apiKe
   const videos = data?.videos || [];
   if (videos.length === 0) throw new Error('Nenhum vídeo Pexels encontrado');
 
-  const chosen = (await selectBestBrollWithJev(scene, videos)) || videos[0];
-  const files = (chosen.video_files || [])
-    .filter(f => f.file_type === 'video/mp4' && f.link)
-    .sort((a, b) => Math.abs((a.width || 1080) - 1080) - Math.abs((b.width || 1080) - 1080));
+  let chosen = null;
+  let secondaryCand = null;
+  let visionScore = null;
 
-  if (files.length === 0) throw new Error('Sem link MP4 no Pexels');
+  if (enableVisionCuration) {
+    const curated = await curateBrollCandidatesWithVision(scene, videos, (v) => v?.image || v?.video_pictures?.[0]?.picture || null);
+    if (curated) {
+      if (curated.useAiImage) {
+        return {
+          type: 'reject_for_ai',
+          improvedAiPrompt: curated.improvedAiPrompt || query,
+          visionScore: curated.bestScore
+        };
+      }
+      chosen = curated.best;
+      secondaryCand = curated.second;
+      visionScore = curated.bestScore;
+    }
+  }
 
-  const dlRes = await fetch(files[0].link);
+  if (!chosen) {
+    chosen = (await selectBestBrollWithJev(scene, videos)) || videos[0];
+  }
+  if (!secondaryCand && videos.length >= 2) {
+    secondaryCand = videos.find(v => v.id !== chosen.id) || null;
+  }
+
+  const pickLink = (item) => {
+    const files = (item?.video_files || [])
+      .filter(f => f.file_type === 'video/mp4' && f.link)
+      .sort((a, b) => Math.abs((a.width || 1080) - 1080) - Math.abs((b.width || 1080) - 1080));
+    return files[0]?.link || null;
+  };
+
+  const primaryLink = pickLink(chosen);
+  if (!primaryLink) throw new Error('Sem link MP4 no Pexels');
+
+  const dlRes = await fetch(primaryLink);
   if (!dlRes.ok) throw new Error(`Download Pexels HTTP ${dlRes.status}`);
-  const buf = Buffer.from(await dlRes.arrayBuffer());
-  fs.writeFileSync(destPath, buf);
-  return { type: 'video', path: destPath, source: 'pexels-hd' };
+  fs.writeFileSync(destPath, Buffer.from(await dlRes.arrayBuffer()));
+
+  let secondaryVisual = null;
+  if (wantSecondaryClip && secondaryCand && secondaryDestPath) {
+    const secLink = pickLink(secondaryCand);
+    if (secLink) {
+      try {
+        const secBuf = await downloadBufferWithTimeout(secLink, 12000);
+        if (secBuf && secBuf.length > 20000) {
+          fs.writeFileSync(secondaryDestPath, secBuf);
+          secondaryVisual = { type: 'video', path: secondaryDestPath, source: 'pexels-multicut' };
+        }
+      } catch {}
+    }
+  }
+
+  return {
+    type: 'video',
+    path: destPath,
+    source: visionScore ? `pexels-vision ★${visionScore}` : 'pexels-hd',
+    visionScore,
+    secondaryVisual
+  };
 }
 
 function buildEditorialImagePrompt(query) {
@@ -294,12 +507,16 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
     useAiVisuals = savedMedia.useAiVisuals !== false,
     pixabayApiKey = savedMedia.pixabayApiKey || process.env.PIXABAY_API_KEY,
     pexelsApiKey = savedMedia.pexelsApiKey || process.env.PEXELS_API_KEY,
-    preferFastTiny = false
+    preferFastTiny = false,
+    enableVisionCuration = false,
+    wantSecondaryClip = false
   } = options;
 
   const idx = scene.id || 1;
   const imgDest = path.join(workDir, `scene_${idx}_visual.jpg`);
   const vidDest = path.join(workDir, `scene_${idx}_broll.mp4`);
+  const secVidDest = path.join(workDir, `scene_${idx}_broll_b.mp4`);
+  let aiQueryOverride = null;
 
   // 0. Mídia própria enviada pelo usuário para esta cena (prioridade absoluta!)
   if (scene.customMediaPath && fs.existsSync(scene.customMediaPath)) {
@@ -318,19 +535,39 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
     return { type: 'image', path: imgDest, source: 'source-cover' };
   }
 
-  // 2A. Pixabay HD Video B-Roll (chave gratuita instantânea em pixabay.com/api/docs)
+  // 2A. Pixabay HD Video B-Roll (com Curadoria por Visão + Multi-Cut automático!)
   if (pixabayApiKey && scene.visualMode !== 'ai_image' && scene.visualMode !== 'source_image') {
     try {
-      return await fetchPixabayVideo(scene.visualQuery || 'modern business technology', vidDest, pixabayApiKey, scene, preferFastTiny);
+      const pxRes = await fetchPixabayVideo(scene.visualQuery || 'modern business technology', vidDest, pixabayApiKey, scene, {
+        preferFastTiny,
+        enableVisionCuration,
+        wantSecondaryClip,
+        secondaryDestPath: secVidDest
+      });
+      if (pxRes.type === 'reject_for_ai') {
+        aiQueryOverride = pxRes.improvedAiPrompt;
+        console.log(`🎨 [Curadoria Visão] Cena ${idx}: B-Roll reprovado (★${pxRes.visionScore}/10) -> gerando cena sob medida com IA Visual!`);
+      } else {
+        return pxRes;
+      }
     } catch (err) {
       console.warn(`⚠️ [B-Roll] Pixabay falhou na cena ${idx} (${err.message}). Tentando próximo provedor...`);
     }
   }
 
-  // 2B. Pexels HD Video B-Roll (secundário, se chave configurada)
-  if (pexelsApiKey && scene.visualMode !== 'ai_image' && scene.visualMode !== 'source_image') {
+  // 2B. Pexels HD Video B-Roll (secundário, se chave configurada e não rejeitado para IA)
+  if (!aiQueryOverride && pexelsApiKey && scene.visualMode !== 'ai_image' && scene.visualMode !== 'source_image') {
     try {
-      return await fetchPexelsVideo(scene.visualQuery || 'modern business technology', 'portrait', vidDest, pexelsApiKey, scene);
+      const peRes = await fetchPexelsVideo(scene.visualQuery || 'modern business technology', 'portrait', vidDest, pexelsApiKey, scene, {
+        enableVisionCuration,
+        wantSecondaryClip,
+        secondaryDestPath: secVidDest
+      });
+      if (peRes.type === 'reject_for_ai') {
+        aiQueryOverride = peRes.improvedAiPrompt;
+      } else {
+        return peRes;
+      }
     } catch (err) {
       console.warn(`⚠️ [B-Roll] Pexels falhou na cena ${idx} (${err.message}). Tentando imagem IA...`);
     }
@@ -340,12 +577,16 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
   const aiProvider = savedMedia.aiVisualProvider || (useAiVisuals ? 'auto' : 'none');
   if (useAiVisuals && aiProvider !== 'none' && scene.visualMode !== 'source_image') {
     try {
-      return await generateAiSceneImageWithCascade(
-        scene.visualQuery || 'modern business studio',
+      const aiRes = await generateAiSceneImageWithCascade(
+        aiQueryOverride || scene.visualQuery || 'modern business studio',
         imgDest,
         1000 + idx * 77 + Math.floor(Math.random() * 500),
         aiProvider
       );
+      if (aiQueryOverride && aiRes) {
+        aiRes.source = `${aiRes.source} (visão-ia)`;
+      }
+      return aiRes;
     } catch (err) {
       console.warn(`⚠️ [B-Roll] IA Visual falhou na cena ${idx} (${err.message}). Usando fundo cinematográfico da marca.`);
     }

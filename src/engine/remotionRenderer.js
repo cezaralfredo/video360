@@ -161,6 +161,8 @@ async function renderFormatWithRemotion({
       const visExt = path.extname(ps.visual?.path || '.jpg') || '.jpg';
       const audioKey = registerAsset(`audio_${i}${audioExt}`, ps.audioPath);
       const visKey = registerAsset(`visual_${i}${visExt}`, ps.visual?.path);
+      const secExt = path.extname(ps.secondaryVisual?.path || '.mp4') || '.mp4';
+      const secVisKey = ps.secondaryVisual?.path ? registerAsset(`visual_${i}_b${secExt}`, ps.secondaryVisual.path) : null;
 
       return {
         id: ps.scene.id || i,
@@ -175,7 +177,9 @@ async function renderFormatWithRemotion({
         wordTimings: ps.wordTimings || [],
         audioUrl: audioKey ? `${baseUrl}/${audioKey}` : null,
         visualUrl: visKey ? `${baseUrl}/${visKey}` : null,
-        visualType: ps.visual?.type || 'image'
+        visualType: ps.visual?.type || 'image',
+        secondaryVisualUrl: secVisKey ? `${baseUrl}/${secVisKey}` : null,
+        secondaryVisualType: ps.secondaryVisual?.type || null
       };
     });
 

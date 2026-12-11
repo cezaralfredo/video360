@@ -565,6 +565,8 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}) {
     captionStyle,
     captionMode,
     colorGrade,
+    multiCut: raw.multiCut !== undefined ? Boolean(raw.multiCut) : (fallbackMeta.multiCut !== false),
+    visionCuration: raw.visionCuration !== undefined ? Boolean(raw.visionCuration) : (fallbackMeta.visionCuration !== false),
     targetDurationSec,
     renderEngine,
     transition,

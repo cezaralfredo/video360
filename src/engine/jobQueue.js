@@ -4,6 +4,8 @@ const crypto = require('crypto');
 const EventEmitter = require('events');
 const { renderVideoProject } = require('./renderer');
 const { runAutoClipPipeline } = require('../media/autoClipper');
+const { runVisualQaAudit } = require('../director/visualQa');
+const { reviseVideoBlueprint } = require('../director');
 
 const DATA_DIR = path.join(__dirname, '..', '..', 'data');
 const OUTPUT_DIR = path.join(__dirname, '..', '..', 'output');
@@ -381,18 +383,145 @@ async function processNextJob() {
     const sourceImagePath = options.sourceImagePath || await downloadSourceImageIfNeeded(project.sourceImageUrl, projDir);
 
     const quality = ['draft', 'hd720', 'final'].includes(options.quality) ? options.quality : 'final';
-    const result = await renderVideoProject({
+    const wantAutoHeal = quality !== 'draft' && Boolean(options.autoHeal);
+    const wantPostQa = quality !== 'draft' && (wantAutoHeal || Boolean(options.runPostQa));
+    const minQaScore = Math.max(5, Math.min(9.5, Number(options.minQaScore) || 8.0));
+
+    let activeBlueprint = project.blueprint;
+    let result = await renderVideoProject({
       projectId,
-      blueprint: project.blueprint,
+      blueprint: activeBlueprint,
       outputDir: projDir,
       sourceImagePath,
       useAiVisuals: options.useAiVisuals !== false,
       quality,
       onProgress: (prog) => {
-        updateProject(projectId, p => ({ ...p, progress: prog }));
-        emitProjectEvent(projectId, 'progress', prog);
+        const scaledPct = wantPostQa ? Math.min(86, Math.round((prog.percent || 0) * 0.86)) : prog.percent;
+        const pObj = { ...prog, percent: scaledPct };
+        updateProject(projectId, p => ({ ...p, progress: pObj }));
+        emitProjectEvent(projectId, 'progress', pObj);
       }
     });
+
+    // Fase 2: Auto-QA Visual + Self-Healing Loop Autônomo (Modo Piloto Automático)
+    let visualQaResult = null;
+    if (wantPostQa && Array.isArray(result.outputs) && result.outputs.length > 0) {
+      const primaryOut = result.outputs.find(o => o.format === '9:16') || result.outputs[0];
+      const primaryMp4Path = path.join(projDir, primaryOut.fileName);
+
+      if (fs.existsSync(primaryMp4Path)) {
+        const qaProg = {
+          percent: 89,
+          stage: 'visual_qa',
+          message: wantAutoHeal
+            ? `🤖 Piloto Automático: auditando qualidade visual (meta ★ ${minQaScore}/10)...`
+            : '👁️ Atualizando Auto-QA Visual pós-correção...'
+        };
+        updateProject(projectId, p => ({ ...p, progress: qaProg }));
+        emitProjectEvent(projectId, 'progress', qaProg);
+
+        const sbName = `storyboard_qa_${Date.now()}.jpg`;
+        const sbPath = path.join(projDir, sbName);
+        const qa = await runVisualQaAudit({
+          videoPath: primaryMp4Path,
+          storyboardOutPath: sbPath,
+          projectTitle: project.title
+        });
+
+        visualQaResult = {
+          ...qa,
+          fileName: primaryOut.fileName,
+          storyboardUrl: `/api/projects/${projectId}/files/${sbName}`,
+          autoHeal: options.initialQaScore
+            ? { status: 'healed', initialScore: options.initialQaScore, finalScore: qa.overallScore }
+            : { status: 'approved_first_pass', initialScore: qa.overallScore, finalScore: qa.overallScore }
+        };
+
+        const isRealVision = !String(qa.engine || '').startsWith('storyboard-');
+        const needsHeal = wantAutoHeal && isRealVision && (qa.overallScore < minQaScore || qa.approved === false);
+
+        if (needsHeal) {
+          const initialScore = qa.overallScore;
+          const issuesText = (qa.issues || []).filter(Boolean).join('; ');
+          const fixInstruction = [
+            qa.recommendedFixPrompt || '',
+            issuesText ? `Corrija os seguintes pontos do QA Visual: ${issuesText}` : ''
+          ].filter(Boolean).join('. ') || 'Melhore contraste, encurte manchetes longas para evitar corte nas bordas e melhore a aderência visual das cenas.';
+
+          const healProg = {
+            percent: 91,
+            stage: 'auto_healing',
+            message: `🤖 Auto-QA deu ★ ${initialScore}/10 — Agente Diretor corrigindo Blueprint e re-renderizando...`
+          };
+          updateProject(projectId, p => ({ ...p, visualQa: visualQaResult, progress: healProg }));
+          emitProjectEvent(projectId, 'progress', healProg);
+
+          try {
+            const rev = await reviseVideoBlueprint(activeBlueprint, fixInstruction);
+            if (rev?.blueprint) {
+              activeBlueprint = rev.blueprint;
+              const nowIso = new Date().toISOString();
+              updateProject(projectId, p => {
+                const hist = appendBlueprintHistory(p, activeBlueprint, `🤖 Auto-Correção QA (★${initialScore})`);
+                return {
+                  ...p,
+                  title: activeBlueprint.projectTitle || p.title,
+                  blueprint: activeBlueprint,
+                  ...hist,
+                  chatHistory: [
+                    ...(p.chatHistory || []),
+                    { role: 'director', text: `🤖 [Piloto Automático · Auto-QA ★${initialScore}/10] Detectei pontos de melhoria e apliquei correção automática: ${rev.reply}`, at: nowIso }
+                  ]
+                };
+              });
+
+              // 2ª e última passagem (Self-Healed Render)
+              result = await renderVideoProject({
+                projectId,
+                blueprint: activeBlueprint,
+                outputDir: projDir,
+                sourceImagePath,
+                useAiVisuals: options.useAiVisuals !== false,
+                quality,
+                onProgress: (prog) => {
+                  const pct2 = Math.min(95, 50 + Math.round((prog.percent || 0) * 0.45));
+                  const pObj = { ...prog, percent: pct2, message: `🤖 [Auto-Correção] ${prog.message}` };
+                  updateProject(projectId, p => ({ ...p, progress: pObj }));
+                  emitProjectEvent(projectId, 'progress', pObj);
+                }
+              });
+
+              // Re-audita storyboard final para comprovar evolução antes -> depois
+              const healedOut = result.outputs.find(o => o.format === '9:16') || result.outputs[0];
+              const healedMp4 = healedOut ? path.join(projDir, healedOut.fileName) : null;
+              if (healedMp4 && fs.existsSync(healedMp4)) {
+                const sb2Name = `storyboard_qa_healed_${Date.now()}.jpg`;
+                const sb2Path = path.join(projDir, sb2Name);
+                const qa2 = await runVisualQaAudit({
+                  videoPath: healedMp4,
+                  storyboardOutPath: sb2Path,
+                  projectTitle: activeBlueprint.projectTitle || project.title
+                });
+                visualQaResult = {
+                  ...qa2,
+                  fileName: healedOut.fileName,
+                  storyboardUrl: `/api/projects/${projectId}/files/${sb2Name}`,
+                  autoHeal: {
+                    status: 'healed',
+                    initialScore,
+                    finalScore: qa2.overallScore,
+                    fixApplied: rev.reply
+                  }
+                };
+              }
+            }
+          } catch (healErr) {
+            console.warn(`⚠️ [Self-Healing QA] Falha na auto-correção (${healErr.message}), mantendo 1º render.`);
+            visualQaResult.autoHeal = { status: 'heal_skipped', initialScore, finalScore: initialScore, error: healErr.message };
+          }
+        }
+      }
+    }
 
     const finished = updateProject(projectId, p => {
       let nextOutputs;
@@ -402,20 +531,27 @@ async function processNextJob() {
       } else {
         nextOutputs = result.outputs;
       }
-      const doneMsg = quality === 'draft'
+      const ah = visualQaResult?.autoHeal;
+      let doneMsg = quality === 'draft'
         ? '⚡ Preview Rápido 480p pronto!'
         : (quality === 'hd720' ? '⚡ Render Rápido 720p HD concluído!' : '🚀 Renderização Full HD 1080p concluída!');
+      if (ah?.status === 'healed') {
+        doneMsg = `🤖 Auto-Correção concluída! QA Visual: ★${ah.initialScore} → ★${ah.finalScore}/10`;
+      } else if (wantAutoHeal && visualQaResult) {
+        doneMsg = `🤖 Piloto Automático aprovou (★${visualQaResult.overallScore}/10)!`;
+      }
       return {
         ...p,
         status: 'completed',
         outputs: nextOutputs,
+        visualQa: visualQaResult || p.visualQa,
         totalDurationSec: result.totalDurationSec,
         progress: { percent: 100, stage: 'completed', message: doneMsg },
         error: null
       };
     });
 
-    emitProjectEvent(projectId, 'done', { project: finished, quality });
+    emitProjectEvent(projectId, 'done', { project: finished, quality, autoHealed: visualQaResult?.autoHeal?.status === 'healed' });
     if (quality === 'final' || quality === 'hd720') {
       await notifyCompletionWebhook(finished);
     }

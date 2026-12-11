@@ -5,11 +5,107 @@ const { runFfmpeg, getMediaDuration } = require('../engine/ffmpeg');
 const { resolveLlmCredentials } = require('./index');
 
 /**
- * Motor de Auto-QA Visual + Storyboard 2x2 (Video360 Studio)
- * Extrai 4 frames estratégicos do MP4 renderizado, monta um Storyboard 2x2 (JPEG)
- * e submete a um modelo com Visão (Gemini / OpenAI / OpenRouter / OpenCode)
- * para auditar contraste, legibilidade das legendas, safe zones e aderência visual.
+ * Motor de Auto-QA Visual + Storyboard 2x2 + Crítico de Visão Reutilizável (Video360 Studio v2.3)
+ * - `callVisionCriticJson`: envia qualquer imagem base64 + prompt para o modelo Vision configurado
+ *   (NVIDIA NIM VL, Gemini, OpenAI, OpenRouter, Anthropic, OpenCode) e retorna JSON validado.
+ * - `runVisualQaAudit`: extrai 4 frames do MP4, monta Storyboard 2x2 e audita legibilidade/safe zones/aderência.
  */
+
+async function callVisionCriticJson({ imgBase64, prompt, timeoutMs = 28000 }) {
+  const creds = resolveLlmCredentials();
+  if (!creds) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    let rawText = '';
+    const { provider, apiKey, model, baseUrl } = creds;
+
+    if (provider === 'gemini') {
+      const m = model || 'gemini-2.0-flash';
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{
+            role: 'user',
+            parts: [
+              { text: prompt },
+              { inline_data: { mime_type: 'image/jpeg', data: imgBase64 } }
+            ]
+          }],
+          generationConfig: { temperature: 0.25, responseMimeType: 'application/json' }
+        }),
+        signal: controller.signal
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error?.message || `Gemini Vision HTTP ${res.status}`);
+      rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    } else if (provider === 'anthropic') {
+      const res = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: model || 'claude-3-5-sonnet-latest',
+          max_tokens: 900,
+          messages: [{
+            role: 'user',
+            content: [
+              { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: imgBase64 } },
+              { type: 'text', text: prompt }
+            ]
+          }]
+        }),
+        signal: controller.signal
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error?.message || `Anthropic Vision HTTP ${res.status}`);
+      rawText = data?.content?.[0]?.text || '';
+    } else {
+      const endpoints = {
+        openai: 'https://api.openai.com/v1/chat/completions',
+        openrouter: 'https://openrouter.ai/api/v1/chat/completions',
+        opencode: 'https://opencode.ai/zen/v1/chat/completions',
+        nvidia: 'https://integrate.api.nvidia.com/v1/chat/completions',
+        groq: 'https://api.groq.com/openai/v1/chat/completions',
+        deepseek: 'https://api.deepseek.com/chat/completions'
+      };
+      const cleanBase = baseUrl ? baseUrl.replace(/\/+$/, '') : '';
+      const url = cleanBase
+        ? (cleanBase.endsWith('/chat/completions') ? cleanBase : `${cleanBase}/chat/completions`)
+        : (endpoints[provider] || endpoints.openai);
+
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: provider === 'opencode' ? (model || 'big-pickle').replace(/^opencode\//i, '') : (model || 'gpt-4o-mini'),
+          temperature: 0.25,
+          messages: [{
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${imgBase64}` } }
+            ]
+          }]
+        }),
+        signal: controller.signal
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error?.message || data?.detail || data?.message || `Vision HTTP ${res.status}`);
+      rawText = data?.choices?.[0]?.message?.content || '';
+    }
+
+    const cleaned = String(rawText || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    const match = cleaned.match(/\{[\s\S]*\}/);
+    if (!match) throw new Error('Modelo de visão não retornou JSON válido.');
+    return { parsed: JSON.parse(match[0]), engine: `${provider}/${model}` };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 async function generateStoryboardStrip(videoPath, outJpgPath) {
   const dur = (await getMediaDuration(videoPath)) || 10;
@@ -75,9 +171,9 @@ async function runVisualQaAudit({ videoPath, storyboardOutPath, projectTitle = '
   const imgBase64 = fs.readFileSync(strip.storyboardPath).toString('base64');
   const prompt = `Você é um Diretor de Arte e QA Audiovisual Sênior revisando 4 frames (grade 2x2) de um vídeo pronto intitulado "${projectTitle}".
 Avalie rigorosamente:
-1. Legibilidade e contraste das manchetes e legendas
-2. Respeito às Safe Zones (nenhum texto cortado nas bordas)
-3. Qualidade estética do fundo/B-Roll e identidade visual da marca
+1. Legibilidade e contraste das manchetes, cards gráficos e legendas
+2. Respeito às Safe Zones (nenhum texto cortado ou sobreposto nas bordas)
+3. Qualidade estética do fundo/B-Roll, color grading e identidade visual da marca
 
 Responda EXCLUSIVAMENTE em JSON válido:
 {
@@ -85,10 +181,9 @@ Responda EXCLUSIVAMENTE em JSON válido:
   "approved": true,
   "strengths": ["ponto forte 1", "ponto forte 2"],
   "issues": ["alerta se houver (ou lista vazia)"],
-  "recommendedFixPrompt": "comando curto para o Chat Diretor corrigir caso haja issues, ou vazio"
+  "recommendedFixPrompt": "comando curto e objetivo para o Agente Diretor corrigir o Blueprint caso overallScore < 8, ou vazio"
 }`;
 
-  // Se não houver LLM configurada, retorna storyboard + QA técnico básico
   if (!creds) {
     return {
       ok: true,
@@ -97,96 +192,17 @@ Responda EXCLUSIVAMENTE em JSON válido:
       overallScore: 8.0,
       approved: true,
       strengths: ['Storyboard 2x2 gerado para inspeção visual rápida', `Duração validada: ${strip.durationSec.toFixed(1)}s`],
-      issues: ['Configure uma LLM com Visão (Gemini / OpenAI / OpenRouter) para crítica automática de contraste e legibilidade.'],
+      issues: ['Configure uma LLM com Visão (NVIDIA VL / Gemini / OpenAI / OpenRouter) para crítica automática de contraste e legibilidade.'],
       recommendedFixPrompt: ''
     };
   }
 
   try {
-    let rawText = '';
-    const { provider, apiKey, model, baseUrl } = creds;
-
-    if (provider === 'gemini') {
-      const m = model || 'gemini-2.0-flash';
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{
-            role: 'user',
-            parts: [
-              { text: prompt },
-              { inline_data: { mime_type: 'image/jpeg', data: imgBase64 } }
-            ]
-          }],
-          generationConfig: { temperature: 0.3, responseMimeType: 'application/json' }
-        })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.error?.message || `Gemini Vision HTTP ${res.status}`);
-      rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    } else if (provider === 'anthropic') {
-      const res = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: model || 'claude-3-5-sonnet-latest',
-          max_tokens: 900,
-          messages: [{
-            role: 'user',
-            content: [
-              { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: imgBase64 } },
-              { type: 'text', text: prompt }
-            ]
-          }]
-        })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.error?.message || `Anthropic Vision HTTP ${res.status}`);
-      rawText = data?.content?.[0]?.text || '';
-    } else {
-      const endpoints = {
-        openai: 'https://api.openai.com/v1/chat/completions',
-        openrouter: 'https://openrouter.ai/api/v1/chat/completions',
-        opencode: 'https://opencode.ai/zen/v1/chat/completions',
-        nvidia: 'https://integrate.api.nvidia.com/v1/chat/completions',
-        groq: 'https://api.groq.com/openai/v1/chat/completions',
-        deepseek: 'https://api.deepseek.com/chat/completions'
-      };
-      const cleanBase = baseUrl ? baseUrl.replace(/\/+$/, '') : '';
-      const url = cleanBase
-        ? (cleanBase.endsWith('/chat/completions') ? cleanBase : `${cleanBase}/chat/completions`)
-        : (endpoints[provider] || endpoints.openai);
-
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: provider === 'opencode' ? (model || 'big-pickle').replace(/^opencode\//i, '') : (model || 'gpt-4o-mini'),
-          temperature: 0.3,
-          messages: [{
-            role: 'user',
-            content: [
-              { type: 'text', text: prompt },
-              { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${imgBase64}` } }
-            ]
-          }]
-        })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.error?.message || data?.message || `Vision HTTP ${res.status}`);
-      rawText = data?.choices?.[0]?.message?.content || '';
-    }
-
-    const cleaned = String(rawText || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-    const match = cleaned.match(/\{[\s\S]*\}/);
-    if (!match) throw new Error('Modelo de visão não retornou JSON válido.');
-    const parsed = JSON.parse(match[0]);
-
+    const res = await callVisionCriticJson({ imgBase64, prompt, timeoutMs: 30000 });
+    const parsed = res?.parsed || {};
     return {
       ok: true,
-      engine: `${provider}/${model}`,
+      engine: res?.engine || `${creds.provider}/${creds.model}`,
       latencyMs: Date.now() - start,
       overallScore: Number(parsed.overallScore) || 8.0,
       approved: parsed.approved !== false,
@@ -211,6 +227,7 @@ Responda EXCLUSIVAMENTE em JSON válido:
 }
 
 module.exports = {
+  callVisionCriticJson,
   generateStoryboardStrip,
   runVisualQaAudit
 };

@@ -446,10 +446,79 @@ const SceneSlide = ({
   const contentTop = safeTop + (isLandscape ? 168 : 220);
   const contentBottom = Math.max(175, safeBottom + (captionMode === 'none' ? 30 : 120));
 
+  // Multi-Cut automático (Pacing CapCut ~3s): divide cenas >= 4.8s em 2 clipes B-Roll sincronizados na batida da fala
+  const hasMultiCut = Boolean(scene.secondaryVisualUrl) && audioDurFrames >= Math.round(fps * 4.8);
+  let splitFrame = Math.round(audioDurFrames * 0.52);
+  if (hasMultiCut && Array.isArray(scene.wordTimings) && scene.wordTimings.length >= 4) {
+    const durSec = scene.durationSec || (audioDurFrames / fps);
+    const beat = scene.wordTimings.find(w => w.start >= durSec * 0.44 && w.start <= durSec * 0.60);
+    if (beat && Number.isFinite(beat.start)) {
+      splitFrame = Math.max(Math.round(fps * 2.2), Math.min(audioDurFrames - Math.round(fps * 1.8), Math.round(beat.start * fps)));
+    }
+  }
+  const cutPopScale = hasMultiCut && frame >= splitFrame
+    ? interpolate(spring({ frame: Math.max(0, frame - splitFrame), fps, config: { damping: 16, stiffness: 220 } }), [0, 1], [1.08, 1.03])
+    : 1.03;
+
   return (
     <AbsoluteFill style={{ backgroundColor: '#050814', overflow: 'hidden', ...wrapperStyle }}>
-      {/* 1. Camada Visual de Fundo (B-Roll HD ou Imagem IA) com Color Grading unificado */}
-      {scene.visualUrl && scene.visualType === 'video' ? (
+      {/* 1. Camada Visual de Fundo (B-Roll HD + Multi-Cut Pacing 3s ou Imagem IA) com Color Grading unificado */}
+      {hasMultiCut ? (
+        <>
+          <Sequence from={0} durationInFrames={splitFrame}>
+            {scene.visualType === 'video' ? (
+              <OffthreadVideo
+                src={scene.visualUrl}
+                muted
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  filter: bgFilterStr,
+                  transform: `scale(${interpolate(frame, [0, splitFrame], [1.03, 1.08], { extrapolateRight: 'clamp' })})`
+                }}
+              />
+            ) : (
+              <Img
+                src={scene.visualUrl}
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  filter: bgFilterStr,
+                  transform: `scale(${mediaScale}) translateX(${mediaTx}px)`
+                }}
+              />
+            )}
+          </Sequence>
+          <Sequence from={splitFrame}>
+            {scene.secondaryVisualType === 'video' ? (
+              <OffthreadVideo
+                src={scene.secondaryVisualUrl}
+                muted
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  filter: bgFilterStr,
+                  transform: `scale(${cutPopScale})`
+                }}
+              />
+            ) : (
+              <Img
+                src={scene.secondaryVisualUrl}
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  filter: bgFilterStr,
+                  transform: `scale(${cutPopScale})`
+                }}
+              />
+            )}
+          </Sequence>
+        </>
+      ) : scene.visualUrl && scene.visualType === 'video' ? (
         <OffthreadVideo
           src={scene.visualUrl}
           muted
