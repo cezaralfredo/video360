@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=2.5.0">
+  <link rel="stylesheet" href="/css/style.css?v=2.5.1">
 </head>
 <body>
   <!-- Tela de Login (ativa quando Proteção de Acesso estiver ligada) -->
@@ -915,16 +915,17 @@
             </div>
 
             <div class="field-group">
-              <label for="cfg-ai-visual-provider">🎨 Motor de Imagens Conceituais IA (quando não houver vídeo B-Roll)</label>
+              <label for="cfg-ai-visual-provider">🎨 Motor de Imagens IA (Direção de Arte pela LLM + Animação 2.5D)</label>
               <select id="cfg-ai-visual-provider">
-                <option value="auto">✨ Automático — Cascata Inteligente (NVIDIA FLUX → Imagen/OpenAI → Pollinations Flux/Turbo)</option>
+                <option value="auto">✨ Automático — Cascata Inteligente (NVIDIA FLUX → Gemini Image → OpenRouter Image → OpenAI → Pollinations)</option>
                 <option value="nvidia-flux">🟢 NVIDIA NIM FLUX.1-dev (Altíssima qualidade — herda sua chave nvapi-...)</option>
                 <option value="nvidia-schnell">⚡ NVIDIA NIM FLUX.1-schnell (Ultra-rápido 4 steps — herda chave nvapi-...)</option>
+                <option value="openrouter-image">🌐 OpenRouter Multimodal Image (Gemini 2.5 Flash Image — herda chave sk-or-...)</option>
+                <option value="gemini-image">✨ Google Gemini Native Image + Imagen 3 (Herda chave Gemini AIza...)</option>
+                <option value="openai-image">🧠 OpenAI DALL-E 3 (Herda chave OpenAI sk-...)</option>
                 <option value="pollinations-flux">🎨 Pollinations FLUX (100% gratuito sem chave)</option>
                 <option value="pollinations-turbo">🚀 Pollinations Turbo (Gratuito 3x mais rápido)</option>
-                <option value="google-imagen">✨ Google Imagen 3 (Herda chave Gemini AIza...)</option>
-                <option value="openai-image">🧠 OpenAI DALL-E 3 (Herda chave OpenAI sk-...)</option>
-                <option value="none">🚫 Desativado (usar apenas B-Roll Pixabay/Pexels, Upload ou Fundo da Marca)</option>
+                <option value="none">🚫 Desativado (usar apenas Stock Vídeo/Foto, Upload ou Fundo da Marca)</option>
               </select>
             </div>
 
@@ -1072,6 +1073,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="/js/app.js?v=2.5.0"></script>
+  <script src="/js/app.js?v=2.5.1"></script>
 </body>
 </html>

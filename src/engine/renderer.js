@@ -257,6 +257,9 @@ async function renderVideoProject({
   const batchSize = 2;
   let readyCount = 0;
 
+  const primaryFormat = formats[0] || '9:16';
+  const projectSeed = String(projectId || 'v360').split('').reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) % 90000, 1000);
+
   for (let start = 0; start < scenes.length; start += batchSize) {
     const slice = scenes.slice(start, start + batchSize);
     await Promise.all(slice.map(async (scene, offset) => {
@@ -275,6 +278,10 @@ async function renderVideoProject({
           sourceImagePath,
           useAiVisuals: isDraft ? false : useAiVisuals,
           mediaStrategy: blueprint.mediaStrategy || 'smart',
+          primaryFormat,
+          colorGrade: blueprint.colorGrade || 'auto',
+          captionStyle: blueprint.captionStyle || 'hormozi-bold',
+          projectSeed,
           preferFastTiny: isDraft || is720,
           enableVisionCuration: !isDraft && blueprint.visionCuration !== false,
           wantSecondaryClip: !isDraft && blueprint.multiCut !== false && (scene.durationSec || 5) >= 4.6

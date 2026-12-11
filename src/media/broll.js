@@ -84,7 +84,7 @@ Respond ONLY in valid JSON:
   "useAiImage": false,
   "improvedAiPrompt": "concise cinematic English prompt if useAiImage is true, else empty"
 }
-Set "useAiImage": true ONLY if ALL frames score below 7/10 (completely off-topic or poor quality).`;
+Set "useAiImage": true if ALL frames score below 7.5/10 (generic, off-topic, cliché, or poor visual fit).`;
 
   try {
     const res = await callVisionCriticJson({
@@ -103,12 +103,13 @@ Set "useAiImage": true ONLY if ALL frames score below 7/10 (completely off-topic
       || loaded.find(x => x.idx !== bestObj.idx)
       || null;
 
-    console.log(`👁️ [Curadoria B-Roll] Cena ${scene.id || 1}: #${bestObj.idx + 1} (★${bestScore}/10 · aiFallback=${Boolean(parsed.useAiImage || bestScore < 6.5)})`);
+    const rejectForAi = Boolean(parsed.useAiImage) || bestScore < 7.5;
+    console.log(`👁️ [Curadoria B-Roll] Cena ${scene.id || 1}: #${bestObj.idx + 1} (★${bestScore}/10 · aiFallback=${rejectForAi})`);
     return {
       best: bestObj.cand,
       second: secondObj ? secondObj.cand : null,
       bestScore,
-      useAiImage: Boolean(parsed.useAiImage) || bestScore < 6.5,
+      useAiImage: rejectForAi,
       improvedAiPrompt: String(parsed.improvedAiPrompt || '').trim()
     };
   } catch (err) {
@@ -513,22 +514,63 @@ async function fetchWikimediaCommonsPhoto(query, destPath, scene = {}, options =
   });
 }
 
-function buildEditorialImagePrompt(query) {
-  return `${query}, cinematic editorial photography, dramatic soft studio lighting, ultra-detailed 8k, no text, no letters, no logos, no watermark`;
+/**
+ * Resolve dimensões nativas por formato de vídeo para evitar cortes indesejados em imagens IA.
+ */
+function resolveAiFormatDimensions(primaryFormat = '9:16') {
+  if (primaryFormat === '16:9') {
+    return { width: 1344, height: 768, aspect: '16:9', openaiSize: '1792x1024', framing: 'widescreen 16:9 cinematic composition' };
+  }
+  if (primaryFormat === '4:5') {
+    return { width: 896, height: 1120, aspect: '3:4', openaiSize: '1024x1792', framing: 'vertical 4:5 editorial portrait composition' };
+  }
+  if (primaryFormat === '1:1') {
+    return { width: 1024, height: 1024, aspect: '1:1', openaiSize: '1024x1024', framing: 'balanced square 1:1 composition' };
+  }
+  return { width: 768, height: 1344, aspect: '9:16', openaiSize: '1024x1792', framing: 'vertical 9:16 portrait composition with clean breathing room at top and bottom' };
 }
 
-async function fetchNvidiaFluxImage(query, destPath, apiKey, variant = 'flux.1-dev', seed = 0) {
+/**
+ * Direção de Arte Unificada pela LLM: injeta clima do Color Grading, harmonia da paleta da marca
+ * e enquadramento nativo do formato para que todas as cenas geradas por IA pareçam da mesma campanha!
+ */
+function buildArtDirectorPrompt(query, artContext = {}) {
+  const { primaryFormat = '9:16', colorGrade = 'auto', captionStyle = 'hormozi-bold', brandColors = [] } = artContext;
+  const dims = resolveAiFormatDimensions(primaryFormat);
+  const styleDefaultMap = {
+    'hormozi-bold': 'teal-orange',
+    'editorial-clean': 'editorial-moody',
+    'news-alert': 'clean-corporate',
+    'luxury-gold': 'luxury-warm',
+    'viral-hook': 'teal-orange'
+  };
+  const grade = (!colorGrade || colorGrade === 'auto') ? (styleDefaultMap[captionStyle] || 'teal-orange') : colorGrade;
+  const moodDirections = {
+    'teal-orange': 'cinematic anamorphic teal shadows and warm amber highlights, dramatic rim lighting',
+    'editorial-moody': 'dark moody editorial studio atmosphere, deep slate shadows, sleek high-contrast lighting',
+    'clean-corporate': 'crisp modern architectural lighting, sleek executive aesthetic, ultra-sharp depth of field',
+    'luxury-warm': 'warm golden-hour luxury editorial photography, refined champagne highlights, rich tactile textures',
+    none: 'natural photorealistic studio lighting, authentic colors'
+  };
+  const moodStr = moodDirections[grade] || moodDirections['teal-orange'];
+  const accentHint = brandColors?.[2] || brandColors?.[0] ? `, subtle ambient accent light harmony` : '';
+  return `${query}, ${dims.framing}, ${moodStr}${accentHint}, shot on 35mm cinema lens, photorealistic editorial campaign photography, ultra-detailed 8k, zero text, no letters, no words, no numbers, no logos, no watermark`;
+}
+
+async function fetchNvidiaFluxImage(query, destPath, apiKey, variant = 'flux.1-dev', seed = 0, artContext = {}) {
   const isSchnell = variant === 'flux.1-schnell';
   const invokeUrl = isSchnell
     ? 'https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-schnell'
     : 'https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-dev';
 
+  const dims = resolveAiFormatDimensions(artContext.primaryFormat);
+  const prompt = buildArtDirectorPrompt(query, artContext);
   const body = isSchnell
-    ? { prompt: buildEditorialImagePrompt(query), width: 1024, height: 1024, seed: seed % 100000, steps: 4 }
-    : { prompt: buildEditorialImagePrompt(query), mode: 'base', cfg_scale: 3.5, width: 1024, height: 1024, seed: seed % 100000, steps: 28, samples: 1 };
+    ? { prompt, width: dims.width, height: dims.height, seed: seed % 100000, steps: 4 }
+    : { prompt, mode: 'base', cfg_scale: 3.5, width: dims.width, height: dims.height, seed: seed % 100000, steps: 28, samples: 1 };
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 32000);
+  const timer = setTimeout(() => controller.abort(), 34000);
   try {
     const res = await fetch(invokeUrl, {
       method: 'POST',
@@ -552,7 +594,93 @@ async function fetchNvidiaFluxImage(query, destPath, apiKey, variant = 'flux.1-d
   }
 }
 
-async function fetchGoogleImagen(query, destPath, apiKey) {
+/**
+ * Geração Nativa de Imagem via OpenRouter Multimodal (ex: google/gemini-2.5-flash-image-preview).
+ * Permite gerar imagens sob medida usando a mesma chave OpenRouter (sk-or-...) da LLM!
+ */
+async function fetchOpenRouterImage(query, destPath, apiKey, artContext = {}) {
+  const prompt = buildArtDirectorPrompt(query, artContext);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 35000);
+  try {
+    const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        'HTTP-Referer': process.env.BASE_URL || 'https://video360.anauedesign.com.br',
+        'X-Title': 'Video360 Studio'
+      },
+      body: JSON.stringify({
+        model: 'google/gemini-2.5-flash-image-preview',
+        modalities: ['image', 'text'],
+        messages: [{ role: 'user', content: `Generate a high-resolution image with NO text or letters: ${prompt}` }]
+      }),
+      signal: controller.signal
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error?.message || `OpenRouter Image HTTP ${res.status}`);
+
+    const msg = data?.choices?.[0]?.message || {};
+    let imgUrlOrData = msg.images?.[0]?.image_url?.url || msg.images?.[0]?.url || '';
+    if (!imgUrlOrData && Array.isArray(msg.content)) {
+      const imgPart = msg.content.find(c => c?.type === 'image_url' && c?.image_url?.url);
+      if (imgPart) imgUrlOrData = imgPart.image_url.url;
+    }
+    if (!imgUrlOrData && typeof msg.content === 'string') {
+      const m = msg.content.match(/data:image\/[a-zA-Z0-9+.-]+;base64,[A-Za-z0-9+/=]+/);
+      if (m) imgUrlOrData = m[0];
+    }
+    if (!imgUrlOrData) throw new Error('OpenRouter não retornou imagem na resposta');
+
+    let buf;
+    if (imgUrlOrData.startsWith('data:image')) {
+      const b64 = imgUrlOrData.split(',')[1];
+      buf = Buffer.from(b64, 'base64');
+    } else if (imgUrlOrData.startsWith('http')) {
+      buf = await downloadBufferWithTimeout(imgUrlOrData, 15000);
+    }
+    if (!buf || buf.length < 5000) throw new Error('Imagem OpenRouter inválida');
+    await sharp(buf).jpeg({ quality: 91 }).toFile(destPath);
+    return { type: 'image', path: destPath, source: 'openrouter-llm-image' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Geração Nativa de Imagem via Google Gemini Multimodal (gemini-2.5-flash-image — funciona com chave Gemini padrão AIza...).
+ */
+async function fetchGeminiNativeImage(query, destPath, apiKey, artContext = {}) {
+  const prompt = buildArtDirectorPrompt(query, artContext);
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: `Generate a photorealistic image with zero text: ${prompt}` }] }],
+        generationConfig: { responseModalities: ['IMAGE'] }
+      }),
+      signal: controller.signal
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error?.message || `Gemini Image HTTP ${res.status}`);
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    const imgPart = parts.find(p => p?.inlineData?.data || p?.inline_data?.data);
+    const b64 = imgPart?.inlineData?.data || imgPart?.inline_data?.data;
+    if (!b64) throw new Error('Gemini Native Image não retornou base64');
+    await sharp(Buffer.from(b64, 'base64')).jpeg({ quality: 91 }).toFile(destPath);
+    return { type: 'image', path: destPath, source: 'gemini-llm-image' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchGoogleImagen(query, destPath, apiKey, artContext = {}) {
+  const dims = resolveAiFormatDimensions(artContext.primaryFormat);
   const url = `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key=${encodeURIComponent(apiKey)}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 25000);
@@ -561,8 +689,8 @@ async function fetchGoogleImagen(query, destPath, apiKey) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        instances: [{ prompt: buildEditorialImagePrompt(query) }],
-        parameters: { sampleCount: 1, aspectRatio: '1:1' }
+        instances: [{ prompt: buildArtDirectorPrompt(query, artContext) }],
+        parameters: { sampleCount: 1, aspectRatio: dims.aspect }
       }),
       signal: controller.signal
     });
@@ -577,7 +705,8 @@ async function fetchGoogleImagen(query, destPath, apiKey) {
   }
 }
 
-async function fetchOpenAiImage(query, destPath, apiKey) {
+async function fetchOpenAiImage(query, destPath, apiKey, artContext = {}) {
+  const dims = resolveAiFormatDimensions(artContext.primaryFormat);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30000);
   try {
@@ -586,9 +715,9 @@ async function fetchOpenAiImage(query, destPath, apiKey) {
       headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: 'dall-e-3',
-        prompt: buildEditorialImagePrompt(query),
+        prompt: buildArtDirectorPrompt(query, artContext),
         n: 1,
-        size: '1024x1024',
+        size: dims.openaiSize,
         response_format: 'b64_json'
       }),
       signal: controller.signal
@@ -604,11 +733,12 @@ async function fetchOpenAiImage(query, destPath, apiKey) {
   }
 }
 
-async function fetchPollinationsImage(query, destPath, seed = 101, model = 'flux') {
-  const prompt = buildEditorialImagePrompt(query);
-  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=1280&height=1280&seed=${seed}&nologo=true&model=${encodeURIComponent(model)}`;
+async function fetchPollinationsImage(query, destPath, seed = 101, model = 'flux', artContext = {}) {
+  const dims = resolveAiFormatDimensions(artContext.primaryFormat);
+  const prompt = buildArtDirectorPrompt(query, artContext);
+  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=${dims.width}&height=${dims.height}&seed=${seed}&nologo=true&model=${encodeURIComponent(model)}`;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 18000);
+  const timer = setTimeout(() => controller.abort(), 20000);
   try {
     const res = await fetch(url, { signal: controller.signal });
     if (!res.ok) throw new Error(`Pollinations (${model}) HTTP ${res.status}`);
@@ -624,6 +754,7 @@ async function fetchPollinationsImage(query, destPath, seed = 101, model = 'flux
 function resolveInheritedImageKeys() {
   const s = loadSettings();
   const llm = s.llm || {};
+  const jev = s.jev || {};
   const tts = s.tts || {};
 
   const nvidiaKey = (llm.apiKey && (llm.provider === 'nvidia' || llm.apiKey.startsWith('nvapi-')))
@@ -634,47 +765,61 @@ function resolveInheritedImageKeys() {
     ? llm.apiKey.trim()
     : (process.env.GEMINI_API_KEY || '').trim();
 
+  const openrouterKey = (llm.apiKey && (llm.provider === 'openrouter' || llm.apiKey.startsWith('sk-or-')))
+    ? llm.apiKey.trim()
+    : ((jev.apiKey && jev.apiKey.startsWith('sk-or-')) ? jev.apiKey.trim() : (process.env.OPENROUTER_API_KEY || '').trim());
+
   const openaiKey = tts.openaiApiKey
     || ((llm.apiKey && (llm.provider === 'openai' || (llm.apiKey.startsWith('sk-') && !llm.apiKey.startsWith('sk-or-') && !llm.apiKey.startsWith('sk-ant-')))) ? llm.apiKey.trim() : '')
     || (process.env.OPENAI_API_KEY || '').trim();
 
-  return { nvidiaKey, geminiKey, openaiKey };
+  return { nvidiaKey, geminiKey, openrouterKey, openaiKey };
 }
 
 /**
- * Executa a cascata de geração de imagem IA conforme o motor escolhido (com fallback automático).
+ * Executa a cascata de geração de imagem IA conforme o motor escolhido (com Direção de Arte e proporção nativa).
  */
-async function generateAiSceneImageWithCascade(query, destPath, seed = 101, preferredProvider = 'auto') {
+async function generateAiSceneImageWithCascade(query, destPath, seed = 101, preferredProvider = 'auto', artContext = {}) {
   const keys = resolveInheritedImageKeys();
   const pref = (preferredProvider || 'auto').toLowerCase();
   if (pref === 'none') return null;
 
   const attempts = [];
   if (pref === 'nvidia-flux') {
-    if (keys.nvidiaKey) attempts.push(() => fetchNvidiaFluxImage(query, destPath, keys.nvidiaKey, 'flux.1-dev', seed));
-    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'flux'));
+    if (keys.nvidiaKey) attempts.push(() => fetchNvidiaFluxImage(query, destPath, keys.nvidiaKey, 'flux.1-dev', seed, artContext));
+    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'flux', artContext));
   } else if (pref === 'nvidia-schnell') {
-    if (keys.nvidiaKey) attempts.push(() => fetchNvidiaFluxImage(query, destPath, keys.nvidiaKey, 'flux.1-schnell', seed));
-    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'turbo'));
-  } else if (pref === 'google-imagen') {
-    if (keys.geminiKey) attempts.push(() => fetchGoogleImagen(query, destPath, keys.geminiKey));
-    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'flux'));
+    if (keys.nvidiaKey) attempts.push(() => fetchNvidiaFluxImage(query, destPath, keys.nvidiaKey, 'flux.1-schnell', seed, artContext));
+    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'turbo', artContext));
+  } else if (pref === 'openrouter-image') {
+    if (keys.openrouterKey) attempts.push(() => fetchOpenRouterImage(query, destPath, keys.openrouterKey, artContext));
+    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'flux', artContext));
+  } else if (pref === 'gemini-image' || pref === 'google-imagen') {
+    if (keys.geminiKey) {
+      attempts.push(() => fetchGeminiNativeImage(query, destPath, keys.geminiKey, artContext));
+      attempts.push(() => fetchGoogleImagen(query, destPath, keys.geminiKey, artContext));
+    }
+    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'flux', artContext));
   } else if (pref === 'openai-image') {
-    if (keys.openaiKey) attempts.push(() => fetchOpenAiImage(query, destPath, keys.openaiKey));
-    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'flux'));
+    if (keys.openaiKey) attempts.push(() => fetchOpenAiImage(query, destPath, keys.openaiKey, artContext));
+    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'flux', artContext));
   } else if (pref === 'pollinations-turbo') {
-    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'turbo'));
-    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'flux'));
+    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'turbo', artContext));
+    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'flux', artContext));
   } else if (pref === 'pollinations-flux') {
-    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'flux'));
-    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'turbo'));
+    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'flux', artContext));
+    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'turbo', artContext));
   } else {
-    // 'auto' — cascata inteligente: usa GPUs dedicadas da chave ativa -> Pollinations Flux -> Pollinations Turbo
-    if (keys.nvidiaKey) attempts.push(() => fetchNvidiaFluxImage(query, destPath, keys.nvidiaKey, 'flux.1-dev', seed));
-    if (keys.geminiKey) attempts.push(() => fetchGoogleImagen(query, destPath, keys.geminiKey));
-    if (keys.openaiKey) attempts.push(() => fetchOpenAiImage(query, destPath, keys.openaiKey));
-    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'flux'));
-    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'turbo'));
+    // 'auto' — cascata inteligente: GPUs dedicadas/LLM Multimodal da chave ativa -> Pollinations Flux -> Turbo
+    if (keys.nvidiaKey) attempts.push(() => fetchNvidiaFluxImage(query, destPath, keys.nvidiaKey, 'flux.1-dev', seed, artContext));
+    if (keys.geminiKey) {
+      attempts.push(() => fetchGeminiNativeImage(query, destPath, keys.geminiKey, artContext));
+      attempts.push(() => fetchGoogleImagen(query, destPath, keys.geminiKey, artContext));
+    }
+    if (keys.openrouterKey) attempts.push(() => fetchOpenRouterImage(query, destPath, keys.openrouterKey, artContext));
+    if (keys.openaiKey) attempts.push(() => fetchOpenAiImage(query, destPath, keys.openaiKey, artContext));
+    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'flux', artContext));
+    attempts.push(() => fetchPollinationsImage(query, destPath, seed, 'turbo', artContext));
   }
 
   let lastErr = null;
@@ -742,10 +887,15 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
     pexelsApiKey = savedMedia.pexelsApiKey || process.env.PEXELS_API_KEY,
     unsplashAccessKey = savedMedia.unsplashAccessKey || process.env.UNSPLASH_ACCESS_KEY,
     mediaStrategy = 'smart', // 'smart' | 'photo-ai-25d' | 'ai-only' | 'video-first'
+    primaryFormat = '9:16',
+    colorGrade = 'auto',
+    captionStyle = 'hormozi-bold',
+    projectSeed = 4200,
     preferFastTiny = false,
     enableVisionCuration = false,
     wantSecondaryClip = false
   } = options;
+  const artContext = { primaryFormat, colorGrade, captionStyle, brandColors };
 
   const idx = scene.id || 1;
   const imgDest = path.join(workDir, `scene_${idx}_visual.jpg`);
@@ -819,7 +969,8 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
     }
   }
 
-  // NÍVEL 2: Stock Fotos HD Editoriais + Animação 2.5D (Unsplash -> Pixabay Photos -> Pexels Photos -> Wikimedia Commons)
+  // NÍVEL 2: Stock Fotos HD Editoriais + Animação 2.5D (Unsplash -> Pixabay Photos -> Pexels Photos)
+  // Nota: Wikimedia entra apenas APÓS a IA Visual para nunca furar a fila da geração sob medida pela LLM!
   if (!skipPhotos) {
     const photoQuery = aiQueryOverride || query;
     const photoOpts = {
@@ -832,16 +983,14 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
     if (unsplashAccessKey) photoProviders.push({ name: 'Unsplash', run: () => fetchUnsplashPhoto(photoQuery, imgDest, unsplashAccessKey, scene, photoOpts) });
     if (pixabayApiKey) photoProviders.push({ name: 'Pixabay Photos', run: () => fetchPixabayPhoto(photoQuery, imgDest, pixabayApiKey, scene, photoOpts) });
     if (pexelsApiKey) photoProviders.push({ name: 'Pexels Photos', run: () => fetchPexelsPhoto(photoQuery, imgDest, pexelsApiKey, scene, photoOpts) });
-    // Wikimedia Commons é 100% grátis sem chave (útil quando não há outras chaves ou como reforço)
-    photoProviders.push({ name: 'Wikimedia', run: () => fetchWikimediaCommonsPhoto(photoQuery, imgDest, scene, photoOpts) });
 
     for (const prov of photoProviders) {
       try {
         const phRes = await prov.run();
         if (phRes.type === 'reject_for_ai') {
           aiQueryOverride = phRes.improvedAiPrompt || photoQuery;
-          console.log(`🎨 [Cascata Visual] Cena ${idx}: Foto ${prov.name} reprovada (★${phRes.visionScore}/10) → gerando cena sob medida com IA Visual!`);
-          break; // Pula direto para IA Visual sob medida
+          console.log(`🎨 [Cascata Visual] Cena ${idx}: Foto ${prov.name} reprovada (★${phRes.visionScore}/10 < 7.5) → gerando cena sob medida com IA Visual!`);
+          break; // Pula direto para IA Visual sob medida dirigida pela LLM
         }
         return phRes;
       } catch (err) {
@@ -850,27 +999,29 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
     }
   }
 
-  // NÍVEL 3: Imagem conceitual via IA Visual + Animação 2.5D (NVIDIA FLUX / Imagen 3 / DALL-E 3 / Pollinations)
+  // NÍVEL 3: Imagem conceitual dirigida pela LLM + Animação 2.5D (NVIDIA FLUX / Gemini Image / OpenRouter Image / DALL-E 3 / Pollinations)
   const aiProvider = savedMedia.aiVisualProvider || (useAiVisuals ? 'auto' : 'none');
   if (useAiVisuals && aiProvider !== 'none' && sceneMode !== 'source_image') {
     try {
-      const seed1 = 1000 + idx * 77 + Math.floor(Math.random() * 500);
+      const seed1 = (Number(projectSeed) || 4200) + idx * 73;
       const aiRes = await generateAiSceneImageWithCascade(
         aiQueryOverride || query,
         imgDest,
         seed1,
-        aiProvider
+        aiProvider,
+        artContext
       );
       if (aiRes) {
-        aiRes.source = aiQueryOverride ? `${aiRes.source} (visão-ia 2.5D)` : `${aiRes.source} (2.5D)`;
-        // Se estratégia for ai-only e cena longa (Multi-Cut), gera 2º ângulo complementar!
+        aiRes.source = aiQueryOverride ? `${aiRes.source} (direção-llm 2.5D)` : `${aiRes.source} (2.5D)`;
+        // Se estratégia for ai-only e cena longa (Multi-Cut), gera 2º ângulo complementar com mesmo seed de campanha!
         if (wantSecondaryClip && mediaStrategy === 'ai-only') {
           try {
             const secAi = await generateAiSceneImageWithCascade(
               `${aiQueryOverride || query}, alternative camera angle wide shot`,
               secImgDest,
-              seed1 + 313,
-              aiProvider
+              seed1 + 19,
+              aiProvider,
+              artContext
             );
             if (secAi) aiRes.secondaryVisual = { type: 'image', path: secImgDest, source: `${secAi.source}-multicut` };
           } catch {}
@@ -878,8 +1029,20 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
       }
       return aiRes;
     } catch (err) {
-      console.warn(`⚠️ [B-Roll] IA Visual falhou na cena ${idx} (${err.message}). Usando fundo cinematográfico da marca.`);
+      console.warn(`⚠️ [B-Roll] IA Visual falhou na cena ${idx} (${err.message}). Tentando fallback Wikimedia / Marca.`);
     }
+  }
+
+  // NÍVEL 3B: Fallback Stock Foto gratuito sem chave (Wikimedia Commons) caso IA Visual esteja desativada ou indisponível
+  if (!skipPhotos) {
+    try {
+      const wmRes = await fetchWikimediaCommonsPhoto(aiQueryOverride || query, imgDest, scene, {
+        enableVisionCuration: false,
+        wantSecondaryClip,
+        secondaryDestPath: secImgDest
+      });
+      if (wmRes && wmRes.type === 'image') return wmRes;
+    } catch {}
   }
 
   // 4. Se existir sourceImagePath (ex: imagem do pacote Social360), reaproveita nas cenas se falhou download externo

@@ -221,7 +221,7 @@ app.get('/api/health', (req, res) => {
   res.json({
     ok: ffmpeg.available,
     service: 'video360-studio',
-    version: '2.5.0',
+    version: '2.5.1',
     ffmpeg,
     remotion,
     capabilities: {
