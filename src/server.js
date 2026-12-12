@@ -48,7 +48,8 @@ const {
   appendBlueprintHistory,
   undoProjectBlueprint,
   redoProjectBlueprint,
-  restoreProjectVersion
+  restoreProjectVersion,
+  recoverStaleJobsOnStartup
 } = require('./engine/jobQueue');
 const { handleMcpJsonRpc } = require('./mcp/handler');
 
@@ -57,9 +58,57 @@ const PORT = Number(process.env.PORT) || 3002;
 const API_KEY = (process.env.VIDEO360_API_KEY || '').trim();
 
 app.set('trust proxy', 1);
+
+// Headers de segurança HTTP
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+});
+
 app.use(cors());
 app.use(express.json({ limit: '15mb' }));
 app.use(express.static(path.join(__dirname, '..', 'public')));
+
+// Rate Limiter leve contra força bruta na rota de login
+const loginAttempts = new Map();
+const loginCleanupTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [ip, rec] of loginAttempts.entries()) {
+    if (now - rec.first > 15 * 60 * 1000) loginAttempts.delete(ip);
+  }
+}, 10 * 60 * 1000);
+if (loginCleanupTimer.unref) loginCleanupTimer.unref();
+
+function loginRateLimiter(req, res, next) {
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  const rec = loginAttempts.get(ip) || { count: 0, first: now };
+  if (now - rec.first > windowMs) {
+    rec.count = 1;
+    rec.first = now;
+  } else {
+    rec.count++;
+  }
+  loginAttempts.set(ip, rec);
+  if (rec.count > 10) {
+    return res.status(429).json({ ok: false, error: 'Muitas tentativas de login. Aguarde 15 minutos.' });
+  }
+  next();
+}
+
+function makeExtFilter(allowedExts, label) {
+  return (req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (!ext || allowedExts.includes(ext)) return cb(null, true);
+    const err = new Error(`Formato "${ext}" não permitido para ${label}. Permitidos: ${allowedExts.join(', ')}`);
+    err.status = 400;
+    cb(err);
+  };
+}
 
 // Diretórios de upload persistentes (dentro do volume /app/data)
 const UPLOADS_DIR = path.join(__dirname, '..', 'data', 'uploads');
@@ -69,7 +118,7 @@ fs.mkdirSync(BRANDKIT_DIR, { recursive: true });
 const uploadMedia = multer({
   storage: multer.diskStorage({
     destination: (req, file, cb) => {
-      const safeId = String(req.params.id || 'common').replace(/[^a-zA-Z0-9_-]/g, '');
+      const safeId = String(req.params.id || 'common').replace(/[^a-zA-Z0-9_-]/g, '') || 'common';
       const dir = path.join(UPLOADS_DIR, 'projects', safeId);
       fs.mkdirSync(dir, { recursive: true });
       cb(null, dir);
@@ -79,6 +128,7 @@ const uploadMedia = multer({
       cb(null, `upload_${Date.now()}_${Math.random().toString(36).slice(2, 7)}${ext}`);
     }
   }),
+  fileFilter: makeExtFilter(['.mp4', '.mov', '.webm', '.mkv', '.m4v', '.jpg', '.jpeg', '.png', '.webp', '.mp3', '.wav', '.m4a', '.ogg', '.aac'], 'mídia de cena/áudio'),
   limits: { fileSize: 120 * 1024 * 1024 } // 120 MB
 });
 
@@ -90,6 +140,7 @@ const uploadLogo = multer({
       cb(null, `brand_logo_${Date.now()}${ext}`);
     }
   }),
+  fileFilter: makeExtFilter(['.png', '.jpg', '.jpeg', '.webp', '.svg'], 'logo da marca'),
   limits: { fileSize: 10 * 1024 * 1024 } // 10 MB
 });
 
@@ -105,8 +156,18 @@ const uploadLongVideo = multer({
       cb(null, `long_${Date.now()}_${Math.random().toString(36).slice(2, 6)}${ext}`);
     }
   }),
+  fileFilter: makeExtFilter(['.mp4', '.mov', '.webm', '.mkv', '.m4v'], 'vídeo'),
   limits: { fileSize: 300 * 1024 * 1024 } // 300 MB para vídeos longos (podcasts/lives)
 });
+
+function matchesHostOrigin(rawUrl, host) {
+  if (!rawUrl || !host) return false;
+  try {
+    return new URL(rawUrl).host.toLowerCase() === String(host).toLowerCase();
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Autenticação de API: combina proteção de sessão do painel (quando ativada) + X-API-Key para chamadas externas.
@@ -119,7 +180,7 @@ function requireApiKeyIfExternal(req, res, next) {
     const origin = req.headers.origin || '';
     const host = req.get('host') || '';
     const referer = req.headers.referer || '';
-    const isSameOriginUi = (origin && origin.includes(host)) || (referer && referer.includes(host));
+    const isSameOriginUi = matchesHostOrigin(origin, host) || matchesHostOrigin(referer, host);
     if (isSameOriginUi || verifySessionCookie(req)) return next();
 
     const headerKey = (req.headers['x-api-key'] || '').trim() ||
@@ -147,7 +208,7 @@ app.get('/api/auth/status', (req, res) => {
   });
 });
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', loginRateLimiter, (req, res) => {
   const { username, password } = req.body || {};
   if (!isAuthActive()) {
     return res.json({ ok: true, authenticated: true, message: 'Proteção por senha ainda não está ativada.' });
@@ -221,7 +282,9 @@ app.get('/api/health', (req, res) => {
   res.json({
     ok: ffmpeg.available,
     service: 'video360-studio',
-    version: '2.5.1',
+    version: '2.5.2',
+    uptimeSec: Math.round(process.uptime()),
+    memoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
     ffmpeg,
     remotion,
     capabilities: {
@@ -1132,7 +1195,7 @@ setInterval(() => {
 }, 24 * 60 * 60 * 1000).unref();
 
 // Stream SSE de progresso de renderização em tempo real (com X-Accel-Buffering: no para Nginx Proxy Manager)
-app.get('/api/projects/:id/events', (req, res) => {
+app.get('/api/projects/:id/events', requireApiKeyIfExternal, (req, res) => {
   const projectId = req.params.id;
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
@@ -1213,7 +1276,20 @@ app.get('/api/projects/:id/download-all.zip', requireApiKeyIfExternal, (req, res
 app.get('/api/projects/:id/files/:filename', (req, res) => {
   const safeId = String(req.params.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
   const safeFile = path.basename(String(req.params.filename || ''));
-  const filePath = path.join(OUTPUT_DIR, safeId, safeFile);
+  if (!safeId || !safeFile) {
+    return res.status(400).json({ error: 'Parâmetros inválidos.' });
+  }
+  const resolvedOut = path.resolve(OUTPUT_DIR);
+  const filePath = path.resolve(resolvedOut, safeId, safeFile);
+  if (!filePath.startsWith(resolvedOut + path.sep)) {
+    return res.status(403).json({ error: 'Acesso negado.' });
+  }
+
+  const ext = path.extname(safeFile).toLowerCase();
+  const allowedMediaExts = new Set(['.mp4', '.mov', '.webm', '.jpg', '.jpeg', '.png', '.webp', '.gif', '.mp3', '.wav', '.zip']);
+  if (!allowedMediaExts.has(ext)) {
+    return res.status(403).json({ error: 'Tipo de arquivo não permitido.' });
+  }
 
   if (!fs.existsSync(filePath)) {
     return res.status(404).json({ error: 'Arquivo não encontrado.' });
@@ -1223,14 +1299,19 @@ app.get('/api/projects/:id/files/:filename', (req, res) => {
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('Expires', '0');
 
-  const ext = path.extname(safeFile).toLowerCase();
   if (ext === '.mp4') {
     const stat = fs.statSync(filePath);
     const range = req.headers.range;
     if (range) {
-      const [startStr, endStr] = range.replace(/bytes=/, '').split('-');
-      const start = parseInt(startStr, 10);
-      const end = endStr ? parseInt(endStr, 10) : stat.size - 1;
+      const m = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
+      if (!m) {
+        return res.status(416).setHeader('Content-Range', `bytes */${stat.size}`).end();
+      }
+      const start = m[1] ? parseInt(m[1], 10) : 0;
+      const end = m[2] ? Math.min(parseInt(m[2], 10), stat.size - 1) : stat.size - 1;
+      if (Number.isNaN(start) || Number.isNaN(end) || start < 0 || start > end || start >= stat.size) {
+        return res.status(416).setHeader('Content-Range', `bytes */${stat.size}`).end();
+      }
       res.writeHead(206, {
         'Content-Range': `bytes ${start}-${end}/${stat.size}`,
         'Accept-Ranges': 'bytes',
@@ -1242,6 +1323,7 @@ app.get('/api/projects/:id/files/:filename', (req, res) => {
     }
     res.writeHead(200, {
       'Content-Length': stat.size,
+      'Accept-Ranges': 'bytes',
       'Content-Type': 'video/mp4',
       'Cache-Control': 'no-store, no-cache, must-revalidate'
     });
@@ -1264,6 +1346,31 @@ app.post('/mcp', requireApiKeyIfExternal, async (req, res) => {
   const response = await handleMcpJsonRpc(req.body || {});
   res.json(response);
 });
+
+// Middleware Global de Erros (Multer, JSON malformado e exceções não tratadas -> JSON limpo)
+app.use((err, req, res, next) => {
+  if (err && err.code === 'LIMIT_FILE_SIZE') {
+    return res.status(413).json({ ok: false, error: 'Arquivo enviado excede o tamanho máximo permitido.' });
+  }
+  if (err && err.type === 'entity.parse.failed') {
+    return res.status(400).json({ ok: false, error: 'JSON inválido no corpo da requisição.' });
+  }
+  console.error('[VIDEO360 GLOBAL ERROR]:', err?.message || err);
+  if (!res.headersSent) {
+    res.status(err?.status || 500).json({ ok: false, error: err?.message || 'Erro interno no servidor.' });
+  }
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[VIDEO360 UNHANDLED REJECTION]:', reason?.message || reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[VIDEO360 UNCAUGHT EXCEPTION]:', err?.stack || err?.message || err);
+});
+
+// Recupera projetos presos em "rendering"/"queued" de reinicializações anteriores
+recoverStaleJobsOnStartup();
 
 app.listen(PORT, () => {
   const ff = checkFfmpegAvailable();

@@ -35,7 +35,42 @@ function loadProjects() {
 function saveProjects(projects) {
   const tmpPath = `${STORE_PATH}.tmp.${Date.now()}.${Math.random().toString(16).slice(2)}`;
   fs.writeFileSync(tmpPath, JSON.stringify(projects, null, 2), 'utf8');
-  fs.renameSync(tmpPath, STORE_PATH);
+  try {
+    fs.renameSync(tmpPath, STORE_PATH);
+  } catch {
+    try {
+      fs.copyFileSync(tmpPath, STORE_PATH);
+      fs.unlinkSync(tmpPath);
+    } catch {
+      fs.writeFileSync(STORE_PATH, JSON.stringify(projects, null, 2), 'utf8');
+      try { fs.unlinkSync(tmpPath); } catch {}
+    }
+  }
+}
+
+/**
+ * Marca projetos presos em 'rendering' ou 'queued' após reinicialização do container.
+ */
+function recoverStaleJobsOnStartup() {
+  try {
+    const projects = loadProjects();
+    let recovered = 0;
+    for (const p of projects) {
+      if (p.status === 'rendering' || p.status === 'queued') {
+        p.status = 'error';
+        p.error = 'Render interrompido por reinicialização do servidor. Clique em Renderizar novamente.';
+        p.progress = { percent: 0, stage: 'error', message: p.error };
+        p.updatedAt = new Date().toISOString();
+        recovered++;
+      }
+    }
+    if (recovered > 0) {
+      saveProjects(projects);
+      console.log(`♻️ [JobQueue] ${recovered} projeto(s) órfão(s) recuperado(s) após reinicialização.`);
+    }
+  } catch (err) {
+    console.warn('[JobQueue] Falha ao verificar jobs órfãos:', err.message);
+  }
 }
 
 function cloneJson(obj) {
@@ -198,13 +233,20 @@ function restoreProjectVersion(projectId, targetIndex) {
 }
 
 function deleteProject(id) {
+  const safeId = String(id || '').replace(/[^a-zA-Z0-9_-]/g, '');
   const projects = loadProjects();
   const filtered = projects.filter(p => p.id !== id);
   if (filtered.length === projects.length) return false;
   saveProjects(filtered);
-  const projDir = path.join(OUTPUT_DIR, id);
-  if (fs.existsSync(projDir)) {
-    try { fs.rmSync(projDir, { recursive: true, force: true }); } catch {}
+  if (safeId) {
+    const projDir = path.join(OUTPUT_DIR, safeId);
+    if (fs.existsSync(projDir)) {
+      try { fs.rmSync(projDir, { recursive: true, force: true }); } catch {}
+    }
+    const uploadDir = path.join(DATA_DIR, 'uploads', 'projects', safeId);
+    if (fs.existsSync(uploadDir)) {
+      try { fs.rmSync(uploadDir, { recursive: true, force: true }); } catch {}
+    }
   }
   return true;
 }
@@ -219,7 +261,7 @@ function emitProjectEvent(projectId, eventName, payload) {
 async function downloadSourceImageIfNeeded(sourceImageUrl, projDir) {
   if (!sourceImageUrl || !sourceImageUrl.startsWith('http')) return null;
   try {
-    const res = await fetch(sourceImageUrl);
+    const res = await fetch(sourceImageUrl, { signal: AbortSignal.timeout(15000) });
     if (!res.ok) return null;
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.length < 1500) return null;
@@ -256,6 +298,7 @@ async function notifyCompletionWebhook(project) {
 
     await fetch(project.webhookUrl, {
       method: 'POST',
+      signal: AbortSignal.timeout(30000),
       headers,
       body: JSON.stringify({
         event: 'video.rendered',
@@ -786,5 +829,6 @@ module.exports = {
   appendBlueprintHistory,
   undoProjectBlueprint,
   redoProjectBlueprint,
-  restoreProjectVersion
+  restoreProjectVersion,
+  recoverStaleJobsOnStartup
 };

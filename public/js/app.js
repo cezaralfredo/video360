@@ -102,6 +102,10 @@
   async function loadProjects() {
     try {
       const res = await fetch('/api/projects');
+      if (res.status === 401) {
+        $('auth-gate-overlay')?.classList.remove('hidden');
+        return;
+      }
       const data = await res.json();
       state.projects = data.projects || [];
       renderProjectsList();

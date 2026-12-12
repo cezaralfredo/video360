@@ -27,4 +27,7 @@ EXPOSE 3002
 ENV PORT=3002
 ENV NODE_ENV=production
 
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:3002/api/health || exit 1
+
 CMD ["node", "src/server.js"]
