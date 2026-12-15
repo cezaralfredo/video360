@@ -77,11 +77,20 @@ async function callVisionCriticJson({ imgBase64, prompt, timeoutMs = 28000 }) {
         ? (cleanBase.endsWith('/chat/completions') ? cleanBase : `${cleanBase}/chat/completions`)
         : (endpoints[provider] || endpoints.openai);
 
+      let visionModel = model || 'gpt-4o-mini';
+      if (provider === 'opencode') {
+        visionModel = (model || 'big-pickle').replace(/^opencode\//i, '');
+      } else if (provider === 'nvidia') {
+        // Garante modelo multimodal (Vision-Language) ativo na NVIDIA NIM mesmo se a LLM de texto for Nemotron Lightning / Qwen
+        const hasVisionInName = /(-vl\b|vision|omni|gemma-3)/i.test(String(model || ''));
+        visionModel = hasVisionInName ? model : 'nvidia/nemotron-3.5-super-vl-120b-a12b';
+      }
+
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: provider === 'opencode' ? (model || 'big-pickle').replace(/^opencode\//i, '') : (model || 'gpt-4o-mini'),
+          model: visionModel,
           temperature: 0.25,
           messages: [{
             role: 'user',

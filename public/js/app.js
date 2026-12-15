@@ -1,32 +1,79 @@
+import { $, escapeHtml, showToast, debounce, playVoicePreview, stopVoicePreview } from './modules/uiHelpers.js';
+import { renderLiveStoryboardStage } from './modules/livePreview.js';
+import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.js';
+
 (() => {
   const state = {
     projects: [],
     activeProject: null,
     activeOutputFormat: null,
+    stageMode: 'live', // 'live' | 'mp4'
+    previewSceneIndex: 0,
     eventSource: null,
     pollTimer: null,
     social360Clients: [],
     selectedBrandColors: null,
-    authActive: false
+    configOptions: null,
+    authActive: false,
+    isDirty: false
   };
 
   function stopProgressWatchers() {
-    if (state.eventSource) { state.eventSource.close(); state.eventSource = null; }
-    if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
+    if (state.eventSource) {
+      state.eventSource.close();
+      state.eventSource = null;
+    }
+    if (state.pollTimer) {
+      clearInterval(state.pollTimer);
+      state.pollTimer = null;
+    }
   }
 
-  const $ = (id) => document.getElementById(id);
-
-  function showToast(msg, type = 'info') {
-    const el = document.createElement('div');
-    el.className = `toast ${type}`;
-    el.textContent = msg;
-    $('toast-container').appendChild(el);
-    setTimeout(() => el.remove(), 4200);
+  function setSaveStatusPill(text, isDirty = false) {
+    state.isDirty = isDirty;
+    const el = $('studio-save-status');
+    if (!el) return;
+    if (!text) {
+      el.classList.add('hidden');
+      return;
+    }
+    el.textContent = text;
+    el.classList.toggle('dirty', isDirty);
+    el.classList.remove('hidden');
   }
 
-  function escapeHtml(s) {
-    return String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+  function markStudioDirty() {
+    setSaveStatusPill('● Não salvo', true);
+    if (state.stageMode === 'live' && state.activeProject) {
+      const liveBp = collectStudioBlueprintEdits();
+      renderLiveStoryboardStage({
+        project: state.activeProject,
+        blueprint: liveBp,
+        sceneIndex: state.previewSceneIndex,
+        formatId: $('live-preview-format')?.value || liveBp.formats?.[0] || '9:16',
+        configOptions: state.configOptions,
+        onSelectScene: (idx) => {
+          state.previewSceneIndex = idx;
+          refreshStageArea(liveBp);
+        }
+      });
+    }
+  }
+
+  const debouncedAutoSave = debounce(async () => {
+    if (!state.activeProject || !state.isDirty) return;
+    try {
+      await syncStudioEditsToServer({ silent: true, rerender: false });
+    } catch {
+      // mantém estado dirty visível caso falhe rede
+    }
+  }, 700);
+
+  async function flushPendingEditsBeforeAction() {
+    debouncedAutoSave.cancel();
+    if (state.activeProject && state.isDirty) {
+      await syncStudioEditsToServer({ silent: true, rerender: false });
+    }
   }
 
   async function checkAuthStatus() {
@@ -34,8 +81,7 @@
       const res = await fetch('/api/auth/status');
       const data = await res.json();
       state.authActive = Boolean(data.authActive);
-      const logoutBtn = $('btn-logout');
-      if (logoutBtn) logoutBtn.classList.toggle('hidden', !state.authActive);
+      $('btn-logout')?.classList.toggle('hidden', !state.authActive);
       if (data.authActive && !data.authenticated) {
         $('auth-gate-overlay').classList.remove('hidden');
         return false;
@@ -45,6 +91,64 @@
     } catch {
       return true;
     }
+  }
+
+  async function loadConfigOptions() {
+    try {
+      const res = await fetch('/api/config/options');
+      const data = await res.json();
+      if (data.ok) {
+        state.configOptions = data;
+        renderBriefingPresets(data.briefingPresets || []);
+      }
+    } catch {}
+  }
+
+  function renderBriefingPresets(presets = []) {
+    const wrap = $('brief-presets-list');
+    if (!wrap || presets.length === 0) return;
+    wrap.innerHTML = presets.map((p, idx) =>
+      `<button type="button" class="preset-chip" data-preset-idx="${idx}">${escapeHtml(p.name)}</button>`
+    ).join('');
+
+    wrap.querySelectorAll('.preset-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const p = presets[Number(btn.getAttribute('data-preset-idx'))];
+        if (!p) return;
+        wrap.querySelectorAll('.preset-chip').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+
+        if ($('in-caption-style')) $('in-caption-style').value = p.captionStyle || 'hormozi-bold';
+        if ($('in-color-grade')) $('in-color-grade').value = p.colorGrade || 'auto';
+        if ($('in-transition')) $('in-transition').value = p.transition || 'smoothleft';
+        if ($('in-music-mood')) $('in-music-mood').value = p.musicMood || 'corporate-modern';
+        if ($('in-caption-mode')) $('in-caption-mode').value = p.captionMode || 'karaoke';
+        if ($('in-media-strategy')) $('in-media-strategy').value = p.mediaStrategy || 'smart';
+        if ($('in-voice') && p.voice) $('in-voice').value = p.voice;
+        if ($('in-voice-speed') && p.speed) {
+          $('in-voice-speed').value = String(p.speed);
+          if ($('in-voice-speed-val')) $('in-voice-speed-val').textContent = `${Number(p.speed).toFixed(2)}×`;
+        }
+        if ($('in-target-duration') && p.targetDurationSec) {
+          $('in-target-duration').value = String(p.targetDurationSec);
+          const sel = $('in-target-duration-preset');
+          if (sel) {
+            const hasOpt = Array.from(sel.options).some(o => o.value === String(p.targetDurationSec));
+            sel.value = hasOpt ? String(p.targetDurationSec) : 'custom';
+          }
+        }
+        if (Array.isArray(p.formats)) {
+          document.querySelectorAll('input[name="formats"]').forEach(cb => {
+            cb.checked = p.formats.includes(cb.value);
+          });
+        }
+        const instrEl = $('in-instruction');
+        if (instrEl && !instrEl.value.trim() && p.instructionTemplate) {
+          instrEl.value = p.instructionTemplate;
+        }
+        showToast(`✨ Template "${p.name}" aplicado!`, 'info');
+      });
+    });
   }
 
   async function loadSocial360Clients(showFeedback = false) {
@@ -77,6 +181,10 @@
         if (bk.handle) $('in-brand-handle').value = bk.handle;
         state.selectedBrandColors = [bk.primaryColor || '#0052FF', '#0A0E17', bk.accentColor || '#00D2FF'];
       }
+      const edgeVoice = data.settings?.tts?.edgeVoice;
+      if (edgeVoice && $('in-voice')) {
+        $('in-voice').value = edgeVoice;
+      }
     } catch {}
   }
 
@@ -88,10 +196,10 @@
       if (data.ok) {
         const llmLabel = data.capabilities.directorLlmActive
           ? `Diretor IA: ${data.capabilities.directorLlm}`
-          : 'Diretor: Nativo (Configure LLM em ⚙️)';
+          : 'Diretor: Nativo Inteligente';
         const jevBadge = data.capabilities.jevActive ? ' · ⚡ Jev' : '';
         const remBadge = data.capabilities.remotionPro ? ' · ✨ Remotion Pro' : '';
-        pill.textContent = `● Motor Online · ${llmLabel}${jevBadge}${remBadge}`;
+        pill.textContent = `● v${data.version} · ${llmLabel}${jevBadge}${remBadge}`;
       } else {
         pill.textContent = '● FFmpeg indisponível';
         pill.style.color = '#f87171';
@@ -136,19 +244,18 @@
     }).join('');
 
     list.querySelectorAll('.project-item').forEach(el => {
-      el.addEventListener('click', () => openProject(el.getAttribute('data-id')));
+      el.addEventListener('click', async () => {
+        try { await flushPendingEditsBeforeAction(); } catch {}
+        openProject(el.getAttribute('data-id'));
+      });
     });
   }
 
   function setSidebarNavActive(tab) {
-    const navCreate = $('nav-create');
-    const navAutoclip = $('nav-autoclip');
-    const navTalkingHead = $('nav-talkinghead');
-    const navSettings = $('btn-open-settings');
-    if (navCreate) navCreate.classList.toggle('active', tab === 'create');
-    if (navAutoclip) navAutoclip.classList.toggle('active', tab === 'autoclip');
-    if (navTalkingHead) navTalkingHead.classList.toggle('active', tab === 'talkinghead');
-    if (navSettings) navSettings.classList.toggle('active', tab === 'settings');
+    $('nav-create')?.classList.toggle('active', tab === 'create');
+    $('nav-autoclip')?.classList.toggle('active', tab === 'autoclip');
+    $('nav-talkinghead')?.classList.toggle('active', tab === 'talkinghead');
+    $('btn-open-settings')?.classList.toggle('active', tab === 'settings');
   }
 
   function updateLlmProviderHints() {
@@ -160,12 +267,12 @@
 
     const hints = {
       opencode: {
-        model: 'Ex: big-pickle, deepseek-v4.1-flash-free, claude-sonnet-4-6, gemini-3.5-flash',
-        key: 'API Key OpenCode Zen (ou deixe vazio para modelos free como big-pickle)',
+        model: 'Ex: big-pickle, deepseek-v4.1-flash-free, claude-sonnet-4-6',
+        key: 'API Key OpenCode Zen (ou deixe vazio para modelos free)',
         base: 'Padrão: https://opencode.ai/zen/v1'
       },
       nvidia: {
-        model: 'Ex: meta/llama-3.3-70b-instruct, deepseek-ai/deepseek-r1, qwen/qwen2.5-72b-instruct',
+        model: 'Ex: nvidia/nemotron-3.5-lightning-30b-a3b, qwen/qwen4-35b-a3b, nvidia/nemotron-3.5-super-vl-120b-a12b',
         key: 'Cole sua NVIDIA NIM API Key (nvapi-...)',
         base: 'Padrão: https://integrate.api.nvidia.com/v1'
       },
@@ -206,48 +313,28 @@
       }
     };
     const h = hints[p] || {
-      model: 'Ex: big-pickle, gemini-2.0-flash, gpt-4o-mini...',
+      model: 'Ex: gemini-2.0-flash, gpt-4o-mini...',
       key: 'Cole sua API Key (AIza..., sk-..., sk-or-..., gsk_...)',
-      base: 'Ex: https://opencode.ai/zen/v1 ou http://host.docker.internal:11434'
+      base: 'Ex: http://host.docker.internal:11434'
     };
     modelInput.placeholder = h.model;
     keyInput.placeholder = h.key;
     baseInput.placeholder = h.base;
   }
 
-  function showCreateView() {
-    if (state.eventSource) { state.eventSource.close(); state.eventSource = null; }
-    state.activeProject = null;
-    $('view-create').classList.remove('hidden');
-    $('view-autoclip').classList.add('hidden');
-    if ($('view-talkinghead')) $('view-talkinghead').classList.add('hidden');
-    $('view-studio').classList.add('hidden');
-    $('view-settings').classList.add('hidden');
-    setSidebarNavActive('create');
-    renderProjectsList();
-  }
+  async function switchMainView(target) {
+    try { await flushPendingEditsBeforeAction(); } catch {}
+    stopProgressWatchers();
+    stopVoicePreview();
+    if (target !== 'studio') state.activeProject = null;
 
-  function showAutoClipView() {
-    if (state.eventSource) { state.eventSource.close(); state.eventSource = null; }
-    state.activeProject = null;
-    $('view-create').classList.add('hidden');
-    $('view-autoclip').classList.remove('hidden');
-    if ($('view-talkinghead')) $('view-talkinghead').classList.add('hidden');
-    $('view-studio').classList.add('hidden');
-    $('view-settings').classList.add('hidden');
-    setSidebarNavActive('autoclip');
-    renderProjectsList();
-  }
+    $('view-create').classList.toggle('hidden', target !== 'create');
+    $('view-autoclip').classList.toggle('hidden', target !== 'autoclip');
+    $('view-talkinghead')?.classList.toggle('hidden', target !== 'talkinghead');
+    $('view-studio').classList.toggle('hidden', target !== 'studio');
+    $('view-settings').classList.toggle('hidden', target !== 'settings');
 
-  function showTalkingHeadView() {
-    if (state.eventSource) { state.eventSource.close(); state.eventSource = null; }
-    state.activeProject = null;
-    $('view-create').classList.add('hidden');
-    $('view-autoclip').classList.add('hidden');
-    if ($('view-talkinghead')) $('view-talkinghead').classList.remove('hidden');
-    $('view-studio').classList.add('hidden');
-    $('view-settings').classList.add('hidden');
-    setSidebarNavActive('talkinghead');
+    setSidebarNavActive(target);
     renderProjectsList();
   }
 
@@ -270,13 +357,7 @@
   }
 
   async function showSettingsView() {
-    if (state.eventSource) { state.eventSource.close(); state.eventSource = null; }
-    $('view-create').classList.add('hidden');
-    $('view-autoclip').classList.add('hidden');
-    if ($('view-talkinghead')) $('view-talkinghead').classList.add('hidden');
-    $('view-studio').classList.add('hidden');
-    $('view-settings').classList.remove('hidden');
-    setSidebarNavActive('settings');
+    await switchMainView('settings');
     $('cfg-mcp-endpoint-url').textContent = `${window.location.origin}/mcp`;
     loadStorageSummary();
 
@@ -314,12 +395,12 @@
         $('cfg-social360-url').value = s.integration?.social360Url || 'https://social360.anauedesign.com.br';
         $('cfg-api-key').value = s.integration?.apiKey || '';
 
-        // Brand Kit
         $('cfg-bk-name').value = s.brandKit?.name || 'Anauê Design';
         $('cfg-bk-handle').value = s.brandKit?.handle || '@anauedesign';
         $('cfg-bk-primary').value = s.brandKit?.primaryColor || '#0052FF';
         $('cfg-bk-accent').value = s.brandKit?.accentColor || '#00D2FF';
         $('cfg-bk-logo-pos').value = s.brandKit?.logoPosition || 'top-left';
+
         const img = $('bk-logo-preview');
         const empty = $('bk-logo-empty');
         const rmBtn = $('btn-remove-bk-logo');
@@ -334,7 +415,6 @@
           rmBtn.classList.add('hidden');
         }
 
-        // Segurança & Auth
         $('cfg-auth-enabled').checked = Boolean(s.auth?.enabled);
         $('cfg-auth-user').value = s.auth?.username || 'admin';
         $('cfg-auth-pass').value = '';
@@ -346,19 +426,32 @@
 
   async function openProject(id) {
     try {
+      stopProgressWatchers();
+      stopVoicePreview();
       const res = await fetch(`/api/projects/${encodeURIComponent(id)}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Projeto não encontrado.');
+
       state.activeProject = data.project;
+      state.previewSceneIndex = 0;
+      state.isDirty = false;
+      const hasOutputs = Array.isArray(data.project.outputs) && data.project.outputs.length > 0;
+      state.stageMode = hasOutputs ? 'mp4' : 'live';
+
+      const primaryFmt = data.project.blueprint?.formats?.[0] || '9:16';
+      if ($('live-preview-format')) $('live-preview-format').value = primaryFmt;
+
       $('view-create').classList.add('hidden');
       $('view-autoclip').classList.add('hidden');
-      if ($('view-talkinghead')) $('view-talkinghead').classList.add('hidden');
+      $('view-talkinghead')?.classList.add('hidden');
       $('view-settings').classList.add('hidden');
       $('view-studio').classList.remove('hidden');
+
       setSidebarNavActive('project');
       renderStudio();
       renderProjectsList();
       window.scrollTo({ top: 0, behavior: 'smooth' });
+
       if (state.activeProject.status === 'queued' || state.activeProject.status === 'rendering') {
         subscribeToProjectEvents(state.activeProject.id);
       }
@@ -367,31 +460,79 @@
     }
   }
 
+  function updateHeaderAndHistoryPills(p) {
+    const bp = p.blueprint || {};
+    $('st-project-title').textContent = p.title;
+    $('st-project-meta').textContent = `Formatos: ${(bp.formats || []).join(', ')} • Estilo: ${bp.captionStyle || 'hormozi-bold'} • Voz: ${(bp.audio?.voice || 'auto').replace('pt-BR-', '').replace('Neural', '')} • ${(bp.scenes || []).length} cenas`;
+
+    const hist = Array.isArray(p.blueprintHistory) ? p.blueprintHistory : [];
+    const cursor = typeof p.historyCursor === 'number' ? p.historyCursor : Math.max(0, hist.length - 1);
+    if ($('btn-undo-bp')) $('btn-undo-bp').disabled = hist.length <= 1 || cursor <= 0;
+    if ($('btn-redo-bp')) $('btn-redo-bp').disabled = hist.length <= 1 || cursor >= hist.length - 1;
+    const verSel = $('st-version-select');
+    if (verSel) {
+      verSel.innerHTML = hist.length === 0
+        ? `<option value="0">v1 · Atual</option>`
+        : hist.map((h, i) =>
+            `<option value="${i}" ${i === cursor ? 'selected' : ''}>v${h.version} · ${escapeHtml(h.label || 'Versão')}</option>`
+          ).join('');
+    }
+
+    const musicBadge = $('project-music-badge');
+    const rmMusicBtn = $('btn-remove-project-music');
+    if (musicBadge && rmMusicBtn) {
+      if (bp.audio?.customMusicName) {
+        musicBadge.textContent = `🎵 MP3 próprio: ${bp.audio.customMusicName}`;
+        rmMusicBtn.classList.remove('hidden');
+      } else {
+        const moodLabels = {
+          'corporate-modern': 'Corporativo Moderno',
+          'tech-energetic': 'Tech Dinâmico',
+          'cinematic-epic': 'Cinematográfico Épico',
+          'lofi-calm': 'Lo-Fi Editorial',
+          none: 'Sem Trilha Sonora'
+        };
+        const m = bp.audio?.musicMood || 'corporate-modern';
+        const volPct = Math.round((bp.audio?.musicVolume ?? 0.24) * 100);
+        musicBadge.textContent = m === 'none'
+          ? '🔇 Sem trilha de fundo (apenas voz + SFX)'
+          : `🎵 ${moodLabels[m] || m} (${volPct}% · auto-ducking -14 LUFS)`;
+        rmMusicBtn.classList.add('hidden');
+      }
+    }
+  }
+
   function renderStudio() {
     const p = state.activeProject;
     if (!p) return;
     const bp = p.blueprint || {};
 
-    $('st-project-title').textContent = p.title;
-    $('st-project-meta').textContent = `Formatos: ${(bp.formats || []).join(', ')} • Estilo: ${bp.captionStyle || 'hormozi-bold'} • ${(bp.scenes || []).length} cenas`;
+    updateHeaderAndHistoryPills(p);
+
+    if ($('st-title-input')) $('st-title-input').value = bp.projectTitle || p.title || '';
+    if ($('st-brand-name')) $('st-brand-name').value = bp.brand?.name || '';
+    if ($('st-brand-handle')) $('st-brand-handle').value = bp.brand?.handle || '';
+    if ($('st-brand-primary')) $('st-brand-primary').value = bp.brand?.colors?.[0] || '#0052FF';
+    if ($('st-brand-accent')) $('st-brand-accent').value = bp.brand?.colors?.[2] || bp.brand?.colors?.[0] || '#00D2FF';
 
     const badge = $('st-status-badge');
     badge.className = `status-badge ${p.status}`;
-    badge.textContent = p.status === 'completed' ? '✓ Renderizado' : (p.status === 'rendering' ? '⏳ Renderizando' : (p.status === 'queued' ? 'Na fila' : (p.status === 'error' ? '✕ Erro' : 'Rascunho')));
+    badge.textContent = p.status === 'completed'
+      ? '✓ Renderizado'
+      : (p.status === 'rendering' ? '⏳ Renderizando' : (p.status === 'queued' ? 'Na fila' : (p.status === 'error' ? '✕ Erro' : 'Rascunho')));
 
-    // Guia de Próximos Passos (visível enquanto ainda não renderizou nenhum MP4)
     const nsBanner = $('studio-next-steps');
     if (nsBanner) {
       const hasOutputs = Array.isArray(p.outputs) && p.outputs.length > 0;
       nsBanner.classList.toggle('hidden', hasOutputs || p.status === 'rendering' || p.status === 'queued');
     }
 
-    // Auditoria Jev (System 1)
+    // Jev Audit
     const jevBox = $('jev-audit-content');
     if (jevBox) {
       const a = bp.jevAudit;
       if (a) {
-        const hookCls = a.hookScore >= 7 ? 'good' : (a.hookScore >= 5 ? 'warn' : 'warn');
+        const hookCls = a.hookScore >= 7 ? 'good' : 'warn';
         const ctaCls = a.ctaScore >= 7 ? 'good' : 'warn';
         const polishTag = a.autoPolished
           ? '<span class="jev-metric-pill good">✨ Cena 1 Auto-Polida</span>'
@@ -409,7 +550,7 @@
       }
     }
 
-    // Fábrica A/B de 3 Ganchos (Multi-Hook Agent)
+    // A/B Hooks
     const abListEl = $('ab-hooks-list');
     const abRenderBtn = $('btn-render-ab-hooks');
     if (abListEl) {
@@ -435,6 +576,7 @@
             if (!state.activeProject) return;
             const hookId = btn.getAttribute('data-hook-id');
             try {
+              await flushPendingEditsBeforeAction();
               const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/ab-hooks/apply`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -443,6 +585,7 @@
               const data = await res.json();
               if (!res.ok || !data.ok) throw new Error(data.error);
               state.activeProject = data.project;
+              state.previewSceneIndex = 0;
               renderStudio();
               showToast(data.message, 'success');
             } catch (err) {
@@ -455,13 +598,14 @@
       }
     }
 
-    // Chat history
+    // Chat
     $('chat-messages').innerHTML = (p.chatHistory || []).map(m =>
       `<div class="chat-msg ${m.role === 'user' ? 'user' : 'director'}"><strong>${m.role === 'user' ? 'Você' : '🎬 Diretor IA'}:</strong> ${escapeHtml(m.text)}</div>`
     ).join('');
     $('chat-messages').scrollTop = $('chat-messages').scrollHeight;
 
-    // Controles de Acabamento (Transição, Color Grading, Trilha, Modo Legenda, Formatos, SFX e MP3 customizado)
+    // Controles de Acabamento completos (incluindo Estilo Visual, Voz, Velocidade e Volume!)
+    if ($('st-caption-style')) $('st-caption-style').value = bp.captionStyle || 'hormozi-bold';
     if ($('st-transition')) $('st-transition').value = bp.transition || 'smoothleft';
     if ($('st-color-grade')) $('st-color-grade').value = bp.colorGrade || 'auto';
     if ($('st-music-mood')) $('st-music-mood').value = bp.audio?.musicMood || 'corporate-modern';
@@ -471,12 +615,28 @@
     if ($('st-sfx-enabled')) $('st-sfx-enabled').checked = bp.audio?.sfxEnabled !== false;
     if ($('st-vision-curation')) $('st-vision-curation').checked = bp.visionCuration !== false;
     if ($('st-multi-cut')) $('st-multi-cut').checked = bp.multiCut !== false;
+
+    const voiceVal = bp.audio?.voiceProvider === 'openai' && !String(bp.audio?.voice || '').startsWith('openai:')
+      ? `openai:${bp.audio.voice}`
+      : (bp.audio?.voiceProvider === 'elevenlabs' ? 'elevenlabs:default' : (bp.audio?.voice || 'auto'));
+    if ($('st-voice')) {
+      const hasVoiceOpt = Array.from($('st-voice').options).some(o => o.value === voiceVal);
+      $('st-voice').value = hasVoiceOpt ? voiceVal : 'auto';
+    }
+
+    const spVal = Number(bp.audio?.speed) || 1.04;
+    if ($('st-voice-speed')) $('st-voice-speed').value = String(spVal);
+    if ($('st-voice-speed-val')) $('st-voice-speed-val').textContent = `${spVal.toFixed(2)}×`;
+
+    const volPct = Math.round((bp.audio?.musicVolume ?? 0.24) * 100);
+    if ($('st-music-volume')) $('st-music-volume').value = String(volPct);
+    if ($('st-music-volume-val')) $('st-music-volume-val').textContent = `${volPct}%`;
+
     const activeFmts = Array.isArray(bp.formats) && bp.formats.length > 0 ? bp.formats : ['9:16'];
     document.querySelectorAll('input[name="st-formats"]').forEach(cb => {
       cb.checked = activeFmts.includes(cb.value);
     });
 
-    // Erro visível caso o último render tenha falhado
     const errBox = $('render-error-box');
     if (errBox) {
       if (p.status === 'error' && p.error) {
@@ -487,239 +647,160 @@
       }
     }
 
-    // Toolbar de Versionamento (Undo / Redo / Histórico)
-    const hist = Array.isArray(p.blueprintHistory) ? p.blueprintHistory : [];
-    const cursor = typeof p.historyCursor === 'number' ? p.historyCursor : Math.max(0, hist.length - 1);
-    const undoBtn = $('btn-undo-bp');
-    const redoBtn = $('btn-redo-bp');
-    const verSel = $('st-version-select');
-    if (undoBtn) undoBtn.disabled = hist.length <= 1 || cursor <= 0;
-    if (redoBtn) redoBtn.disabled = hist.length <= 1 || cursor >= hist.length - 1;
-    if (verSel) {
-      if (hist.length === 0) {
-        verSel.innerHTML = `<option value="0">v1 · Atual</option>`;
-      } else {
-        verSel.innerHTML = hist.map((h, i) =>
-          `<option value="${i}" ${i === cursor ? 'selected' : ''}>v${h.version} · ${escapeHtml(h.label || 'Versão')}</option>`
-        ).join('');
-      }
-    }
-    const musicBadge = $('project-music-badge');
-    const rmMusicBtn = $('btn-remove-project-music');
-    if (musicBadge && rmMusicBtn) {
-      if (bp.audio?.customMusicName) {
-        musicBadge.textContent = `🎵 MP3 próprio ativo: ${bp.audio.customMusicName}`;
-        rmMusicBtn.classList.remove('hidden');
-      } else {
-        const moodLabels = {
-          'corporate-modern': 'Corporativo Moderno',
-          'tech-energetic': 'Tech Dinâmico',
-          'cinematic-epic': 'Cinematográfico Épico',
-          'lofi-calm': 'Lo-Fi Editorial',
-          none: 'Sem Trilha Sonora'
-        };
-        const mLabel = moodLabels[bp.audio?.musicMood] || bp.audio?.musicMood || 'Corporativo Moderno';
-        musicBadge.textContent = bp.audio?.musicMood === 'none'
-          ? '🔇 Sem trilha de fundo (apenas voz + SFX)'
-          : `🎵 Trilha ativa: ${mLabel} (auto-ducking · -14 LUFS)`;
-        rmMusicBtn.classList.add('hidden');
-      }
-    }
-
-    const renderLayoutFieldsHtml = (layout, ld = {}) => {
-      if (layout === 'big-stat') {
-        return `<div class="scene-layout-fields">
-          <div>
-            <span class="scene-field-label">📊 Valor KPI (número gigante)</span>
-            <input type="text" class="sc-ld-stat-val" value="${escapeHtml(ld.statValue || '+3×')}" placeholder="Ex: +68%, 3×, R$ 500">
-          </div>
-          <div>
-            <span class="scene-field-label">Texto do Card KPI</span>
-            <input type="text" class="sc-ld-stat-label" value="${escapeHtml(ld.statLabel || '')}" placeholder="Ex: Mais conversão">
-          </div>
-        </div>`;
-      }
-      if (layout === 'bullet-checklist') {
-        const bulletsText = Array.isArray(ld.bullets) ? ld.bullets.join('\n') : '';
-        return `<div class="scene-layout-fields single-col">
-          <span class="scene-field-label">✅ Itens do Checklist (1 por linha)</span>
-          <textarea class="sc-ld-bullets" rows="3" placeholder="1 item por linha (2 a 4 tópicos curtos do checklist)">${escapeHtml(bulletsText)}</textarea>
-        </div>`;
-      }
-      if (layout === 'split-compare') {
-        return `<div class="scene-layout-fields">
-          <div>
-            <span class="scene-field-label">✕ Painel ANTES</span>
-            <input type="text" class="sc-ld-before" value="${escapeHtml(ld.beforeText || '')}" placeholder="Dor / Problema">
-          </div>
-          <div>
-            <span class="scene-field-label">✓ Painel DEPOIS</span>
-            <input type="text" class="sc-ld-after" value="${escapeHtml(ld.afterText || '')}" placeholder="Solução / Ganho">
-          </div>
-        </div>`;
-      }
-      if (layout === 'quote-spotlight') {
-        return `<div class="scene-layout-fields single-col">
-          <span class="scene-field-label">💬 Autor / Assinatura da Citação</span>
-          <input type="text" class="sc-ld-quote-author" value="${escapeHtml(ld.quoteAuthor || '')}" placeholder="Ex: Anauê Design">
-        </div>`;
-      }
-      if (layout === 'cta-endcard') {
-        return `<div class="scene-layout-fields">
-          <div>
-            <span class="scene-field-label">🚀 Texto do Botão CTA</span>
-            <input type="text" class="sc-ld-cta-btn" value="${escapeHtml(ld.ctaButton || 'Comece Agora')}" placeholder="Texto do Botão CTA">
-          </div>
-          <div>
-            <span class="scene-field-label">Subtítulo / @handle / Link</span>
-            <input type="text" class="sc-ld-cta-sub" value="${escapeHtml(ld.ctaSub || '')}" placeholder="Subtítulo / @handle / link">
-          </div>
-        </div>`;
-      }
-      return '';
-    };
-
-    // Scenes editor (com Arquétipo Visual dinâmico + Badge + rótulos claros + upload de Foto/Vídeo próprio)
-    $('scenes-editor-list').innerHTML = (bp.scenes || []).map((s, idx) => {
-      const ly = s.layout || 'hero-broll';
-      return `
-      <div class="scene-card" data-scene-idx="${idx}">
-        <div class="scene-card-top">
-          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-            <span class="scene-tag">Cena ${String(idx + 1).padStart(2, '0')}</span>
-            <input type="text" class="sc-badge sc-badge-inline" value="${escapeHtml(s.badge || '')}" placeholder="TAG / BADGE" title="Tag superior da cena">
-          </div>
-          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            <select class="sc-layout scene-layout-select" title="Arquétipo Visual desta cena no Remotion Pro">
-              <option value="hero-broll" ${ly === 'hero-broll' ? 'selected' : ''}>🎬 Hero B-Roll</option>
-              <option value="big-stat" ${ly === 'big-stat' ? 'selected' : ''}>📊 KPI / Número Gigante</option>
-              <option value="bullet-checklist" ${ly === 'bullet-checklist' ? 'selected' : ''}>✅ Checklist Animado</option>
-              <option value="split-compare" ${ly === 'split-compare' ? 'selected' : ''}>⚡ Antes × Depois</option>
-              <option value="quote-spotlight" ${ly === 'quote-spotlight' ? 'selected' : ''}>💬 Citação Editorial</option>
-              <option value="cta-endcard" ${ly === 'cta-endcard' ? 'selected' : ''}>🚀 End-Card CTA</option>
-            </select>
-            <span class="meta-line">~${s.durationSec}s</span>
-          </div>
-        </div>
-        <span class="scene-field-label">Manchete na tela</span>
-        <input type="text" class="sc-headline" data-orig-headline="${escapeHtml(s.headline)}" value="${escapeHtml(s.headline)}" placeholder="Manchete na tela (deixe vazio para ocultar)">
-        <div class="sc-layout-extra">${renderLayoutFieldsHtml(ly, s.layoutData || {})}</div>
-        <span class="scene-field-label">Locução / Narração (falada pela voz neural e legenda)</span>
-        <textarea class="sc-narration" rows="2" placeholder="Texto falado pela locução">${escapeHtml(s.narration)}</textarea>
-        <span class="scene-field-label">Busca Visual B-Roll / Prompt IA (inglês)</span>
-        <input type="text" class="sc-visual" value="${escapeHtml(s.visualQuery)}" placeholder="Busca visual / B-roll (inglês)">
-        <div class="scene-media-bar">
-          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            <input type="file" class="sc-media-file hidden" accept="video/*,image/*">
-            <button type="button" class="btn-ghost-sm btn-upload-scene-media">📎 Enviar Foto/Vídeo Próprio</button>
-            ${s.customMediaName
-              ? `<span class="scene-media-badge">${s.customMediaType === 'video' ? '📹' : '🖼️'} ${escapeHtml(s.customMediaName)}</span>
-                 <button type="button" class="btn-danger-sm btn-remove-scene-media" title="Remover mídia própria">✕</button>`
-              : `<select class="sc-visual-mode version-select" title="Fonte de fundo preferida para esta cena">
-                   <option value="auto" ${(s.visualMode || 'auto') === 'auto' ? 'selected' : ''}>🤖 Fundo Automático</option>
-                   <option value="broll" ${s.visualMode === 'broll' ? 'selected' : ''}>🎬 Stock Vídeo</option>
-                   <option value="stock_photo" ${s.visualMode === 'stock_photo' ? 'selected' : ''}>📸 Foto Stock (2.5D)</option>
-                   <option value="ai_image" ${s.visualMode === 'ai_image' ? 'selected' : ''}>🎨 IA Visual (2.5D)</option>
-                 </select>`}
-          </div>
-        </div>
-      </div>
-    `;
-    }).join('');
-
-    // Listeners de Arquétipo Visual, sincronia de manchete e upload/remoção de mídia própria por cena
-    document.querySelectorAll('#scenes-editor-list .scene-card').forEach(card => {
-      const idx = Number(card.getAttribute('data-scene-idx'));
-      const layoutSel = card.querySelector('.sc-layout');
-      const extraWrap = card.querySelector('.sc-layout-extra');
-      const headInput = card.querySelector('.sc-headline');
-
-      // Marca estado "não salvo" ao digitar qualquer texto na cena
-      card.querySelectorAll('input, textarea').forEach(el => {
-        el.addEventListener('input', () => markStudioDirty());
-      });
-
-      // Se a cena for big-stat ou split-compare e o rótulo espelhava a manchete anterior, sincroniza automaticamente!
-      if (headInput) {
-        headInput.addEventListener('input', () => {
-          const prevOrig = headInput.getAttribute('data-orig-headline') || '';
-          const statLbl = card.querySelector('.sc-ld-stat-label');
-          if (statLbl && (statLbl.value === '' || statLbl.value === prevOrig)) {
-            statLbl.value = headInput.value;
-          }
-          const splitAfter = card.querySelector('.sc-ld-after');
-          if (splitAfter && (splitAfter.value === '' || splitAfter.value === prevOrig)) {
-            splitAfter.value = headInput.value;
-          }
-          headInput.setAttribute('data-orig-headline', headInput.value);
+    // Editor de Cenas
+    renderScenesEditor({
+      project: p,
+      activePreviewIdx: state.previewSceneIndex,
+      onMarkDirty: markStudioDirty,
+      onDebouncedSave: debouncedAutoSave,
+      onImmediateSave: () => syncStudioEditsToServer({ silent: true, rerender: false }),
+      onMutateScenesArray: async (mutatorFn, label) => {
+        const draftBp = collectStudioBlueprintEdits();
+        const nextPreviewIdx = mutatorFn(draftBp.scenes);
+        draftBp.scenes.forEach((sc, i) => { sc.id = i + 1; });
+        state.previewSceneIndex = typeof nextPreviewIdx === 'number' ? nextPreviewIdx : 0;
+        await pushFullBlueprintUpdate(draftBp, label, true);
+      },
+      onProjectReplaced: (nextProj, focusIdx = 0) => {
+        state.activeProject = nextProj;
+        state.previewSceneIndex = focusIdx;
+        renderStudio();
+      },
+      onFocusScenePreview: (idx, forceLiveTab = false) => {
+        const changed = state.previewSceneIndex !== idx;
+        state.previewSceneIndex = idx;
+        if (forceLiveTab) state.stageMode = 'live';
+        document.querySelectorAll('#scenes-editor-list .scene-card').forEach((c, ci) => {
+          c.classList.toggle('active-preview', ci === idx);
         });
-      }
-
-      if (layoutSel && extraWrap) {
-        layoutSel.addEventListener('change', () => {
-          const curScene = bp.scenes?.[idx] || {};
-          const mergedLd = { ...(curScene.layoutData || {}) };
-          if (layoutSel.value === 'big-stat' && !mergedLd.statLabel && headInput) mergedLd.statLabel = headInput.value;
-          if (layoutSel.value === 'split-compare' && !mergedLd.afterText && headInput) mergedLd.afterText = headInput.value;
-          extraWrap.innerHTML = renderLayoutFieldsHtml(layoutSel.value, mergedLd);
-          extraWrap.querySelectorAll('input, textarea').forEach(el => el.addEventListener('input', () => markStudioDirty()));
-          syncStudioEditsToServer({ silent: true, rerender: false });
-        });
-      }
-      const visModeSel = card.querySelector('.sc-visual-mode');
-      if (visModeSel) {
-        visModeSel.addEventListener('change', () => syncStudioEditsToServer({ silent: true, rerender: false }));
-      }
-      const fileInput = card.querySelector('.sc-media-file');
-      const upBtn = card.querySelector('.btn-upload-scene-media');
-      const rmBtn = card.querySelector('.btn-remove-scene-media');
-
-      if (upBtn && fileInput) {
-        upBtn.addEventListener('click', () => fileInput.click());
-        fileInput.addEventListener('change', async () => {
-          const file = fileInput.files?.[0];
-          if (!file || !state.activeProject) return;
-          upBtn.disabled = true;
-          upBtn.textContent = '⏳ Enviando...';
-          try {
-            await syncStudioEditsToServer({ silent: true, rerender: false });
-            const fd = new FormData();
-            fd.append('media', file);
-            const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/scenes/${idx}/media`, {
-              method: 'POST',
-              body: fd
-            });
-            const data = await res.json();
-            if (!res.ok || !data.ok) throw new Error(data.error || 'Erro ao enviar mídia.');
-            state.activeProject = data.project;
-            renderStudio();
-            showToast(`✓ ${data.message}`, 'success');
-          } catch (err) {
-            showToast(`✕ ${err.message}`, 'error');
-            upBtn.disabled = false;
-            upBtn.textContent = '📎 Enviar Foto/Vídeo Próprio';
-          }
-        });
-      }
-
-      if (rmBtn) {
-        rmBtn.addEventListener('click', async () => {
-          if (!state.activeProject) return;
-          try {
-            const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/scenes/${idx}/media`, { method: 'DELETE' });
-            const data = await res.json();
-            if (!res.ok || !data.ok) throw new Error(data.error);
-            state.activeProject = data.project;
-            renderStudio();
-            showToast('Mídia própria removida da cena.', 'info');
-          } catch (err) {
-            showToast(err.message, 'error');
-          }
-        });
+        if (changed || forceLiveTab) {
+          refreshStageArea();
+        }
       }
     });
 
-    renderOutputsPlayer();
+    refreshStageArea();
+  }
+
+  function collectStudioBlueprintEdits() {
+    const bp = JSON.parse(JSON.stringify(state.activeProject.blueprint || {}));
+    if ($('st-title-input') && $('st-title-input').value.trim()) {
+      bp.projectTitle = $('st-title-input').value.trim();
+    }
+    bp.brand = bp.brand || {};
+    if ($('st-brand-name')) bp.brand.name = $('st-brand-name').value.trim() || bp.brand.name;
+    if ($('st-brand-handle')) bp.brand.handle = $('st-brand-handle').value.trim();
+    if ($('st-brand-primary') && $('st-brand-accent')) {
+      bp.brand.colors = [$('st-brand-primary').value, '#0A0E17', $('st-brand-accent').value];
+    }
+
+    if ($('st-caption-style')) bp.captionStyle = $('st-caption-style').value;
+    if ($('st-transition')) bp.transition = $('st-transition').value;
+    if ($('st-color-grade')) bp.colorGrade = $('st-color-grade').value;
+    if ($('st-caption-mode')) bp.captionMode = $('st-caption-mode').value;
+    if ($('st-media-strategy')) bp.mediaStrategy = $('st-media-strategy').value;
+    if ($('st-render-engine')) bp.renderEngine = $('st-render-engine').value;
+
+    const checkedFmts = Array.from(document.querySelectorAll('input[name="st-formats"]:checked')).map(el => el.value);
+    bp.formats = checkedFmts.length > 0 ? checkedFmts : ['9:16'];
+
+    bp.audio = bp.audio || {};
+    if ($('st-voice')) {
+      const v = $('st-voice').value;
+      if (v.startsWith('openai:')) {
+        bp.audio.voiceProvider = 'openai';
+        bp.audio.voice = v.split(':')[1] || 'onyx';
+      } else if (v.startsWith('elevenlabs:')) {
+        bp.audio.voiceProvider = 'elevenlabs';
+        bp.audio.voice = 'default';
+      } else if (v === 'auto') {
+        bp.audio.voiceProvider = 'auto';
+        bp.audio.voice = 'auto';
+      } else {
+        bp.audio.voiceProvider = 'edge-neural';
+        bp.audio.voice = v;
+      }
+    }
+    if ($('st-voice-speed')) bp.audio.speed = Number($('st-voice-speed').value) || 1.04;
+    if ($('st-music-mood')) bp.audio.musicMood = $('st-music-mood').value;
+    if ($('st-music-volume')) bp.audio.musicVolume = Number((Number($('st-music-volume').value) / 100).toFixed(2));
+    if ($('st-sfx-enabled')) bp.audio.sfxEnabled = $('st-sfx-enabled').checked;
+    if ($('st-vision-curation')) bp.visionCuration = $('st-vision-curation').checked;
+    if ($('st-multi-cut')) bp.multiCut = $('st-multi-cut').checked;
+
+    bp.scenes = collectScenesFromDom(bp.scenes || []);
+    return bp;
+  }
+
+  async function pushFullBlueprintUpdate(bp, label = 'Edição no Estúdio', rerender = false) {
+    if (!state.activeProject) return null;
+    const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/blueprint`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ blueprint: bp, label })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `Falha ao salvar alterações (HTTP ${res.status})`);
+    }
+    state.activeProject = data.project;
+    setSaveStatusPill('✓ Salvo', false);
+    if (rerender) {
+      renderStudio();
+    } else {
+      updateHeaderAndHistoryPills(data.project);
+      const totalSec = (data.project.blueprint?.scenes || []).reduce((acc, s) => acc + (Number(s.durationSec) || 5), 0);
+      if ($('st-total-duration-pill')) {
+        $('st-total-duration-pill').textContent = `⏱️ ${(data.project.blueprint?.scenes || []).length} cenas · Duração estimada: ~${Math.round(totalSec)}s`;
+      }
+      if (state.stageMode === 'live') refreshStageArea();
+    }
+    renderProjectsList();
+    return data.project;
+  }
+
+  async function syncStudioEditsToServer({ silent = true, rerender = false, label = 'Edição no Estúdio' } = {}) {
+    if (!state.activeProject) return null;
+    debouncedAutoSave.cancel();
+    const bp = collectStudioBlueprintEdits();
+    const updated = await pushFullBlueprintUpdate(bp, label, rerender);
+    if (!silent) showToast('💾 Cenas, voz, estilo e acabamento salvos!', 'success');
+    return updated;
+  }
+
+  function refreshStageArea(overrideBp = null) {
+    const p = state.activeProject;
+    if (!p) return;
+    const bp = overrideBp || p.blueprint || {};
+    const outputs = p.outputs || [];
+    const hasOutputs = outputs.length > 0;
+
+    $('stage-mode-live')?.classList.toggle('active', state.stageMode === 'live');
+    $('stage-mode-mp4')?.classList.toggle('active', state.stageMode === 'mp4');
+    $('live-preview-format')?.classList.toggle('hidden', state.stageMode !== 'live');
+
+    if (state.stageMode === 'live') {
+      $('outputs-tabs').classList.add('hidden');
+      $('output-download-bar').classList.toggle('hidden', !hasOutputs);
+      renderLiveStoryboardStage({
+        project: p,
+        blueprint: bp,
+        sceneIndex: state.previewSceneIndex,
+        formatId: $('live-preview-format')?.value || bp.formats?.[0] || '9:16',
+        configOptions: state.configOptions,
+        onSelectScene: (nextIdx) => {
+          state.previewSceneIndex = nextIdx;
+          document.querySelectorAll('#scenes-editor-list .scene-card').forEach((c, ci) => {
+            c.classList.toggle('active-preview', ci === nextIdx);
+          });
+          refreshStageArea();
+        }
+      });
+    } else {
+      renderOutputsPlayer();
+    }
+
+    renderVisualQaAndThumbnails(p);
   }
 
   function renderOutputsPlayer() {
@@ -732,7 +813,7 @@
     if (outputs.length === 0) {
       tabsEl.classList.add('hidden');
       dlBar.classList.add('hidden');
-      stageEl.innerHTML = `<div class="player-placeholder"><span>🎬</span><p>Revise o Blueprint ao lado ou clique em <strong>Renderizar Vídeo(s) MP4</strong> para gerar o preview final.</p></div>`;
+      stageEl.innerHTML = `<div class="player-placeholder"><span>🎬</span><p>Nenhum MP4 renderizado ainda. Use a aba <strong>👁️ Storyboard Ao Vivo</strong> para pré-visualizar ou clique em <strong>⚡ Preview 480p / 720p / 1080p</strong> acima!</p></div>`;
       return;
     }
 
@@ -745,7 +826,7 @@
       const is720 = o.quality === 'hd720';
       const label = o.isDraft
         ? `⚡ 480p Draft ${o.format}`
-        : (is720 ? `⚡ 720p HD ${o.format}` : `🎬 1080p HD ${o.format}`);
+        : (o.abVariant ? `🎯 Hook ${o.abVariant} (${o.abAngle})` : (is720 ? `⚡ 720p HD ${o.format}` : `🎬 1080p HD ${o.format}`));
       const qualCls = o.isDraft ? 'draft-tab' : (is720 ? 'hd720-tab' : '');
       return `<button type="button" class="output-tab ${qualCls} ${o.fileName === state.activeOutputFormat ? 'active' : ''}" data-file="${escapeHtml(o.fileName)}">${escapeHtml(label)} (${o.sizeMb} MB)</button>`;
     }).join('');
@@ -780,8 +861,9 @@
           ? (chosen.renderEngine === 'remotion' ? '⚡ Remotion Pro 720p HD' : '⚡ Rápido 720p HD')
           : (chosen.renderEngine === 'remotion' ? '✨ Remotion Pro 1080p HD' : '🚀 Final 1080p HD')));
     $('output-meta-info').textContent = `${tagQual} · ${chosen.width}x${chosen.height} · ${chosen.durationSec}s · ${chosen.sizeMb} MB`;
+  }
 
-    // Auto-QA Visual & Storyboard 2x2 (se já rodou neste projeto)
+  function renderVisualQaAndThumbnails(p) {
     const qaBox = $('visual-qa-box');
     if (qaBox) {
       const qa = p.visualQa;
@@ -805,45 +887,42 @@
         $('visual-qa-details').innerHTML = `${healBadgeHtml}${strengthsHtml}${issuesHtml}<div class="meta-line">Motor: ${escapeHtml(qa.engine || 'vision')} · ${qa.latencyMs || 0}ms</div>${actionBtns}`;
         $('visual-qa-storyboard').src = qa.storyboardUrl;
         $('visual-qa-img-link').href = qa.storyboardUrl;
-        const healBtn = $('btn-auto-heal-now');
-        if (healBtn) {
-          healBtn.addEventListener('click', async () => {
-            if (!state.activeProject) return;
-            healBtn.disabled = true;
-            healBtn.textContent = '🤖 Corrigindo...';
-            try {
-              const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/auto-heal`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({})
-              });
-              const data = await res.json();
-              if (!res.ok || !data.ok) throw new Error(data.error || 'Falha na auto-correção.');
-              state.activeProject = data.project;
-              renderStudio();
-              subscribeToProjectEvents(state.activeProject.id);
-              showToast('🤖 Agente Diretor aplicou correções e iniciou novo render!', 'success');
-            } catch (err) {
-              healBtn.disabled = false;
-              healBtn.textContent = '🤖 Auto-Corrigir & Re-Renderizar';
-              showToast(`✕ ${err.message}`, 'error');
-            }
-          });
-        }
-        const applyBtn = $('btn-apply-qa-fix');
-        if (applyBtn) {
-          applyBtn.addEventListener('click', () => {
-            $('in-chat-instruction').value = qa.recommendedFixPrompt;
-            $('in-chat-instruction').focus();
-            showToast('Sugestão copiada para o Chat Diretor — clique em Enviar!', 'info');
-          });
-        }
+
+        $('btn-auto-heal-now')?.addEventListener('click', async (e) => {
+          if (!state.activeProject) return;
+          const healBtn = e.currentTarget;
+          healBtn.disabled = true;
+          healBtn.textContent = '🤖 Corrigindo...';
+          try {
+            await flushPendingEditsBeforeAction();
+            const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/auto-heal`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({})
+            });
+            const data = await res.json();
+            if (!res.ok || !data.ok) throw new Error(data.error || 'Falha na auto-correção.');
+            state.activeProject = data.project;
+            renderStudio();
+            subscribeToProjectEvents(state.activeProject.id);
+            showToast('🤖 Agente Diretor aplicou correções e iniciou novo render!', 'success');
+          } catch (err) {
+            healBtn.disabled = false;
+            healBtn.textContent = '🤖 Auto-Corrigir & Re-Renderizar';
+            showToast(`✕ ${err.message}`, 'error');
+          }
+        });
+
+        $('btn-apply-qa-fix')?.addEventListener('click', () => {
+          $('in-chat-instruction').value = qa.recommendedFixPrompt;
+          $('in-chat-instruction').focus();
+          showToast('Sugestão copiada para o Chat Diretor!', 'info');
+        });
       } else {
         qaBox.classList.add('hidden');
       }
     }
 
-    // Painel de Capas / Thumbnails CTR (9:16 Reels + 16:9 YouTube)
     const ctrBox = $('ctr-thumb-box');
     if (ctrBox) {
       const ct = p.ctrThumbnails;
@@ -886,12 +965,13 @@
       if ($('btn-render-draft')) $('btn-render-draft').disabled = false;
       state.activeProject = project;
       state.activeOutputFormat = project?.outputs?.[0]?.fileName || null;
+      state.stageMode = 'mp4';
       renderStudio();
       await loadProjects();
       const msg = quality === 'draft'
         ? '⚡ Preview Rápido 480p pronto!'
         : (quality === 'hd720'
-          ? '⚡ Vídeo(s) MP4 720p HD (modo rápido) renderizado(s) com sucesso!'
+          ? '⚡ Vídeo(s) MP4 720p HD renderizado(s) com sucesso!'
           : '✨ Vídeo(s) MP4 Full HD 1080p renderizado(s) com sucesso!');
       showToast(msg, 'success');
     };
@@ -934,7 +1014,6 @@
       } catch {}
     });
 
-    // Polling de segurança a cada 2.5s (garante progresso mesmo se Nginx/proxy bufferizar SSE)
     state.pollTimer = setInterval(async () => {
       try {
         const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`);
@@ -953,11 +1032,11 @@
     }, 2500);
   }
 
-  // Event Listeners
-  $('btn-new-project').addEventListener('click', showCreateView);
-  if ($('nav-create')) $('nav-create').addEventListener('click', showCreateView);
-  if ($('nav-autoclip')) $('nav-autoclip').addEventListener('click', showAutoClipView);
-  if ($('nav-talkinghead')) $('nav-talkinghead').addEventListener('click', showTalkingHeadView);
+  // Navegação principal
+  $('btn-new-project').addEventListener('click', () => switchMainView('create'));
+  $('nav-create')?.addEventListener('click', () => switchMainView('create'));
+  $('nav-autoclip')?.addEventListener('click', () => switchMainView('autoclip'));
+  $('nav-talkinghead')?.addEventListener('click', () => switchMainView('talkinghead'));
   $('btn-open-settings').addEventListener('click', showSettingsView);
   $('cfg-llm-provider').addEventListener('change', updateLlmProviderHints);
   $('btn-settings-back').addEventListener('click', () => {
@@ -966,10 +1045,129 @@
       $('view-studio').classList.remove('hidden');
       setSidebarNavActive('project');
     } else {
-      showCreateView();
+      switchMainView('create');
     }
   });
   $('btn-refresh-list').addEventListener('click', loadProjects);
+
+  // Sliders de velocidade e volume (Novo Briefing + Estúdio)
+  $('in-voice-speed')?.addEventListener('input', (e) => {
+    if ($('in-voice-speed-val')) $('in-voice-speed-val').textContent = `${Number(e.target.value).toFixed(2)}×`;
+  });
+  $('in-music-volume')?.addEventListener('input', (e) => {
+    if ($('in-music-volume-val')) $('in-music-volume-val').textContent = `${e.target.value}%`;
+  });
+  $('st-voice-speed')?.addEventListener('input', (e) => {
+    if ($('st-voice-speed-val')) $('st-voice-speed-val').textContent = `${Number(e.target.value).toFixed(2)}×`;
+    markStudioDirty();
+    debouncedAutoSave();
+  });
+  $('st-music-volume')?.addEventListener('input', (e) => {
+    if ($('st-music-volume-val')) $('st-music-volume-val').textContent = `${e.target.value}%`;
+    markStudioDirty();
+    debouncedAutoSave();
+  });
+
+  // Botões de preview de voz (Novo Briefing e Estúdio)
+  $('btn-preview-brief-voice')?.addEventListener('click', (e) => {
+    const sample = $('in-instruction')?.value?.trim().slice(0, 180)
+      || $('in-title')?.value?.trim()
+      || 'Olá! Esta é a locução neural configurada para o seu novo vídeo no Video360 Studio.';
+    playVoicePreview({
+      text: sample,
+      voice: $('in-voice')?.value || 'auto',
+      speed: Number($('in-voice-speed')?.value) || 1.05,
+      buttonEl: e.currentTarget
+    });
+  });
+
+  $('btn-preview-studio-voice')?.addEventListener('click', (e) => {
+    const sc = state.activeProject?.blueprint?.scenes?.[state.previewSceneIndex] || state.activeProject?.blueprint?.scenes?.[0];
+    playVoicePreview({
+      text: sc?.narration || state.activeProject?.title,
+      voice: $('st-voice')?.value || 'auto',
+      speed: Number($('st-voice-speed')?.value) || 1.05,
+      buttonEl: e.currentTarget
+    });
+  });
+
+  // Alternador Storyboard Ao Vivo vs Player MP4
+  $('stage-mode-live')?.addEventListener('click', () => {
+    state.stageMode = 'live';
+    refreshStageArea(state.isDirty ? collectStudioBlueprintEdits() : null);
+  });
+  $('stage-mode-mp4')?.addEventListener('click', () => {
+    state.stageMode = 'mp4';
+    refreshStageArea();
+  });
+  $('live-preview-format')?.addEventListener('change', () => {
+    refreshStageArea(state.isDirty ? collectStudioBlueprintEdits() : null);
+  });
+
+  // Adicionar Nova Cena no Estúdio
+  $('btn-add-scene')?.addEventListener('click', async () => {
+    if (!state.activeProject) return;
+    const bp = collectStudioBlueprintEdits();
+    if (bp.scenes.length >= 18) return showToast('Máximo de 18 cenas por projeto.', 'info');
+
+    const insertIdx = Math.max(1, bp.scenes.length - 1);
+    bp.scenes.splice(insertIdx, 0, {
+      id: insertIdx + 1,
+      role: 'insight',
+      layout: 'feature-spotlight',
+      layoutData: {
+        featureTag: 'DESTAQUE',
+        featureHighlight: '100% PRO',
+        featureTitle: 'Novo Diferencial Estratégico',
+        featureDesc: 'Edite o título e a narração desta cena.'
+      },
+      badge: `PONTO 0${insertIdx}`,
+      headline: 'Novo Diferencial Estratégico',
+      narration: 'Descreva aqui o ponto principal ou benefício que será narrado nesta cena.',
+      visualQuery: 'modern creative studio lighting technology',
+      visualMode: 'auto',
+      cameraMotion: 'zoom-in',
+      durationSec: 5
+    });
+    bp.scenes.forEach((s, i) => { s.id = i + 1; });
+    state.previewSceneIndex = insertIdx;
+    state.stageMode = 'live';
+    try {
+      await pushFullBlueprintUpdate(bp, `Nova cena adicionada (#${insertIdx + 1})`, true);
+      showToast(`✓ Cena ${insertIdx + 1} adicionada!`, 'success');
+    } catch (err) {
+      showToast(`✕ ${err.message}`, 'error');
+    }
+  });
+
+  // Duplicar Projeto
+  $('btn-duplicate-project')?.addEventListener('click', async () => {
+    if (!state.activeProject) return;
+    try {
+      await flushPendingEditsBeforeAction();
+      const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/duplicate`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error);
+      showToast(data.message, 'success');
+      await loadProjects();
+      await openProject(data.project.id);
+    } catch (err) {
+      showToast(`✕ ${err.message}`, 'error');
+    }
+  });
+
+  // Atalhos rápidos de comando no Chat Diretor
+  document.querySelectorAll('#chat-quick-chips .chat-chip').forEach(chip => {
+    chip.addEventListener('click', () => {
+      const cmd = chip.getAttribute('data-cmd');
+      if (!cmd) return;
+      const input = $('in-chat-instruction');
+      if (input) {
+        input.value = cmd;
+        input.focus();
+      }
+    });
+  });
 
   // Botões olho (mostrar/ocultar API Keys)
   document.querySelectorAll('.btn-eye').forEach(btn => {
@@ -1060,7 +1258,7 @@
     }
   });
 
-  // Testar Conexão LLM ao vivo
+  // Testes de Conexão em Configurações
   $('btn-test-llm').addEventListener('click', async () => {
     const fb = $('llm-test-feedback');
     fb.className = 'test-feedback loading';
@@ -1077,22 +1275,15 @@
         })
       });
       const data = await res.json();
-      if (data.ok) {
-        fb.className = 'test-feedback success';
-        fb.textContent = `✓ ${data.message}`;
-        showToast(data.message, 'success');
-      } else {
-        fb.className = 'test-feedback error';
-        fb.textContent = `✕ ${data.error}`;
-        showToast(data.error, 'error');
-      }
+      fb.className = `test-feedback ${data.ok ? 'success' : 'error'}`;
+      fb.textContent = data.ok ? `✓ ${data.message}` : `✕ ${data.error}`;
+      showToast(data.ok ? data.message : data.error, data.ok ? 'success' : 'error');
     } catch (err) {
       fb.className = 'test-feedback error';
       fb.textContent = `✕ Erro de rede: ${err.message}`;
     }
   });
 
-  // Testar Motor de Decisão Jev (OpenRouter Decisions API) ao vivo
   $('btn-test-jev').addEventListener('click', async () => {
     const fb = $('jev-test-feedback');
     fb.className = 'test-feedback loading';
@@ -1107,22 +1298,15 @@
         })
       });
       const data = await res.json();
-      if (data.ok) {
-        fb.className = 'test-feedback success';
-        fb.textContent = `✓ ${data.message}`;
-        showToast(data.message, 'success');
-      } else {
-        fb.className = 'test-feedback error';
-        fb.textContent = `✕ ${data.error}`;
-        showToast(data.error, 'error');
-      }
+      fb.className = `test-feedback ${data.ok ? 'success' : 'error'}`;
+      fb.textContent = data.ok ? `✓ ${data.message}` : `✕ ${data.error}`;
+      showToast(data.ok ? data.message : data.error, data.ok ? 'success' : 'error');
     } catch (err) {
       fb.className = 'test-feedback error';
       fb.textContent = `✕ Erro de rede: ${err.message}`;
     }
   });
 
-  // Auditar projeto aberto no Estúdio com Jev (sob demanda)
   $('btn-run-jev-audit').addEventListener('click', async () => {
     if (!state.activeProject) return;
     const btn = $('btn-run-jev-audit');
@@ -1130,6 +1314,7 @@
     btn.disabled = true;
     btn.textContent = '⚡ Auditando...';
     try {
+      await flushPendingEditsBeforeAction();
       const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/jev-audit`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1148,91 +1333,32 @@
     }
   });
 
-  // Testar Pixabay B-Roll ao vivo
-  if ($('btn-test-pixabay')) {
-    $('btn-test-pixabay').addEventListener('click', async () => {
+  const bindStockTest = (btnId, endpoint, bodyFn, label) => {
+    $(btnId)?.addEventListener('click', async () => {
       const fb = $('pexels-test-feedback');
       fb.className = 'test-feedback loading';
-      fb.textContent = '⏳ Testando chave da Pixabay Video API...';
+      fb.textContent = `⏳ Testando ${label}...`;
       try {
-        const res = await fetch('/api/settings/test-pixabay', {
+        const res = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ pixabayApiKey: $('cfg-pixabay-key').value.trim() })
+          body: JSON.stringify(bodyFn())
         });
         const data = await res.json();
-        if (data.ok) {
-          fb.className = 'test-feedback success';
-          fb.textContent = `✓ ${data.message}`;
-          showToast(data.message, 'success');
-        } else {
-          fb.className = 'test-feedback error';
-          fb.textContent = `✕ ${data.error}`;
-          showToast(data.error, 'error');
-        }
+        fb.className = `test-feedback ${data.ok ? 'success' : 'error'}`;
+        fb.textContent = data.ok ? `✓ ${data.message}` : `✕ ${data.error}`;
+        showToast(data.ok ? data.message : data.error, data.ok ? 'success' : 'error');
       } catch (err) {
         fb.className = 'test-feedback error';
         fb.textContent = `✕ Erro: ${err.message}`;
       }
     });
-  }
+  };
+  bindStockTest('btn-test-pixabay', '/api/settings/test-pixabay', () => ({ pixabayApiKey: $('cfg-pixabay-key').value.trim() }), 'Pixabay API');
+  bindStockTest('btn-test-unsplash', '/api/settings/test-unsplash', () => ({ unsplashAccessKey: $('cfg-unsplash-key').value.trim() }), 'Unsplash API');
+  bindStockTest('btn-test-pexels', '/api/settings/test-pexels', () => ({ pexelsApiKey: $('cfg-pexels-key').value.trim() }), 'Pexels API');
 
-  // Testar Unsplash Fotos Editoriais ao vivo
-  if ($('btn-test-unsplash')) {
-    $('btn-test-unsplash').addEventListener('click', async () => {
-      const fb = $('pexels-test-feedback');
-      fb.className = 'test-feedback loading';
-      fb.textContent = '⏳ Testando Access Key da Unsplash API...';
-      try {
-        const res = await fetch('/api/settings/test-unsplash', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ unsplashAccessKey: $('cfg-unsplash-key').value.trim() })
-        });
-        const data = await res.json();
-        if (data.ok) {
-          fb.className = 'test-feedback success';
-          fb.textContent = `✓ ${data.message}`;
-          showToast(data.message, 'success');
-        } else {
-          fb.className = 'test-feedback error';
-          fb.textContent = `✕ ${data.error}`;
-          showToast(data.error, 'error');
-        }
-      } catch (err) {
-        fb.className = 'test-feedback error';
-        fb.textContent = `✕ Erro: ${err.message}`;
-      }
-    });
-  }
-
-  // Testar Pexels B-Roll ao vivo
-  $('btn-test-pexels').addEventListener('click', async () => {
-    const fb = $('pexels-test-feedback');
-    fb.className = 'test-feedback loading';
-    fb.textContent = '⏳ Testando chave da Pexels Video API...';
-    try {
-      const res = await fetch('/api/settings/test-pexels', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pexelsApiKey: $('cfg-pexels-key').value.trim() })
-      });
-      const data = await res.json();
-      if (data.ok) {
-        fb.className = 'test-feedback success';
-        fb.textContent = `✓ ${data.message}`;
-        showToast(data.message, 'success');
-      } else {
-        fb.className = 'test-feedback error';
-        fb.textContent = `✕ ${data.error}`;
-        showToast(data.error, 'error');
-      }
-    } catch (err) {
-      fb.className = 'test-feedback error';
-      fb.textContent = `✕ Erro: ${err.message}`;
-    }
-  });
-
+  // Submissão Novo Briefing
   $('form-direct-video').addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = $('btn-submit-direct');
@@ -1241,7 +1367,6 @@
     btn.textContent = '🧠 Agente Diretor criando roteiro...';
 
     const banner = $('direct-progress-banner');
-    const timerEl = $('direct-timer');
     const subEl = $('direct-progress-sub');
     let sec = 0;
     let tick = null;
@@ -1278,7 +1403,10 @@
           mediaStrategy: $('in-media-strategy')?.value || 'smart',
           transition: $('in-transition')?.value || 'smoothleft',
           colorGrade: $('in-color-grade')?.value || 'auto',
+          voice: $('in-voice')?.value || 'auto',
+          speed: Number($('in-voice-speed')?.value) || 1.05,
           musicMood: $('in-music-mood')?.value || 'corporate-modern',
+          musicVolume: Number(((Number($('in-music-volume')?.value ?? 24)) / 100).toFixed(2)),
           sfxEnabled: $('in-sfx-enabled') ? $('in-sfx-enabled').checked : true,
           formats,
           autoRender: $('in-auto-render').checked
@@ -1287,7 +1415,7 @@
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Falha ao criar Blueprint.');
 
-      showToast('🎬 Blueprint criado! Revise as cenas e clique em Preview ou Render Final.', 'success');
+      showToast('🎬 Blueprint criado! Confira o Storyboard Ao Vivo e clique em Renderizar.', 'success');
       await loadProjects();
       await openProject(data.project.id);
     } catch (err) {
@@ -1300,6 +1428,7 @@
     }
   });
 
+  // Chat Diretor
   $('form-chat-director').addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!state.activeProject) return;
@@ -1310,7 +1439,7 @@
     const btn = $('btn-send-chat');
     btn.disabled = true;
     try {
-      await syncStudioEditsToServer({ silent: true, rerender: false });
+      await flushPendingEditsBeforeAction();
       const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/revise`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1320,6 +1449,9 @@
       if (!res.ok) throw new Error(data.error || 'Falha ao revisar Blueprint.');
       input.value = '';
       state.activeProject = data.project;
+      if (state.previewSceneIndex >= (data.project.blueprint?.scenes?.length || 1)) {
+        state.previewSceneIndex = 0;
+      }
       renderStudio();
       showToast('✓ Diretor atualizou o Blueprint!', 'success');
     } catch (err) {
@@ -1329,128 +1461,7 @@
     }
   });
 
-  function setSaveStatusPill(text, isDirty = false) {
-    const el = $('studio-save-status');
-    if (!el) return;
-    if (!text) {
-      el.classList.add('hidden');
-      return;
-    }
-    el.textContent = text;
-    el.classList.toggle('dirty', isDirty);
-    el.classList.remove('hidden');
-  }
-
-  function markStudioDirty() {
-    setSaveStatusPill('● Não salvo', true);
-  }
-
-  function collectStudioBlueprintEdits() {
-    const bp = JSON.parse(JSON.stringify(state.activeProject.blueprint));
-    if ($('st-transition')) bp.transition = $('st-transition').value;
-    if ($('st-color-grade')) bp.colorGrade = $('st-color-grade').value;
-    if ($('st-caption-mode')) bp.captionMode = $('st-caption-mode').value;
-    if ($('st-media-strategy')) bp.mediaStrategy = $('st-media-strategy').value;
-    if ($('st-render-engine')) bp.renderEngine = $('st-render-engine').value;
-    const checkedFmts = Array.from(document.querySelectorAll('input[name="st-formats"]:checked')).map(el => el.value);
-    if (checkedFmts.length > 0) bp.formats = checkedFmts;
-    bp.audio = bp.audio || {};
-    if ($('st-music-mood')) bp.audio.musicMood = $('st-music-mood').value;
-    if ($('st-sfx-enabled')) bp.audio.sfxEnabled = $('st-sfx-enabled').checked;
-    if ($('st-vision-curation')) bp.visionCuration = $('st-vision-curation').checked;
-    if ($('st-multi-cut')) bp.multiCut = $('st-multi-cut').checked;
-
-    document.querySelectorAll('#scenes-editor-list .scene-card').forEach(card => {
-      const idx = Number(card.getAttribute('data-scene-idx'));
-      if (bp.scenes[idx]) {
-        const badgeEl = card.querySelector('.sc-badge');
-        if (badgeEl) bp.scenes[idx].badge = badgeEl.value.trim();
-        bp.scenes[idx].headline = card.querySelector('.sc-headline').value.trim();
-        bp.scenes[idx].narration = card.querySelector('.sc-narration').value.trim();
-        bp.scenes[idx].visualQuery = card.querySelector('.sc-visual').value.trim();
-        const vmEl = card.querySelector('.sc-visual-mode');
-        if (vmEl && !bp.scenes[idx].customMediaPath) bp.scenes[idx].visualMode = vmEl.value;
-        const layoutSel = card.querySelector('.sc-layout');
-        if (layoutSel) {
-          const ly = layoutSel.value;
-          bp.scenes[idx].layout = ly;
-          const ld = { ...(bp.scenes[idx].layoutData || {}) };
-          if (ly === 'big-stat') {
-            const sv = card.querySelector('.sc-ld-stat-val');
-            const sl = card.querySelector('.sc-ld-stat-label');
-            if (sv) ld.statValue = sv.value.trim();
-            if (sl) ld.statLabel = sl.value.trim();
-          } else if (ly === 'bullet-checklist') {
-            const bl = card.querySelector('.sc-ld-bullets');
-            if (bl) ld.bullets = bl.value.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 4);
-          } else if (ly === 'split-compare') {
-            const bf = card.querySelector('.sc-ld-before');
-            const af = card.querySelector('.sc-ld-after');
-            if (bf) ld.beforeText = bf.value.trim();
-            if (af) ld.afterText = af.value.trim();
-          } else if (ly === 'quote-spotlight') {
-            const qa = card.querySelector('.sc-ld-quote-author');
-            if (qa) ld.quoteAuthor = qa.value.trim();
-          } else if (ly === 'cta-endcard') {
-            const cb = card.querySelector('.sc-ld-cta-btn');
-            const cs = card.querySelector('.sc-ld-cta-sub');
-            if (cb) ld.ctaButton = cb.value.trim();
-            if (cs) ld.ctaSub = cs.value.trim();
-          }
-          bp.scenes[idx].layoutData = ld;
-        }
-      }
-    });
-    return bp;
-  }
-
-  async function syncStudioEditsToServer({ silent = true, rerender = false } = {}) {
-    if (!state.activeProject) return null;
-    const bp = collectStudioBlueprintEdits();
-    const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/blueprint`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ blueprint: bp })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.ok) {
-      throw new Error(data.error || `Falha ao salvar alterações (HTTP ${res.status})`);
-    }
-    state.activeProject = data.project;
-    // Atualiza barra de versões e badge de trilha sem destruir foco de texto se rerender=false
-    if (rerender) {
-      renderStudio();
-    } else {
-      const p = data.project;
-      const hist = Array.isArray(p.blueprintHistory) ? p.blueprintHistory : [];
-      const cursor = typeof p.historyCursor === 'number' ? p.historyCursor : Math.max(0, hist.length - 1);
-      if ($('btn-undo-bp')) $('btn-undo-bp').disabled = hist.length <= 1 || cursor <= 0;
-      if ($('btn-redo-bp')) $('btn-redo-bp').disabled = hist.length <= 1 || cursor >= hist.length - 1;
-      if ($('st-version-select') && hist.length > 0) {
-        $('st-version-select').innerHTML = hist.map((h, i) =>
-          `<option value="${i}" ${i === cursor ? 'selected' : ''}>v${h.version} · ${escapeHtml(h.label || 'Versão')}</option>`
-        ).join('');
-      }
-      const moodLabels = {
-        'corporate-modern': 'Corporativo Moderno',
-        'tech-energetic': 'Tech Dinâmico',
-        'cinematic-epic': 'Cinematográfico Épico',
-        'lofi-calm': 'Lo-Fi Editorial',
-        none: 'Sem Trilha Sonora'
-      };
-      const mb = $('project-music-badge');
-      if (mb && !p.blueprint?.audio?.customMusicName) {
-        const m = p.blueprint?.audio?.musicMood || 'corporate-modern';
-        mb.textContent = m === 'none'
-          ? '🔇 Sem trilha de fundo (apenas voz + SFX)'
-          : `🎵 Trilha ativa: ${moodLabels[m] || m} (auto-ducking · -14 LUFS)`;
-      }
-    }
-    setSaveStatusPill('✓ Salvo', false);
-    if (!silent) showToast('💾 Cenas, formatos e acabamento salvos!', 'success');
-    return data.project;
-  }
-
+  // Salvar manual + auto-save nos controles de cabeçalho, marca e acabamento
   $('btn-save-blueprint').addEventListener('click', async () => {
     try {
       await syncStudioEditsToServer({ silent: false, rerender: true });
@@ -1459,31 +1470,32 @@
     }
   });
 
-  // Auto-save imediato ao alterar qualquer controle em "Cenas & Acabamento" (Transição, LUT, Trilha, Legenda, Formatos, Motor, SFX, Curadoria, Multi-Cut)
+  ['st-title-input', 'st-brand-name', 'st-brand-handle'].forEach(id => {
+    $(id)?.addEventListener('input', () => {
+      markStudioDirty();
+      debouncedAutoSave();
+    });
+  });
+
+  ['st-brand-primary', 'st-brand-accent'].forEach(id => {
+    $(id)?.addEventListener('input', () => markStudioDirty());
+    $(id)?.addEventListener('change', () => syncStudioEditsToServer({ silent: true, rerender: false }));
+  });
+
   [
+    'st-caption-style',
     'st-transition',
     'st-color-grade',
     'st-music-mood',
     'st-caption-mode',
+    'st-voice',
     'st-media-strategy',
     'st-render-engine',
     'st-sfx-enabled',
     'st-vision-curation',
     'st-multi-cut'
   ].forEach(elId => {
-    const el = $(elId);
-    if (el) {
-      el.addEventListener('change', async () => {
-        try {
-          await syncStudioEditsToServer({ silent: true, rerender: false });
-        } catch (err) {
-          showToast(`✕ ${err.message}`, 'error');
-        }
-      });
-    }
-  });
-  document.querySelectorAll('input[name="st-formats"]').forEach(cb => {
-    cb.addEventListener('change', async () => {
+    $(elId)?.addEventListener('change', async () => {
       try {
         await syncStudioEditsToServer({ silent: true, rerender: false });
       } catch (err) {
@@ -1492,14 +1504,35 @@
     });
   });
 
-  // Undo / Redo / Restaurar Versão do Blueprint
+  document.querySelectorAll('input[name="st-formats"]').forEach(cb => {
+    cb.addEventListener('change', async (e) => {
+      const checked = Array.from(document.querySelectorAll('input[name="st-formats"]:checked'));
+      if (checked.length === 0) {
+        e.target.checked = true;
+        showToast('Mantenha ao menos 1 formato de saída selecionado.', 'info');
+        return;
+      }
+      if ($('live-preview-format') && !checked.some(c => c.value === $('live-preview-format').value)) {
+        $('live-preview-format').value = checked[0].value;
+      }
+      try {
+        await syncStudioEditsToServer({ silent: true, rerender: false });
+      } catch (err) {
+        showToast(`✕ ${err.message}`, 'error');
+      }
+    });
+  });
+
+  // Undo / Redo / Restaurar Versão
   $('btn-undo-bp').addEventListener('click', async () => {
     if (!state.activeProject) return;
     try {
+      await flushPendingEditsBeforeAction();
       const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/undo`, { method: 'POST' });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error);
       state.activeProject = data.project;
+      state.previewSceneIndex = 0;
       renderStudio();
       showToast(data.message || '↩️ Desfeito!', 'info');
     } catch (err) {
@@ -1510,10 +1543,12 @@
   $('btn-redo-bp').addEventListener('click', async () => {
     if (!state.activeProject) return;
     try {
+      await flushPendingEditsBeforeAction();
       const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/redo`, { method: 'POST' });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error);
       state.activeProject = data.project;
+      state.previewSceneIndex = 0;
       renderStudio();
       showToast(data.message || '↪️ Refeito!', 'info');
     } catch (err) {
@@ -1524,6 +1559,8 @@
   $('st-version-select').addEventListener('change', async (e) => {
     if (!state.activeProject) return;
     try {
+      debouncedAutoSave.cancel();
+      state.isDirty = false;
       const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/restore-version`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1539,18 +1576,19 @@
     }
   });
 
+  // Renderização (480p / 720p / 1080p)
   async function triggerRender(quality = 'final') {
     if (!state.activeProject) return;
+    stopVoicePreview();
     const btnFinal = $('btn-render-now');
     const btn720 = $('btn-render-720');
     const btnDraft = $('btn-render-draft');
     btnFinal.disabled = true;
     if (btn720) btn720.disabled = true;
     if (btnDraft) btnDraft.disabled = true;
-    try {
-      // Salva e valida obrigatoriamente todas as edições de texto/acabamento antes de disparar o render
-      await syncStudioEditsToServer({ silent: true, rerender: false });
 
+    try {
+      await syncStudioEditsToServer({ silent: true, rerender: false });
       const autoHeal = quality !== 'draft' && Boolean($('st-auto-heal')?.checked);
       const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/render`, {
         method: 'POST',
@@ -1571,240 +1609,223 @@
   }
 
   $('btn-render-now').addEventListener('click', () => triggerRender('final'));
-  if ($('btn-render-720')) $('btn-render-720').addEventListener('click', () => triggerRender('hd720'));
-  if ($('btn-render-draft')) $('btn-render-draft').addEventListener('click', () => triggerRender('draft'));
+  $('btn-render-720')?.addEventListener('click', () => triggerRender('hd720'));
+  $('btn-render-draft')?.addEventListener('click', () => triggerRender('draft'));
 
-  // Formulário Modo Auto-Clipping (OpusClip: Vídeo Longo -> Cortes Virais)
-  if ($('form-autoclip')) {
-    $('form-autoclip').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const file = $('ac-video-file').files?.[0];
-      if (!file) return showToast('Selecione um vídeo longo primeiro.', 'error');
+  // Auto-Clipping
+  $('form-autoclip')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const file = $('ac-video-file').files?.[0];
+    if (!file) return showToast('Selecione um vídeo longo primeiro.', 'error');
 
-      const btn = $('btn-submit-autoclip');
-      const orig = btn.textContent;
-      btn.disabled = true;
-      btn.textContent = '⏳ Enviando vídeo e iniciando Auto-Clipper...';
+    const btn = $('btn-submit-autoclip');
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '⏳ Enviando vídeo e iniciando Auto-Clipper...';
 
-      try {
-        const fd = new FormData();
-        fd.append('video', file);
-        fd.append('title', $('ac-title').value.trim());
-        fd.append('maxClips', $('ac-max-clips').value);
-        fd.append('targetDurationSec', $('ac-duration').value);
-        fd.append('format', $('ac-format').value);
-        fd.append('captionStyle', $('ac-caption-style').value);
-        fd.append('removeSilences', String($('ac-remove-silences').checked));
+    try {
+      const fd = new FormData();
+      fd.append('video', file);
+      fd.append('title', $('ac-title').value.trim());
+      fd.append('maxClips', $('ac-max-clips').value);
+      fd.append('targetDurationSec', $('ac-duration').value);
+      fd.append('format', $('ac-format').value);
+      fd.append('captionStyle', $('ac-caption-style').value);
+      fd.append('removeSilences', String($('ac-remove-silences').checked));
 
-        const res = await fetch('/api/autoclip', { method: 'POST', body: fd });
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || 'Falha ao iniciar Auto-Clipping.');
+      const res = await fetch('/api/autoclip', { method: 'POST', body: fd });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Falha ao iniciar Auto-Clipping.');
 
-        $('form-autoclip').reset();
-        showToast('✂️ Auto-Clipping iniciado! Acompanhe os cortes em tempo real.', 'success');
-        await loadProjects();
-        await openProject(data.project.id);
-      } catch (err) {
-        showToast(`✕ ${err.message}`, 'error');
-      } finally {
-        btn.disabled = false;
-        btn.textContent = orig;
-      }
-    });
-  }
+      $('form-autoclip').reset();
+      showToast('✂️ Auto-Clipping iniciado! Acompanhe os cortes em tempo real.', 'success');
+      await loadProjects();
+      await openProject(data.project.id);
+    } catch (err) {
+      showToast(`✕ ${err.message}`, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  });
 
-  // Gerar 3 Ganchos A/B (Multi-Hook Agent)
-  if ($('btn-gen-ab-hooks')) {
-    $('btn-gen-ab-hooks').addEventListener('click', async () => {
-      if (!state.activeProject) return;
-      const btn = $('btn-gen-ab-hooks');
-      const orig = btn.textContent;
-      btn.disabled = true;
-      btn.textContent = '🎯 Criando 3 Ganchos...';
-      try {
-        await syncStudioEditsToServer({ silent: true, rerender: false });
-        const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/ab-hooks`, { method: 'POST' });
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || 'Falha ao gerar ganchos A/B.');
-        state.activeProject = data.project;
-        renderStudio();
-        showToast(data.message, 'success');
-      } catch (err) {
-        showToast(`✕ ${err.message}`, 'error');
-      } finally {
-        btn.disabled = false;
-        btn.textContent = orig;
-      }
-    });
-  }
+  // Fábrica A/B de Ganchos
+  $('btn-gen-ab-hooks')?.addEventListener('click', async () => {
+    if (!state.activeProject) return;
+    const btn = $('btn-gen-ab-hooks');
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '🎯 Criando 3 Ganchos...';
+    try {
+      await syncStudioEditsToServer({ silent: true, rerender: false });
+      const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/ab-hooks`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Falha ao gerar ganchos A/B.');
+      state.activeProject = data.project;
+      renderStudio();
+      showToast(data.message, 'success');
+    } catch (err) {
+      showToast(`✕ ${err.message}`, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  });
 
-  // Renderizar 3 Vídeos A/B em lote (720p)
-  if ($('btn-render-ab-hooks')) {
-    $('btn-render-ab-hooks').addEventListener('click', async () => {
-      if (!state.activeProject) return;
-      const btn = $('btn-render-ab-hooks');
-      btn.disabled = true;
-      try {
-        await syncStudioEditsToServer({ silent: true, rerender: false });
-        const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/ab-hooks/render`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ quality: 'hd720' })
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || 'Falha ao enfileirar lote A/B.');
-        state.activeProject = data.project;
-        renderStudio();
-        subscribeToProjectEvents(state.activeProject.id);
-        showToast('🎯 Lote de 3 vídeos A/B (720p) iniciado!', 'success');
-      } catch (err) {
-        showToast(`✕ ${err.message}`, 'error');
-      } finally {
-        btn.disabled = false;
-      }
-    });
-  }
+  $('btn-render-ab-hooks')?.addEventListener('click', async () => {
+    if (!state.activeProject) return;
+    const btn = $('btn-render-ab-hooks');
+    btn.disabled = true;
+    try {
+      await syncStudioEditsToServer({ silent: true, rerender: false });
+      const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/ab-hooks/render`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ quality: 'hd720' })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Falha ao enfileirar lote A/B.');
+      state.activeProject = data.project;
+      renderStudio();
+      subscribeToProjectEvents(state.activeProject.id);
+      showToast('🎯 Lote de 3 vídeos A/B (720p) iniciado!', 'success');
+    } catch (err) {
+      showToast(`✕ ${err.message}`, 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
 
-  // Gerar Capas / Thumbnails de Alto CTR (9:16 + 16:9)
-  if ($('btn-gen-thumbnail')) {
-    $('btn-gen-thumbnail').addEventListener('click', async () => {
-      if (!state.activeProject) return;
-      const btn = $('btn-gen-thumbnail');
-      const orig = btn.textContent;
-      btn.disabled = true;
-      btn.textContent = '🖼️ Gerando Capas...';
-      try {
-        await syncStudioEditsToServer({ silent: true, rerender: false });
-        const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/thumbnail`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({})
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || 'Falha ao gerar capas CTR.');
-        state.activeProject = data.project;
-        renderOutputsPlayer();
-        showToast(data.message, 'success');
-      } catch (err) {
-        showToast(`✕ ${err.message}`, 'error');
-      } finally {
-        btn.disabled = false;
-        btn.textContent = orig;
-      }
-    });
-  }
+  // Capas CTR
+  $('btn-gen-thumbnail')?.addEventListener('click', async () => {
+    if (!state.activeProject) return;
+    const btn = $('btn-gen-thumbnail');
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '🖼️ Gerando Capas...';
+    try {
+      await syncStudioEditsToServer({ silent: true, rerender: false });
+      const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/thumbnail`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({})
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Falha ao gerar capas CTR.');
+      state.activeProject = data.project;
+      renderVisualQaAndThumbnails(state.activeProject);
+      showToast(data.message, 'success');
+    } catch (err) {
+      showToast(`✕ ${err.message}`, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  });
 
-  // Formulário Modo Talking Head + B-Roll IA
-  if ($('form-talkinghead')) {
-    $('form-talkinghead').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const file = $('th-video-file').files?.[0];
-      if (!file) return showToast('Selecione um vídeo gravado primeiro.', 'error');
+  // Talking Head
+  $('form-talkinghead')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const file = $('th-video-file').files?.[0];
+    if (!file) return showToast('Selecione um vídeo gravado primeiro.', 'error');
 
-      const btn = $('btn-submit-talkinghead');
-      const orig = btn.textContent;
-      btn.disabled = true;
-      btn.textContent = '⏳ Enviando vídeo para edição IA...';
+    const btn = $('btn-submit-talkinghead');
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '⏳ Enviando vídeo para edição IA...';
 
-      try {
-        const fd = new FormData();
-        fd.append('video', file);
-        fd.append('title', $('th-title').value.trim());
-        fd.append('format', $('th-format').value);
-        fd.append('captionStyle', $('th-caption-style').value);
-        fd.append('captionMode', $('th-caption-mode').value);
-        fd.append('colorGrade', $('th-color-grade').value);
-        fd.append('musicMood', $('th-music-mood').value);
-        fd.append('removeSilences', String($('th-remove-silences').checked));
-        fd.append('injectBroll', String($('th-inject-broll').checked));
+    try {
+      const fd = new FormData();
+      fd.append('video', file);
+      fd.append('title', $('th-title').value.trim());
+      fd.append('format', $('th-format').value);
+      fd.append('captionStyle', $('th-caption-style').value);
+      fd.append('captionMode', $('th-caption-mode').value);
+      fd.append('colorGrade', $('th-color-grade').value);
+      fd.append('musicMood', $('th-music-mood').value);
+      fd.append('removeSilences', String($('th-remove-silences').checked));
+      fd.append('injectBroll', String($('th-inject-broll').checked));
 
-        const res = await fetch('/api/talking-head', { method: 'POST', body: fd });
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || 'Falha ao iniciar Talking Head IA.');
+      const res = await fetch('/api/talking-head', { method: 'POST', body: fd });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Falha ao iniciar Talking Head IA.');
 
-        $('form-talkinghead').reset();
-        showToast('🎙️ Talking Head + B-Roll IA iniciado! Acompanhe em tempo real.', 'success');
-        await loadProjects();
-        await openProject(data.project.id);
-      } catch (err) {
-        showToast(`✕ ${err.message}`, 'error');
-      } finally {
-        btn.disabled = false;
-        btn.textContent = orig;
-      }
-    });
-  }
+      $('form-talkinghead').reset();
+      showToast('🎙️ Talking Head + B-Roll IA iniciado! Acompanhe em tempo real.', 'success');
+      await loadProjects();
+      await openProject(data.project.id);
+    } catch (err) {
+      showToast(`✕ ${err.message}`, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  });
 
-  // Auto-QA Visual + Storyboard 2x2
-  if ($('btn-run-visual-qa')) {
-    $('btn-run-visual-qa').addEventListener('click', async () => {
-      if (!state.activeProject) return;
-      const btn = $('btn-run-visual-qa');
-      const orig = btn.textContent;
-      btn.disabled = true;
-      btn.textContent = '👁️ Auditando...';
-      try {
-        const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/visual-qa`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ fileName: state.activeOutputFormat })
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || 'Falha no Auto-QA Visual.');
-        state.activeProject = data.project;
-        renderOutputsPlayer();
-        showToast(`👁️ Auto-QA Visual concluído: ★ ${data.visualQa.overallScore}/10`, 'success');
-      } catch (err) {
-        showToast(`✕ ${err.message}`, 'error');
-      } finally {
-        btn.disabled = false;
-        btn.textContent = orig;
-      }
-    });
-  }
+  // Auto-QA Visual
+  $('btn-run-visual-qa')?.addEventListener('click', async () => {
+    if (!state.activeProject) return;
+    const btn = $('btn-run-visual-qa');
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '👁️ Auditando...';
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/visual-qa`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fileName: state.activeOutputFormat })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Falha no Auto-QA Visual.');
+      state.activeProject = data.project;
+      renderVisualQaAndThumbnails(state.activeProject);
+      showToast(`👁️ Auto-QA Visual concluído: ★ ${data.visualQa.overallScore}/10`, 'success');
+    } catch (err) {
+      showToast(`✕ ${err.message}`, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  });
 
-  // Envio direto do MP4 finalizado para o Social360
-  if ($('btn-send-social360')) {
-    $('btn-send-social360').addEventListener('click', async () => {
-      if (!state.activeProject) return;
-      const btn = $('btn-send-social360');
-      const orig = btn.textContent;
-      btn.disabled = true;
-      btn.textContent = '⏳ Enviando...';
-      try {
-        const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/send-to-social360`, { method: 'POST' });
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || 'Falha ao enviar para o Social360.');
-        showToast(data.message, 'success');
-      } catch (err) {
-        showToast(`✕ ${err.message}`, 'error');
-      } finally {
-        btn.disabled = false;
-        btn.textContent = orig;
-      }
-    });
-  }
+  // Enviar ao Social360
+  $('btn-send-social360')?.addEventListener('click', async () => {
+    if (!state.activeProject) return;
+    const btn = $('btn-send-social360');
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '⏳ Enviando...';
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/send-to-social360`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Falha ao enviar para o Social360.');
+      showToast(data.message, 'success');
+    } catch (err) {
+      showToast(`✕ ${err.message}`, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  });
 
-  // Armazenamento & Limpeza de Disco
-  if ($('btn-refresh-storage')) $('btn-refresh-storage').addEventListener('click', loadStorageSummary);
-  if ($('btn-run-cleanup')) {
-    $('btn-run-cleanup').addEventListener('click', async () => {
-      if (!confirm('Limpar arquivos temporários e projetos/uploads mais antigos que 15 dias?')) return;
-      try {
-        const res = await fetch('/api/system/cleanup', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ retentionDays: 15 })
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error);
-        showToast(data.message, 'success');
-        await loadStorageSummary();
-      } catch (err) {
-        showToast(`✕ ${err.message}`, 'error');
-      }
-    });
-  }
+  // Armazenamento & Limpeza
+  $('btn-refresh-storage')?.addEventListener('click', loadStorageSummary);
+  $('btn-run-cleanup')?.addEventListener('click', async () => {
+    if (!confirm('Limpar arquivos temporários e projetos/uploads mais antigos que 15 dias?')) return;
+    try {
+      const res = await fetch('/api/system/cleanup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ retentionDays: 15 })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error);
+      showToast(data.message, 'success');
+      await loadStorageSummary();
+    } catch (err) {
+      showToast(`✕ ${err.message}`, 'error');
+    }
+  });
 
   $('btn-copy-video-url').addEventListener('click', async () => {
     const url = $('btn-download-mp4').href;
@@ -1819,10 +1840,12 @@
   $('btn-delete-project').addEventListener('click', async () => {
     if (!state.activeProject) return;
     if (!confirm('Deseja excluir este projeto e seus arquivos MP4?')) return;
+    debouncedAutoSave.cancel();
+    state.isDirty = false;
     await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}`, { method: 'DELETE' });
     showToast('Projeto excluído.', 'info');
     await loadProjects();
-    showCreateView();
+    await switchMainView('create');
   });
 
   // Login / Logout / Segurança
@@ -1922,9 +1945,10 @@
   $('in-project-music').addEventListener('change', async () => {
     const file = $('in-project-music').files?.[0];
     if (!file || !state.activeProject) return;
-    const fd = new FormData();
-    fd.append('music', file);
     try {
+      await flushPendingEditsBeforeAction();
+      const fd = new FormData();
+      fd.append('music', file);
       const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/music`, { method: 'POST', body: fd });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error);
@@ -1940,6 +1964,7 @@
 
   $('btn-remove-project-music').addEventListener('click', async () => {
     if (!state.activeProject) return;
+    try { await flushPendingEditsBeforeAction(); } catch {}
     const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/music`, { method: 'DELETE' });
     const data = await res.json();
     if (res.ok && data.ok) {
@@ -1949,7 +1974,7 @@
     }
   });
 
-  // Sincronização entre Preset de Duração e Campo Numérico Livre (10s a 300s)
+  // Preset de Duração e Campo Numérico Livre (10s a 300s)
   if ($('in-target-duration-preset') && $('in-target-duration')) {
     $('in-target-duration-preset').addEventListener('change', (e) => {
       if (e.target.value !== 'custom') {
@@ -1966,7 +1991,7 @@
     });
   }
 
-  // Sincronização de Clientes do Social360 no Novo Briefing
+  // Sincronização de Clientes do Social360
   $('btn-sync-social360-clients').addEventListener('click', () => loadSocial360Clients(true));
   $('in-social360-client').addEventListener('change', (e) => {
     const idx = e.target.value;
@@ -1984,7 +2009,7 @@
   });
 
   async function bootstrapApp() {
-    await loadHealth();
+    await Promise.all([loadHealth(), loadConfigOptions()]);
     const ok = await checkAuthStatus();
     if (!ok) return;
     await Promise.all([
@@ -1992,7 +2017,6 @@
       applyBrandKitDefaultsToBrief(),
       loadSocial360Clients(false)
     ]);
-    // Deep-link vindo do Social360 (?project=vid_...)
     const params = new URLSearchParams(window.location.search);
     const linkedId = params.get('project');
     if (linkedId) {

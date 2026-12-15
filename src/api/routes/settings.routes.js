@@ -1,0 +1,274 @@
+const fs = require('fs');
+const express = require('express');
+const {
+  VIDEO_FORMATS,
+  CAPTION_STYLES,
+  STYLE_THEMES,
+  COLOR_GRADES,
+  SCENE_LAYOUTS,
+  CAMERA_MOTIONS,
+  TRANSITION_STYLES,
+  MEDIA_STRATEGIES,
+  MUSIC_MOODS,
+  CAPTION_MODES,
+  VOICE_CATALOG,
+  BRIEFING_PRESETS
+} = require('../../contracts/designTokens');
+const { resolveLlmCredentials, testDirectorLlmConnection } = require('../../director');
+const { isJevActive, resolveJevConfig, testJevConnection } = require('../../director/jevDecider');
+const { loadSettings, getMaskedSettings, saveSettings, isMaskedValue } = require('../../config/settingsStore');
+const { isAuthActive } = require('../../auth/authMiddleware');
+const { checkFfmpegAvailable } = require('../../engine/ffmpeg');
+const { checkRemotionAvailable } = require('../../engine/remotionRenderer');
+const { getStorageSummary, runStorageCleanup } = require('../../engine/cleanup');
+const { resolveWhisperCredentials } = require('../../media/autoClipper');
+const { synthesizeVoicePreviewBuffer } = require('../../media/tts');
+const { requireApiKeyIfExternal } = require('../middlewares/security');
+const { uploadLogo } = require('../middlewares/uploads');
+
+const APP_VERSION = '2.6.0';
+const router = express.Router();
+
+router.get('/health', (req, res) => {
+  const ffmpeg = checkFfmpegAvailable();
+  const remotion = checkRemotionAvailable();
+  const activeLlm = resolveLlmCredentials();
+  const saved = loadSettings();
+  const jevCfg = resolveJevConfig();
+
+  res.json({
+    ok: ffmpeg.available,
+    service: 'video360-studio',
+    version: APP_VERSION,
+    storageEngine: 'sqlite-wal',
+    uptimeSec: Math.round(process.uptime()),
+    memoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+    ffmpeg,
+    remotion,
+    capabilities: {
+      directorLlm: activeLlm ? `${activeLlm.provider} (${activeLlm.model})` : 'native-smart-director',
+      directorLlmActive: Boolean(activeLlm),
+      remotionPro: remotion.available,
+      jevActive: isJevActive(),
+      jevModel: isJevActive() ? jevCfg.model : null,
+      whisperReady: Boolean(resolveWhisperCredentials()),
+      authActive: isAuthActive(),
+      brandKitLogo: Boolean(saved.brandKit?.logoPath && fs.existsSync(saved.brandKit.logoPath)),
+      pixabayBroll: Boolean(saved.media?.pixabayApiKey || process.env.PIXABAY_API_KEY),
+      pexelsBroll: Boolean(saved.media?.pexelsApiKey || process.env.PEXELS_API_KEY),
+      unsplashPhotos: Boolean(saved.media?.unsplashAccessKey || process.env.UNSPLASH_ACCESS_KEY),
+      wikimediaPhotos: true,
+      aiVisualProvider: saved.media?.aiVisualProvider || 'auto',
+      premiumTts: Boolean(saved.tts?.elevenLabsApiKey || saved.tts?.openaiApiKey || process.env.ELEVENLABS_API_KEY || process.env.OPENAI_API_KEY),
+      captionStylesCount: CAPTION_STYLES.length,
+      archetypesCount: SCENE_LAYOUTS.length,
+      colorGradesCount: COLOR_GRADES.length,
+      mcpEndpoint: '/mcp'
+    }
+  });
+});
+
+router.get('/config/options', (req, res) => {
+  res.json({
+    ok: true,
+    version: APP_VERSION,
+    formats: Object.values(VIDEO_FORMATS),
+    captionStyles: CAPTION_STYLES,
+    styleThemes: STYLE_THEMES,
+    colorGrades: COLOR_GRADES.map(({ id, name, icon, cssFilter, cssTint }) => ({ id, name, icon, cssFilter, cssTint })),
+    sceneLayouts: SCENE_LAYOUTS,
+    cameraMotions: CAMERA_MOTIONS,
+    transitionStyles: TRANSITION_STYLES,
+    mediaStrategies: MEDIA_STRATEGIES,
+    musicMoods: MUSIC_MOODS,
+    captionModes: CAPTION_MODES,
+    voices: VOICE_CATALOG,
+    briefingPresets: BRIEFING_PRESETS
+  });
+});
+
+router.get('/settings', requireApiKeyIfExternal, (req, res) => {
+  res.json({ ok: true, settings: getMaskedSettings() });
+});
+
+router.post('/settings', requireApiKeyIfExternal, (req, res) => {
+  try {
+    saveSettings(req.body || {});
+    res.json({
+      ok: true,
+      settings: getMaskedSettings(),
+      message: 'Configurações de LLMs, Mídia, Voz e Brand Kit salvas com sucesso!'
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+router.post('/settings/test-llm', requireApiKeyIfExternal, async (req, res) => {
+  try {
+    const saved = loadSettings().llm || {};
+    const { provider, model, apiKey, baseUrl } = req.body || {};
+    const realKey = (!apiKey || isMaskedValue(apiKey)) ? saved.apiKey : String(apiKey).trim();
+    const result = await testDirectorLlmConnection({
+      provider: provider || saved.provider || 'auto',
+      model: model !== undefined ? String(model).trim() : saved.model,
+      apiKey: realKey,
+      baseUrl: baseUrl !== undefined ? String(baseUrl).trim() : saved.baseUrl
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+router.post('/settings/test-jev', requireApiKeyIfExternal, async (req, res) => {
+  try {
+    const { apiKey, model, endpoint } = req.body || {};
+    const result = await testJevConnection({ apiKey, model, endpoint });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+router.post('/settings/test-pixabay', requireApiKeyIfExternal, async (req, res) => {
+  try {
+    const savedKey = loadSettings().media?.pixabayApiKey || process.env.PIXABAY_API_KEY || '';
+    const incoming = req.body?.pixabayApiKey;
+    const realKey = (!incoming || isMaskedValue(incoming)) ? savedKey : String(incoming).trim();
+    if (!realKey) {
+      return res.json({ ok: false, error: 'Informe sua Pixabay API Key (gratuita em pixabay.com/api/docs) para testar.' });
+    }
+    const r = await fetch(`https://pixabay.com/api/videos/?key=${encodeURIComponent(realKey)}&q=technology&per_page=3`);
+    const text = await r.text();
+    let data = null;
+    try { data = JSON.parse(text); } catch {}
+    if (r.ok && data) {
+      return res.json({
+        ok: true,
+        message: `Pixabay B-Roll HD conectado! (${data.totalHits || data.total || 0} vídeos disponíveis)`
+      });
+    }
+    return res.json({ ok: false, error: `Pixabay retornou HTTP ${r.status}: ${text.slice(0, 120)}` });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+router.post('/settings/test-pexels', requireApiKeyIfExternal, async (req, res) => {
+  try {
+    const savedKey = loadSettings().media?.pexelsApiKey || process.env.PEXELS_API_KEY || '';
+    const incoming = req.body?.pexelsApiKey;
+    const realKey = (!incoming || isMaskedValue(incoming)) ? savedKey : String(incoming).trim();
+    if (!realKey) {
+      return res.json({ ok: false, error: 'Informe sua Pexels API Key (gratuita em pexels.com/api) para testar.' });
+    }
+    const r = await fetch('https://api.pexels.com/videos/search?query=technology&per_page=1', {
+      headers: { 'Authorization': realKey }
+    });
+    const data = await r.json().catch(() => null);
+    if (r.ok && data) {
+      return res.json({
+        ok: true,
+        message: `Pexels B-Roll HD conectado! (${data.total_results || 0} vídeos disponíveis)`
+      });
+    }
+    return res.json({ ok: false, error: `Pexels retornou HTTP ${r.status}: ${data?.error || 'Chave inválida'}` });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+router.post('/settings/test-unsplash', requireApiKeyIfExternal, async (req, res) => {
+  try {
+    const savedKey = loadSettings().media?.unsplashAccessKey || process.env.UNSPLASH_ACCESS_KEY || '';
+    const incoming = req.body?.unsplashAccessKey;
+    const realKey = (!incoming || isMaskedValue(incoming)) ? savedKey : String(incoming).trim();
+    if (!realKey) {
+      return res.json({ ok: false, error: 'Informe sua Unsplash Access Key (gratuita em unsplash.com/developers) para testar.' });
+    }
+    const r = await fetch('https://api.unsplash.com/search/photos?query=technology&per_page=1', {
+      headers: { 'Authorization': `Client-ID ${realKey}`, 'Accept-Version': 'v1' }
+    });
+    const data = await r.json().catch(() => null);
+    if (r.ok && data) {
+      return res.json({
+        ok: true,
+        message: `Unsplash Editorial HD conectado! (${data.total || 0} fotos editoriais para animação 2.5D)`
+      });
+    }
+    return res.json({ ok: false, error: `Unsplash retornou HTTP ${r.status}: ${data?.errors?.join(', ') || 'Access Key inválida'}` });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Preview instantâneo de Voz Neural (retorna áudio MP3 direto para reprodução no browser!)
+router.post('/tts/preview', requireApiKeyIfExternal, async (req, res) => {
+  try {
+    const { text, voice, voiceProvider, speed } = req.body || {};
+    const result = await synthesizeVoicePreviewBuffer(text, {
+      voice: voice || 'auto',
+      voiceProvider: voiceProvider || 'auto',
+      speed: Number(speed) || 1.04
+    });
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-TTS-Provider', encodeURIComponent(result.provider || 'tts'));
+    res.send(result.buffer);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Brand Kit Logo
+router.get('/brandkit/logo', (req, res) => {
+  const logoPath = loadSettings().brandKit?.logoPath;
+  if (!logoPath || !fs.existsSync(logoPath)) return res.status(404).end();
+  res.setHeader('Cache-Control', 'no-store');
+  res.sendFile(logoPath);
+});
+
+router.post('/brandkit/logo', requireApiKeyIfExternal, uploadLogo.single('logo'), (req, res) => {
+  if (!req.file) return res.status(400).json({ ok: false, error: 'Envie um arquivo PNG, JPG ou WebP.' });
+  const prev = loadSettings().brandKit?.logoPath;
+  if (prev && prev !== req.file.path && fs.existsSync(prev)) {
+    try { fs.unlinkSync(prev); } catch {}
+  }
+  saveSettings({ brandKit: { logoPath: req.file.path } });
+  res.json({ ok: true, logoUrl: `/api/brandkit/logo?t=${Date.now()}`, message: 'Logo PNG do Brand Kit atualizado!' });
+});
+
+router.delete('/brandkit/logo', requireApiKeyIfExternal, (req, res) => {
+  const prev = loadSettings().brandKit?.logoPath;
+  if (prev && fs.existsSync(prev)) {
+    try { fs.unlinkSync(prev); } catch {}
+  }
+  saveSettings({ brandKit: { logoPath: '' } });
+  res.json({ ok: true, message: 'Logo do Brand Kit removido.' });
+});
+
+// Armazenamento & Limpeza
+router.get('/system/storage', requireApiKeyIfExternal, (req, res) => {
+  res.json({ ok: true, storage: getStorageSummary() });
+});
+
+router.post('/system/cleanup', requireApiKeyIfExternal, (req, res) => {
+  try {
+    const retentionDays = Math.max(1, Math.min(365, Number(req.body?.retentionDays) || 15));
+    const cleanOrphanWorkOnly = Boolean(req.body?.cleanOrphanWorkOnly);
+    const result = runStorageCleanup({ retentionDays, cleanOrphanWorkOnly });
+    res.json({
+      ok: true,
+      ...result,
+      message: `🧹 Limpeza concluída: ${result.removedDirs} pasta(s) removida(s), ${result.freedMb} MB liberados!`
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+module.exports = {
+  APP_VERSION,
+  settingsRouter: router
+};

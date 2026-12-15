@@ -2,15 +2,13 @@ const fs = require('fs');
 const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
 const { runFfmpeg, probeDuration } = require('../engine/ffmpeg');
 const { loadSettings } = require('../config/settingsStore');
+const { VOICE_CATALOG } = require('../contracts/designTokens');
 
 /**
- * Motor TTS Neural Multi-Provedor (pt-BR)
- * Prioridade no modo 'auto':
- * 1) ElevenLabs (se configurado)
- * 2) OpenAI TTS (se configurado)
- * 3) Microsoft Edge Neural PT-BR (100% gratuito, qualidade de estúdio + Word Timestamps reais!)
- * 4) Google Translate TTS (fallback)
- * 5) Silêncio seguro
+ * Motor TTS Neural Multi-Provedor (pt-BR — Video360 Studio v2.6)
+ * - Respeita 100% a voz escolhida no projeto (`pt-BR-AntonioNeural`, `pt-BR-FranciscaNeural`, `pt-BR-ThalitaMultilingualNeural`, OpenAI, ElevenLabs).
+ * - Captura WordBoundaries reais para sincronia Karaokê exata.
+ * - Suporta preview rápido em memória (`synthesizeVoicePreviewBuffer`) para o botão "🔊 Ouvir Voz" na UI.
  */
 
 const EDGE_VOICES_PTBR = [
@@ -18,6 +16,8 @@ const EDGE_VOICES_PTBR = [
   { id: 'pt-BR-FranciscaNeural', name: 'Francisca Neural (Feminina Comercial · Natural)' },
   { id: 'pt-BR-ThalitaMultilingualNeural', name: 'Thalita Neural (Feminina Dinâmica · Moderna)' }
 ];
+
+const OPENAI_VOICES = ['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'];
 
 function splitIntoChunks(text, maxLen = 175) {
   const clean = String(text || '').replace(/[*#_~`]/g, '').replace(/\s+/g, ' ').trim();
@@ -47,9 +47,55 @@ function splitIntoChunks(text, maxLen = 175) {
   return chunks;
 }
 
-/**
- * Microsoft Edge Neural TTS (Gratuito, qualidade de estúdio + timestamps exatos por palavra).
- */
+function resolveEffectiveVoiceOptions(options = {}) {
+  const saved = loadSettings();
+  const savedTts = saved.tts || {};
+  const savedOpenAiFallback = saved.llm?.provider === 'openai' ? saved.llm?.apiKey : '';
+
+  let rawVoice = String(options.voice || '').trim();
+  let rawProvider = String(options.voiceProvider || '').trim().toLowerCase();
+
+  if (rawVoice.startsWith('openai:')) {
+    rawProvider = 'openai';
+    rawVoice = rawVoice.split(':')[1] || 'onyx';
+  } else if (rawVoice.startsWith('elevenlabs:')) {
+    rawProvider = 'elevenlabs';
+    rawVoice = rawVoice.split(':')[1] || '';
+  } else if (/Neural$/i.test(rawVoice) && (!rawProvider || rawProvider === 'auto')) {
+    rawProvider = 'edge-neural';
+  }
+
+  const voiceProvider = (rawProvider && rawProvider !== 'auto')
+    ? rawProvider
+    : (savedTts.provider || 'auto');
+
+  const edgeVoice = /Neural$/i.test(rawVoice)
+    ? rawVoice
+    : (options.edgeVoice || savedTts.edgeVoice || 'pt-BR-AntonioNeural');
+
+  const openaiVoice = OPENAI_VOICES.includes(rawVoice)
+    ? rawVoice
+    : (OPENAI_VOICES.includes(savedTts.openaiVoice) ? savedTts.openaiVoice : 'onyx');
+
+  const elevenVoiceId = (voiceProvider === 'elevenlabs' && rawVoice && rawVoice !== 'default')
+    ? rawVoice
+    : (options.elevenLabsVoiceId || savedTts.elevenLabsVoiceId || process.env.ELEVENLABS_VOICE_ID);
+
+  const speed = Math.max(0.8, Math.min(1.35, Number(options.speed) || 1.04));
+  const openaiApiKey = options.openaiApiKey || savedTts.openaiApiKey || savedOpenAiFallback || process.env.OPENAI_API_KEY;
+  const elevenLabsApiKey = options.elevenLabsApiKey || savedTts.elevenLabsApiKey || process.env.ELEVENLABS_API_KEY;
+
+  return {
+    voiceProvider,
+    edgeVoice,
+    openaiVoice,
+    elevenVoiceId,
+    speed,
+    openaiApiKey,
+    elevenLabsApiKey
+  };
+}
+
 async function synthesizeEdgeNeural(text, voice = 'pt-BR-AntonioNeural', speed = 1.0) {
   const tts = new MsEdgeTTS();
   const ratePct = Math.round(((Math.max(0.8, Math.min(1.35, Number(speed) || 1.0)) - 1.0) * 100));
@@ -111,7 +157,7 @@ async function synthesizeOpenAi(text, voice = 'onyx', speed = 1.0, apiKey) {
     body: JSON.stringify({
       model: 'tts-1',
       input: text,
-      voice: ['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'].includes(voice) ? voice : 'onyx',
+      voice: OPENAI_VOICES.includes(voice) ? voice : 'onyx',
       speed: Math.max(0.75, Math.min(1.5, Number(speed) || 1.0)),
       response_format: 'mp3'
     })
@@ -155,87 +201,102 @@ async function synthesizeGoogleFree(text) {
   return Buffer.concat(buffers);
 }
 
-/**
- * Gera narração em MP3 normalizado (48kHz stereo) e retorna caminho + duração exata + wordTimings reais.
- */
-async function generateSceneVoiceover(text, outMp3Path, options = {}) {
-  const saved = loadSettings();
-  const savedTts = saved.tts || {};
-  const savedOpenAiFallback = saved.llm?.provider === 'openai' ? saved.llm?.apiKey : '';
+async function synthesizeRawBufferWithCascade(cleanText, resolved) {
+  const {
+    voiceProvider,
+    edgeVoice,
+    openaiVoice,
+    elevenVoiceId,
+    speed,
+    openaiApiKey,
+    elevenLabsApiKey
+  } = resolved;
 
-  const voiceProvider = (options.voiceProvider && options.voiceProvider !== 'auto')
-    ? options.voiceProvider
-    : (savedTts.provider || 'auto');
-  const openaiVoice = options.voice && ['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'].includes(options.voice)
-    ? options.voice
-    : (savedTts.openaiVoice || 'onyx');
-  const edgeVoice = (options.edgeVoice || savedTts.edgeVoice || 'pt-BR-AntonioNeural');
-  const elevenVoiceId = options.elevenLabsVoiceId || savedTts.elevenLabsVoiceId || process.env.ELEVENLABS_VOICE_ID;
-  const speed = options.speed || 1.04;
-  const fallbackDurationSec = options.fallbackDurationSec || 4.5;
-  const openaiApiKey = options.openaiApiKey || savedTts.openaiApiKey || savedOpenAiFallback || process.env.OPENAI_API_KEY;
-  const elevenLabsApiKey = options.elevenLabsApiKey || savedTts.elevenLabsApiKey || process.env.ELEVENLABS_API_KEY;
-
-  const cleanText = String(text || '').replace(/[*#_~`]/g, '').trim();
-  const rawPath = outMp3Path.replace(/\.mp3$/i, '_raw.mp3');
-  let providerUsed = 'silence';
   let buffer = null;
+  let providerUsed = 'silence';
   let wordTimings = [];
 
-  if (cleanText.length > 0) {
-    // 1. ElevenLabs
-    if (!buffer && (voiceProvider === 'elevenlabs' || (voiceProvider === 'auto' && elevenLabsApiKey)) && elevenLabsApiKey) {
-      try {
-        buffer = await synthesizeElevenLabs(cleanText, elevenVoiceId, elevenLabsApiKey);
-        providerUsed = 'elevenlabs';
-      } catch (err) {
-        console.warn(`⚠️ [TTS] ElevenLabs falhou (${err.message}). Tentando próximo motor...`);
-      }
-    }
+  if (!cleanText) return { buffer: null, providerUsed, wordTimings };
 
-    // 2. OpenAI TTS
-    if (!buffer && (voiceProvider === 'openai' || (voiceProvider === 'auto' && openaiApiKey)) && openaiApiKey) {
-      try {
-        buffer = await synthesizeOpenAi(cleanText, openaiVoice, speed, openaiApiKey);
-        providerUsed = 'openai-tts';
-      } catch (err) {
-        console.warn(`⚠️ [TTS] OpenAI TTS falhou (${err.message}). Tentando Edge Neural PT-BR...`);
-      }
+  if (!buffer && (voiceProvider === 'elevenlabs' || (voiceProvider === 'auto' && elevenLabsApiKey)) && elevenLabsApiKey) {
+    try {
+      buffer = await synthesizeElevenLabs(cleanText, elevenVoiceId, elevenLabsApiKey);
+      providerUsed = 'elevenlabs';
+    } catch (err) {
+      console.warn(`⚠️ [TTS] ElevenLabs falhou (${err.message}). Tentando próximo motor...`);
     }
+  }
 
-    // 3. Microsoft Edge Neural PT-BR (Gratuito, qualidade de estúdio + Word Timestamps!)
-    if (!buffer && (voiceProvider === 'edge-neural' || voiceProvider === 'auto')) {
+  if (!buffer && (voiceProvider === 'openai' || (voiceProvider === 'auto' && openaiApiKey)) && openaiApiKey) {
+    try {
+      buffer = await synthesizeOpenAi(cleanText, openaiVoice, speed, openaiApiKey);
+      providerUsed = `openai-tts (${openaiVoice})`;
+    } catch (err) {
+      console.warn(`⚠️ [TTS] OpenAI TTS falhou (${err.message}). Tentando Edge Neural PT-BR...`);
+    }
+  }
+
+  if (!buffer && (voiceProvider === 'edge-neural' || voiceProvider === 'auto' || !buffer)) {
+    if (voiceProvider !== 'none' && voiceProvider !== 'google-free') {
       try {
         const edgeRes = await synthesizeEdgeNeural(cleanText, edgeVoice, speed);
         buffer = edgeRes.buffer;
         wordTimings = edgeRes.wordTimings || [];
         providerUsed = `edge-neural (${edgeVoice})`;
       } catch (err) {
-        console.warn(`⚠️ [TTS] Edge Neural falhou (${err.message}). Tentando Google TTS fallback...`);
-      }
-    }
-
-    // 4. Google Translate TTS (fallback gratuito)
-    if (!buffer && voiceProvider !== 'none') {
-      try {
-        buffer = await synthesizeGoogleFree(cleanText);
-        providerUsed = 'google-tts';
-      } catch (err) {
-        console.warn(`⚠️ [TTS] Google TTS falhou (${err.message}). Gerando faixa silenciosa segura.`);
+        console.warn(`⚠️ [TTS] Edge Neural (${edgeVoice}) falhou (${err.message}). Tentando Google TTS fallback...`);
       }
     }
   }
 
+  if (!buffer && voiceProvider !== 'none') {
+    try {
+      buffer = await synthesizeGoogleFree(cleanText);
+      providerUsed = 'google-tts';
+    } catch (err) {
+      console.warn(`⚠️ [TTS] Google TTS falhou (${err.message}).`);
+    }
+  }
+
+  return { buffer, providerUsed, wordTimings };
+}
+
+/**
+ * Preview rápido de voz em MP3 (em memória, ~1.2s) para o botão "🔊 Ouvir Voz" na UI.
+ */
+async function synthesizeVoicePreviewBuffer(text, options = {}) {
+  const sampleText = String(text || 'Olá! Esta é uma amostra da locução neural do Video360 Studio para o seu vídeo.')
+    .replace(/[*#_~`]/g, '')
+    .trim()
+    .slice(0, 280);
+  const resolved = resolveEffectiveVoiceOptions(options);
+  const { buffer, providerUsed } = await synthesizeRawBufferWithCascade(sampleText, resolved);
+  if (!buffer || buffer.length < 400) {
+    throw new Error('Não foi possível sintetizar amostra de voz no momento.');
+  }
+  return { buffer, provider: providerUsed };
+}
+
+/**
+ * Gera narração em MP3 normalizado (48kHz stereo) e retorna caminho + duração exata + wordTimings reais.
+ */
+async function generateSceneVoiceover(text, outMp3Path, options = {}) {
+  const resolved = resolveEffectiveVoiceOptions(options);
+  const fallbackDurationSec = Number(options.fallbackDurationSec) || 4.5;
+  const cleanText = String(text || '').replace(/[*#_~`]/g, '').trim();
+  const rawPath = outMp3Path.replace(/\.mp3$/i, '_raw.mp3');
+
+  const { buffer, providerUsed, wordTimings } = await synthesizeRawBufferWithCascade(cleanText, resolved);
+
   if (buffer && buffer.length > 400) {
     fs.writeFileSync(rawPath, buffer);
     const atempoVal = providerUsed === 'google-tts'
-      ? Math.max(0.85, Math.min(1.35, Number(speed) || 1.04))
+      ? Math.max(0.85, Math.min(1.35, resolved.speed))
       : 1.0;
 
-    // Normalização de loudness (-16 LUFS broadcast social) + 0.35s de respiro final
     const filterChain = atempoVal !== 1.0
       ? `atempo=${atempoVal.toFixed(2)},apad=pad_dur=0.35`
-      : `apad=pad_dur=0.35`;
+      : 'apad=pad_dur=0.35';
 
     const rawDur = await probeDuration(rawPath);
     const targetDur = rawDur > 0 ? (rawDur / atempoVal) + 0.35 : fallbackDurationSec;
@@ -262,8 +323,7 @@ async function generateSceneVoiceover(text, outMp3Path, options = {}) {
     };
   }
 
-  // Fallback silencioso seguro
-  const dur = Math.max(3.0, Number(fallbackDurationSec) || 4.5);
+  const dur = Math.max(3.0, fallbackDurationSec);
   await runFfmpeg([
     '-y',
     '-f', 'lavfi',
@@ -284,5 +344,8 @@ async function generateSceneVoiceover(text, outMp3Path, options = {}) {
 
 module.exports = {
   EDGE_VOICES_PTBR,
+  VOICE_CATALOG,
+  resolveEffectiveVoiceOptions,
+  synthesizeVoicePreviewBuffer,
   generateSceneVoiceover
 };

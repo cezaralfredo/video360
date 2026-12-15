@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=2.5.1">
+  <link rel="stylesheet" href="/css/style.css?v=2.6.0">
 </head>
 <body>
   <!-- Tela de Login (ativa quando Proteção de Acesso estiver ligada) -->
@@ -32,12 +32,13 @@
       <button type="submit" id="btn-login-submit" class="btn-primary-lg full-w">🔐 Entrar no Estúdio</button>
     </form>
   </div>
+
   <header class="topbar">
     <div class="brand-wrap">
       <div class="brand-logo">🎬</div>
       <div>
         <h1 class="brand-title">Video360 Studio</h1>
-        <span class="brand-sub">Agente Diretor + Editor IA Multi-Formato + MCP</span>
+        <span class="brand-sub">Agente Diretor + Remotion Pro 2.5D + Multi-Formato + MCP</span>
       </div>
     </div>
     <div class="topbar-actions">
@@ -89,8 +90,14 @@
         <div class="panel-header">
           <div>
             <h2>🧠 Novo Briefing para o Agente Diretor</h2>
-            <p>Descreva a ideia, cole um artigo ou envie instruções — o Agente Diretor cria o roteiro em cenas, escolhe o ritmo, legendas e B-roll automaticamente.</p>
+            <p>Escolha um template rápido ou descreva sua ideia/roteiro — o Agente Diretor cria cenas dinâmicas com 8 arquétipos visuais, locução neural sincronizada e Motion Graphics 2.5D.</p>
           </div>
+        </div>
+
+        <!-- Templates Criativos 1-Clique -->
+        <div id="brief-presets-bar" class="presets-bar">
+          <span class="presets-bar-label">✨ Templates 1-Clique:</span>
+          <div id="brief-presets-list" style="display:flex; gap:7px; flex-wrap:wrap;"></div>
         </div>
 
         <form id="form-direct-video" class="brief-form">
@@ -100,27 +107,63 @@
               <input type="text" id="in-title" required placeholder="Ex: 3 erros que travam a escala com IA nas empresas em 2026">
             </div>
             <div class="field-group">
-              <label for="in-caption-style">Estilo Visual &amp; Legendas</label>
+              <label for="in-caption-style">🎨 Estilo Visual &amp; Legendas (8 Temas)</label>
               <select id="in-caption-style">
                 <option value="auto">⚡ Automático (Jev System 1 escolhe pelo tema)</option>
-                <option value="hormozi-bold" selected>🔥 Hormozi Impact (Montserrat Black + Destaque)</option>
+                <option value="hormozi-bold" selected>🔥 Hormozi Impact (Montserrat Black + Amarelo)</option>
+                <option value="neon-cyber">🟣 Neon Tech / SaaS (Violeta &amp; Ciano Futurista)</option>
+                <option value="minimal-apple">🤍 Minimal Keynote (Vidro Fosco &amp; Clean)</option>
                 <option value="editorial-clean">🌑 Editorial Dark (Clean &amp; Corporativo)</option>
-                <option value="news-alert">🚨 Breaking News (Pílula + Alto Contraste)</option>
                 <option value="luxury-gold">👑 Editorial Luxo (Playfair + Dourado)</option>
+                <option value="cinema-sub">🎞️ Cinema Editorial (Legenda Âmbar de Filme)</option>
+                <option value="news-alert">🚨 Breaking News (Pílula + Alto Contraste)</option>
                 <option value="viral-hook">⚡ Gancho Viral (Hero Centralizado)</option>
               </select>
             </div>
           </div>
 
           <div class="field-group">
-            <label for="in-instruction">Instruções ao Agente Diretor / Roteiro Base</label>
-            <textarea id="in-instruction" rows="4" placeholder="Ex: Tom executivo e direto ao ponto, foco em ROI para diretores de marketing. Crie um gancho forte nos primeiros 3 segundos e feche convidando para salvar o vídeo..."></textarea>
+            <label for="in-instruction">Instruções ao Agente Diretor / Roteiro / Tópicos ou URL</label>
+            <textarea id="in-instruction" rows="4" placeholder="Ex: 1) Mostre o problema do atendimento manual lento. 2) Destaque +72% de conversão com agentes de IA. 3) Liste 3 passos práticos de implantação e feche convidando para clicar no link da bio..."></textarea>
+          </div>
+
+          <div class="grid-3">
+            <div class="field-group">
+              <label for="in-voice">🎙️ Voz do Locutor Neural</label>
+              <div class="inline-control-row">
+                <select id="in-voice">
+                  <option value="auto">✨ Automático (Padrão do Estúdio)</option>
+                  <option value="pt-BR-AntonioNeural" selected>🎙️ Antônio Neural (Masculina Executiva)</option>
+                  <option value="pt-BR-FranciscaNeural">🎙️ Francisca Neural (Feminina Comercial)</option>
+                  <option value="pt-BR-ThalitaMultilingualNeural">⚡ Thalita Neural (Feminina Dinâmica)</option>
+                  <option value="openai:onyx">🧠 OpenAI Onyx (Grave · Requer Key)</option>
+                  <option value="openai:nova">🧠 OpenAI Nova (Feminina · Requer Key)</option>
+                  <option value="openai:alloy">🧠 OpenAI Alloy (Corporativa · Requer Key)</option>
+                  <option value="elevenlabs:default">🔥 ElevenLabs Custom (Requer Key)</option>
+                </select>
+                <button type="button" id="btn-preview-brief-voice" class="btn-ghost-sm" title="Ouvir amostra desta voz agora">🔊 Ouvir</button>
+              </div>
+            </div>
+            <div class="field-group">
+              <label for="in-voice-speed">⏩ Velocidade da Locução</label>
+              <div class="range-row">
+                <input type="range" id="in-voice-speed" min="0.85" max="1.30" step="0.01" value="1.05">
+                <span id="in-voice-speed-val" class="range-val">1.05×</span>
+              </div>
+            </div>
+            <div class="field-group">
+              <label for="in-music-volume">🎚️ Volume da Trilha (Auto-Ducking)</label>
+              <div class="range-row">
+                <input type="range" id="in-music-volume" min="0" max="55" step="1" value="24">
+                <span id="in-music-volume-val" class="range-val">24%</span>
+              </div>
+            </div>
           </div>
 
           <div class="grid-3">
             <div class="field-group">
               <label for="in-social360-client">Importar Marca do Social360</label>
-              <div style="display:flex; gap:8px;">
+              <div class="inline-control-row">
                 <select id="in-social360-client">
                   <option value="">✨ Brand Kit padrão</option>
                 </select>
@@ -141,13 +184,16 @@
               </select>
             </div>
             <div class="field-group">
-              <label for="in-color-grade">🎨 Color Grading (LUT Cinema)</label>
+              <label for="in-color-grade">🎨 Color Grading (9 LUTs Cinema)</label>
               <select id="in-color-grade">
                 <option value="auto" selected>✨ Automático (pelo Estilo)</option>
                 <option value="teal-orange">🎬 Teal &amp; Orange (Cinema)</option>
+                <option value="cyber-neon">🟣 Cyber Neon (Tech &amp; IA)</option>
                 <option value="editorial-moody">🌑 Editorial Dark Moody</option>
                 <option value="clean-corporate">💼 Clean Corporate HD</option>
                 <option value="luxury-warm">👑 Luxury Warm Gold</option>
+                <option value="vintage-film">🎞️ Kodak 35mm Warm Film</option>
+                <option value="mono-noir">⚫ Mono Noir (P&amp;B Contraste)</option>
                 <option value="none">🚫 Natural (Sem LUT)</option>
               </select>
             </div>
@@ -155,7 +201,7 @@
 
           <div class="grid-3">
             <div class="field-group">
-              <label for="in-music-mood">🎵 Trilha Sonora (com Auto-Ducking)</label>
+              <label for="in-music-mood">🎵 Trilha Sonora</label>
               <select id="in-music-mood">
                 <option value="corporate-modern" selected>💼 Corporativo Moderno</option>
                 <option value="tech-energetic">⚡ Tech Dinâmico (120 BPM)</option>
@@ -173,20 +219,22 @@
               </select>
             </div>
             <div class="field-group">
-              <label for="in-target-duration">⏱️ Duração Alvo (10s a 300s · máx. 5 min)</label>
+              <label for="in-target-duration">⏱️ Duração Alvo (10s a 300s)</label>
               <div class="duration-input-row">
                 <select id="in-target-duration-preset" title="Atalhos de duração">
                   <option value="15">⚡ 15s</option>
+                  <option value="25">🚨 25s</option>
                   <option value="30" selected>📱 30s</option>
+                  <option value="35">💎 35s</option>
                   <option value="45">🎯 45s</option>
                   <option value="60">🎬 60s</option>
                   <option value="90">📺 90s</option>
                   <option value="120">🎥 2 min</option>
                   <option value="180">🎞️ 3 min</option>
-                  <option value="300">📽️ 5 min (Máx.)</option>
+                  <option value="300">📽️ 5 min</option>
                   <option value="custom">✏️ Livre</option>
                 </select>
-                <input type="number" id="in-target-duration" min="10" max="300" step="1" value="30" title="Digite a duração desejada em segundos (mín. 10s, máx. 300s)">
+                <input type="number" id="in-target-duration" min="10" max="300" step="1" value="30" title="Duração desejada em segundos (10s a 300s)">
                 <span class="duration-unit">seg</span>
               </div>
             </div>
@@ -246,11 +294,11 @@
             <div style="display:flex; flex-direction:column; gap:8px;">
               <label class="checkbox-inline">
                 <input type="checkbox" id="in-sfx-enabled" checked>
-                <span>🔊 Ativar SFX Whoosh suave nas trocas de cena</span>
+                <span>🔊 Ativar Sound Design (Hook Boom + Whoosh + UI Pop + -14 LUFS)</span>
               </label>
               <label class="checkbox-inline">
                 <input type="checkbox" id="in-auto-render">
-                <span>Já renderizar MP4 automaticamente após criar o Blueprint</span>
+                <span>Já renderizar MP4 (720p rápido) automaticamente após criar o Blueprint</span>
               </label>
             </div>
             <button type="submit" id="btn-submit-direct" class="btn-primary-lg">
@@ -268,29 +316,55 @@
         </form>
       </section>
 
-      <!-- VIEW 2: Estúdio do Projeto (Chat Diretor + Cenas + Player Multi-Formato) -->
+      <!-- VIEW 2: Estúdio do Projeto (Chat Diretor + Cenas + Live Preview + Player Multi-Formato) -->
       <section id="view-studio" class="studio-grid hidden">
-        <!-- Guia de Próximos Passos (visível enquanto o projeto está em rascunho) -->
         <div id="studio-next-steps" class="next-steps-banner hidden">
           <div class="next-steps-head">
-            <strong>✅ Blueprint criado com sucesso! Próximos passos:</strong>
+            <strong>✅ Blueprint criado! Próximos passos no Estúdio:</strong>
           </div>
           <div class="next-steps-grid">
-            <div class="ns-item"><span>1</span> Revise as cenas à esquerda (ou peça mudanças no <strong>Chat Diretor</strong>)</div>
-            <div class="ns-item"><span>2</span> Opcional: envie foto/vídeo próprio na cena ou rode <strong>⚡ Auditar Gancho</strong></div>
-            <div class="ns-item"><span>3</span> Clique em <strong>⚡ Preview 480p</strong>, <strong>⚡ Rápido 720p</strong> ou <strong>🚀 Final 1080p</strong> à direita para gerar o MP4</div>
+            <div class="ns-item"><span>1</span> Edite cenas, adicione etapas, troque estilo/voz ou use o <strong>Chat Diretor</strong></div>
+            <div class="ns-item"><span>2</span> Veja o <strong>Preview Ao Vivo</strong> à direita, ouça a voz (🔊) ou gere <strong>3 Ganchos A/B</strong></div>
+            <div class="ns-item"><span>3</span> Clique em <strong>⚡ Preview 480p</strong>, <strong>⚡ Rápido 720p</strong> ou <strong>🚀 Final 1080p</strong> para gerar o MP4</div>
           </div>
         </div>
 
-        <!-- Coluna Esquerda: Chat Diretor + Cenas -->
+        <!-- Coluna Esquerda: Identidade + Chat Diretor + Cenas -->
         <div class="studio-col">
           <div class="panel-card">
             <div class="panel-header compact">
-              <div>
+              <div style="flex:1; min-width:0;">
                 <h2 id="st-project-title">Projeto</h2>
                 <span id="st-project-meta" class="meta-line"></span>
               </div>
-              <button id="btn-delete-project" class="btn-danger-sm">Excluir</button>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <button type="button" id="btn-duplicate-project" class="btn-ghost-sm" title="Criar cópia deste projeto">📋 Duplicar</button>
+                <button type="button" id="btn-delete-project" class="btn-danger-sm">Excluir</button>
+              </div>
+            </div>
+
+            <!-- Edição Rápida de Título, Marca e Cores do Projeto -->
+            <div class="studio-brand-bar">
+              <div>
+                <span class="scene-field-label">Título do Projeto</span>
+                <input type="text" id="st-title-input" placeholder="Título do vídeo">
+              </div>
+              <div>
+                <span class="scene-field-label">Marca</span>
+                <input type="text" id="st-brand-name" placeholder="Nome da Marca">
+              </div>
+              <div>
+                <span class="scene-field-label">@Handle</span>
+                <input type="text" id="st-brand-handle" placeholder="@marca">
+              </div>
+              <div>
+                <span class="scene-field-label" title="Cor primária">Cor 1</span>
+                <input type="color" id="st-brand-primary" value="#0052FF" class="color-mini">
+              </div>
+              <div>
+                <span class="scene-field-label" title="Cor de destaque">Cor 2</span>
+                <input type="color" id="st-brand-accent" value="#00D2FF" class="color-mini">
+              </div>
             </div>
 
             <!-- Auditoria System 1 (Jev via OpenRouter) -->
@@ -306,7 +380,7 @@
               </div>
             </div>
 
-            <!-- Fábrica A/B de 3 Ganchos (Multi-Hook Agent) -->
+            <!-- Fábrica A/B de 3 Ganchos -->
             <div id="ab-hooks-box" class="ab-hooks-box">
               <div class="jev-audit-top">
                 <span class="section-label" style="margin-bottom:0;">🎯 Fábrica A/B de Ganchos (3 Variações da Cena 1)</span>
@@ -321,11 +395,19 @@
             </div>
 
             <!-- Chat Copiloto com Agente Diretor -->
-            <div class="director-chat-box">
-              <div class="section-label">💬 Chat com o Agente Diretor (Edite o vídeo conversando)</div>
+            <div class="director-chat-box" style="margin-top:14px;">
+              <div class="section-label">💬 Chat com o Agente Diretor (Comandos em Português)</div>
+              <div id="chat-quick-chips" class="chat-quick-chips">
+                <button type="button" class="chat-chip" data-cmd="Adicione o formato 16:9">+ Formato 16:9</button>
+                <button type="button" class="chat-chip" data-cmd="Mude estilo para Neon Tech e LUT Cyber Neon">🟣 Neon Tech</button>
+                <button type="button" class="chat-chip" data-cmd="Mude estilo para Minimal Keynote">🤍 Minimal Keynote</button>
+                <button type="button" class="chat-chip" data-cmd="Mude a voz para Francisca e deixe mais dinâmico">🎙️ Voz Feminina</button>
+                <button type="button" class="chat-chip" data-cmd="Coloque linha do tempo na cena 2">🧭 Roadmap Cena 2</button>
+                <button type="button" class="chat-chip" data-cmd="Mude LUT para Kodak 35mm">🎞️ Kodak 35mm</button>
+              </div>
               <div id="chat-messages" class="chat-messages"></div>
               <form id="form-chat-director" class="chat-input-row">
-                <input type="text" id="in-chat-instruction" placeholder="Ex: Adiciona 16:9, muda legenda para Editorial Luxo e deixa mais dinâmico..." required>
+                <input type="text" id="in-chat-instruction" placeholder="Ex: Adicione uma cena sobre suporte 24h, coloque KPI na cena 2 e voz Thalita..." required>
                 <button type="submit" id="btn-send-chat" class="btn-primary-sm">Enviar</button>
               </form>
             </div>
@@ -334,7 +416,7 @@
           <!-- Inspetor de Cenas & Acabamento do Blueprint -->
           <div class="panel-card">
             <div class="panel-header compact">
-              <h3>🎞️ Cenas &amp; Acabamento (Áudio / Transições)</h3>
+              <h3>🎞️ Acabamento, Áudio &amp; Cenas</h3>
               <div class="version-toolbar">
                 <button type="button" id="btn-undo-bp" class="btn-ghost-sm" title="Desfazer (Undo)" disabled>↩️ Desfazer</button>
                 <button type="button" id="btn-redo-bp" class="btn-ghost-sm" title="Refazer (Redo)" disabled>↪️ Refazer</button>
@@ -346,6 +428,33 @@
 
             <div class="studio-finish-bar">
               <div class="field-group">
+                <label for="st-caption-style">🎨 Estilo Visual &amp; Legendas</label>
+                <select id="st-caption-style">
+                  <option value="hormozi-bold">🔥 Hormozi Impact</option>
+                  <option value="neon-cyber">🟣 Neon Tech / SaaS</option>
+                  <option value="minimal-apple">🤍 Minimal Keynote</option>
+                  <option value="editorial-clean">🌑 Editorial Dark</option>
+                  <option value="luxury-gold">👑 Editorial Luxo</option>
+                  <option value="cinema-sub">🎞️ Cinema Editorial</option>
+                  <option value="news-alert">🚨 Breaking News</option>
+                  <option value="viral-hook">⚡ Gancho Viral</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="st-color-grade">🎨 Color Grading (LUT)</label>
+                <select id="st-color-grade">
+                  <option value="auto">✨ Automático (pelo Estilo)</option>
+                  <option value="teal-orange">🎬 Teal &amp; Orange</option>
+                  <option value="cyber-neon">🟣 Cyber Neon</option>
+                  <option value="editorial-moody">🌑 Editorial Moody</option>
+                  <option value="clean-corporate">💼 Clean Corporate</option>
+                  <option value="luxury-warm">👑 Luxury Warm</option>
+                  <option value="vintage-film">🎞️ Kodak 35mm Film</option>
+                  <option value="mono-noir">⚫ Mono Noir (P&amp;B)</option>
+                  <option value="none">🚫 Natural (Sem LUT)</option>
+                </select>
+              </div>
+              <div class="field-group">
                 <label for="st-transition">🎞️ Transição</label>
                 <select id="st-transition">
                   <option value="smoothleft">➡️ Deslize Esq.</option>
@@ -353,40 +462,61 @@
                   <option value="zoom">🚀 Zoom Flash</option>
                   <option value="wipeleft">⚡ Wipe Neon</option>
                   <option value="fade">🎞️ Cross-Dissolve</option>
-                  <option value="circleopen">⭕ Circular</option>
+                  <option value="circleopen">⭕ Circular (Íris)</option>
                   <option value="dissolve">✨ Dissolve</option>
                   <option value="cut">✂️ Corte Seco</option>
                 </select>
               </div>
               <div class="field-group">
-                <label for="st-color-grade">🎨 Color Grading (LUT)</label>
-                <select id="st-color-grade">
-                  <option value="auto">✨ Automático</option>
-                  <option value="teal-orange">🎬 Teal &amp; Orange</option>
-                  <option value="editorial-moody">🌑 Editorial Moody</option>
-                  <option value="clean-corporate">💼 Clean Corporate</option>
-                  <option value="luxury-warm">👑 Luxury Warm</option>
-                  <option value="none">🚫 Natural</option>
+                <label for="st-caption-mode">🗣️ Modo Legenda</label>
+                <select id="st-caption-mode">
+                  <option value="karaoke">🎤 Karaokê Palavra</option>
+                  <option value="block">💬 Blocos Clássicos</option>
+                  <option value="none">🚫 Sem Legenda</option>
                 </select>
+              </div>
+
+              <div class="field-group">
+                <label for="st-voice">🎙️ Voz do Locutor</label>
+                <div class="inline-control-row">
+                  <select id="st-voice">
+                    <option value="auto">✨ Automático</option>
+                    <option value="pt-BR-AntonioNeural">🎙️ Antônio Neural (Masc.)</option>
+                    <option value="pt-BR-FranciscaNeural">🎙️ Francisca Neural (Fem.)</option>
+                    <option value="pt-BR-ThalitaMultilingualNeural">⚡ Thalita Neural (Fem.)</option>
+                    <option value="openai:onyx">🧠 OpenAI Onyx</option>
+                    <option value="openai:nova">🧠 OpenAI Nova</option>
+                    <option value="openai:alloy">🧠 OpenAI Alloy</option>
+                    <option value="elevenlabs:default">🔥 ElevenLabs</option>
+                  </select>
+                  <button type="button" id="btn-preview-studio-voice" class="btn-ghost-sm" title="Ouvir amostra da voz com a Cena 1">🔊</button>
+                </div>
+              </div>
+              <div class="field-group">
+                <label for="st-voice-speed">⏩ Velocidade da Fala</label>
+                <div class="range-row">
+                  <input type="range" id="st-voice-speed" min="0.85" max="1.30" step="0.01" value="1.05">
+                  <span id="st-voice-speed-val" class="range-val">1.05×</span>
+                </div>
               </div>
               <div class="field-group">
                 <label for="st-music-mood">🎵 Trilha Sonora</label>
                 <select id="st-music-mood">
                   <option value="corporate-modern">💼 Corporativo</option>
                   <option value="tech-energetic">⚡ Tech Dinâmico</option>
-                  <option value="cinematic-epic">🎬 Épico</option>
-                  <option value="lofi-calm">☕ Lo-Fi</option>
+                  <option value="cinematic-epic">🎬 Cinematográfico Épico</option>
+                  <option value="lofi-calm">☕ Lo-Fi Editorial</option>
                   <option value="none">🔇 Sem Trilha</option>
                 </select>
               </div>
               <div class="field-group">
-                <label for="st-caption-mode">🗣️ Legenda</label>
-                <select id="st-caption-mode">
-                  <option value="karaoke">🎤 Karaokê</option>
-                  <option value="block">💬 Blocos</option>
-                  <option value="none">🚫 Sem Legenda</option>
-                </select>
+                <label for="st-music-volume">🎚️ Volume da Trilha</label>
+                <div class="range-row">
+                  <input type="range" id="st-music-volume" min="0" max="55" step="1" value="24">
+                  <span id="st-music-volume-val" class="range-val">24%</span>
+                </div>
               </div>
+
               <div class="field-group" style="grid-column: 1 / -1;">
                 <label for="st-media-strategy">🖼️ Estratégia de Backgrounds (Vídeo / Foto Stock / IA 2.5D)</label>
                 <select id="st-media-strategy">
@@ -405,7 +535,7 @@
               <label class="st-fmt-chip"><input type="checkbox" name="st-formats" value="4:5"> <span>🖼️ 4:5</span></label>
               <label class="st-fmt-chip"><input type="checkbox" name="st-formats" value="1:1"> <span>⬜ 1:1</span></label>
               <select id="st-render-engine" class="version-select" style="margin-left:auto;" title="Motor de Renderização HD">
-                <option value="remotion">✨ Remotion Pro (30fps)</option>
+                <option value="remotion">✨ Remotion Pro (24fps 2.5D)</option>
                 <option value="ffmpeg">⚡ FFmpeg Clássico</option>
               </select>
             </div>
@@ -415,29 +545,34 @@
                 <input type="checkbox" id="st-sfx-enabled" checked>
                 <span>🔊 SFX + -14 LUFS</span>
               </label>
-              <label class="checkbox-inline" style="margin-right: 6px;" title="O Crítico de Visão avalia 3 clipes candidatos por cena e gera cena via IA se nenhum atingir nota 7/10">
+              <label class="checkbox-inline" style="margin-right: 6px;" title="O Crítico de Visão avalia 3 clipes candidatos por cena e gera cena via IA se nenhum atingir nota 7.5/10">
                 <input type="checkbox" id="st-vision-curation" checked>
                 <span>👁️ Curadoria B-Roll IA</span>
               </label>
-              <label class="checkbox-inline" style="margin-right: 6px;" title="Pacing CapCut/MrBeast: alterna automaticamente para um 2º clipe B-Roll na metade de cenas longas (>= 5s)">
+              <label class="checkbox-inline" style="margin-right: 6px;" title="Pacing CapCut: alterna automaticamente para um 2º clipe B-Roll na metade de cenas longas (>= 5s)">
                 <input type="checkbox" id="st-multi-cut" checked>
                 <span>✂️ Multi-Cut (~3s)</span>
               </label>
               <input type="file" id="in-project-music" accept="audio/mpeg,audio/wav,audio/mp3,audio/*" class="hidden">
               <button type="button" id="btn-upload-project-music" class="btn-ghost-sm">🎵 Enviar MP3/WAV Próprio</button>
-              <span id="project-music-badge" class="meta-line">Usando trilha sintetizada do mood selecionado</span>
+              <span id="project-music-badge" class="meta-line">Usando trilha do mood selecionado</span>
               <button type="button" id="btn-remove-project-music" class="btn-danger-sm hidden">✕ Remover MP3</button>
+            </div>
+
+            <div class="scenes-header-actions">
+              <span id="st-total-duration-pill" class="jev-metric-pill info">⏱️ Duração estimada: ~30s</span>
+              <button type="button" id="btn-add-scene" class="btn-primary-sm">+ Adicionar Nova Cena</button>
             </div>
 
             <div id="scenes-editor-list" class="scenes-list"></div>
           </div>
         </div>
 
-        <!-- Coluna Direita: Renderização + Player Multi-Formato -->
+        <!-- Coluna Direita: Renderização + Live Preview + Player Multi-Formato -->
         <div class="studio-col">
           <div class="panel-card sticky-player">
             <div class="panel-header compact">
-              <h3>⚡ Renderização &amp; Preview MP4</h3>
+              <h3>⚡ Renderização &amp; Preview</h3>
               <span id="st-status-badge" class="status-badge">Rascunho</span>
             </div>
 
@@ -450,10 +585,10 @@
             </label>
 
             <div class="render-cta-row">
-              <button id="btn-render-draft" type="button" class="btn-draft-lg" title="Preview ultra-rápido 480p (apenas 1º formato, sem B-Roll pesado)">
+              <button id="btn-render-draft" type="button" class="btn-draft-lg" title="Preview ultra-rápido 480p (apenas 1º formato)">
                 ⚡ Preview (480p)
               </button>
-              <button id="btn-render-720" type="button" class="btn-720-lg" title="Renderização HD 720p estilo CapCut (~2.2x mais rápido que 1080p, todos os formatos selecionados)">
+              <button id="btn-render-720" type="button" class="btn-720-lg" title="Renderização HD 720p estilo CapCut (~2.2x mais rápido que 1080p)">
                 ⚡ Rápido HD (720p)
               </button>
               <button id="btn-render-now" type="button" class="btn-primary-lg render-full-span" title="Renderização máxima Full HD 1080p (todos os formatos selecionados)">
@@ -474,16 +609,25 @@
 
             <div id="render-error-box" class="test-feedback error hidden"></div>
 
+            <!-- Alternador entre Storyboard Visual Ao Vivo e Vídeo MP4 Renderizado -->
+            <div class="stage-mode-bar">
+              <div class="stage-mode-tabs">
+                <button type="button" id="stage-mode-live" class="stage-mode-btn active">👁️ Storyboard Ao Vivo</button>
+                <button type="button" id="stage-mode-mp4" class="stage-mode-btn">🎬 Player MP4</button>
+              </div>
+              <select id="live-preview-format" class="version-select" title="Proporção do Storyboard Ao Vivo">
+                <option value="9:16">📱 9:16</option>
+                <option value="16:9">🖥️ 16:9</option>
+                <option value="4:5">🖼️ 4:5</option>
+                <option value="1:1">⬜ 1:1</option>
+              </select>
+            </div>
+
             <!-- Abas de Formatos Renderizados -->
             <div id="outputs-tabs" class="outputs-tabs hidden"></div>
 
-            <!-- Player -->
-            <div id="video-player-stage" class="video-stage">
-              <div class="player-placeholder">
-                <span>🎬</span>
-                <p>Revise o Blueprint ao lado ou clique em <strong>Renderizar Vídeo(s) MP4</strong> para gerar o preview final.</p>
-              </div>
-            </div>
+            <!-- Stage (Live Storyboard ou Player MP4) -->
+            <div id="video-player-stage" class="video-stage"></div>
 
             <div id="output-download-bar" class="download-bar hidden">
               <a id="btn-download-mp4" href="#" download class="btn-primary-sm">⬇ Baixar MP4</a>
@@ -495,7 +639,7 @@
               <span id="output-meta-info" class="meta-line"></span>
             </div>
 
-            <!-- Painel de Capas / Thumbnails de Alto CTR (9:16 Reels + 16:9 YouTube) -->
+            <!-- Painel de Capas / Thumbnails de Alto CTR -->
             <div id="ctr-thumb-box" class="ctr-thumb-box hidden">
               <div class="jev-audit-top">
                 <span class="section-label" style="margin-bottom:0;">🖼️ Capas de Alto CTR (Reels 9:16 &amp; YouTube 16:9)</span>
@@ -589,10 +733,13 @@
               <label for="ac-caption-style">Estilo das Legendas Karaokê</label>
               <select id="ac-caption-style">
                 <option value="hormozi-bold" selected>🔥 Hormozi Impact (Amarelo + Alto CTR)</option>
+                <option value="neon-cyber">🟣 Neon Tech / SaaS</option>
+                <option value="minimal-apple">🤍 Minimal Keynote</option>
                 <option value="viral-hook">⚡ Gancho Viral (Ciano Elétrico)</option>
                 <option value="news-alert">🚨 Breaking News (Vermelho)</option>
                 <option value="editorial-clean">🌑 Editorial Dark</option>
                 <option value="luxury-gold">👑 Editorial Luxo (Dourado)</option>
+                <option value="cinema-sub">🎞️ Cinema Editorial</option>
               </select>
             </div>
             <div class="field-group" style="justify-content:flex-end;">
@@ -612,7 +759,7 @@
         </form>
       </section>
 
-      <!-- VIEW 2C: Modo Talking Head + B-Roll IA (Editor de Vídeo Gravado pelo Cliente) -->
+      <!-- VIEW 2C: Modo Talking Head + B-Roll IA -->
       <section id="view-talkinghead" class="panel-card hidden">
         <div class="panel-header">
           <div>
@@ -647,10 +794,13 @@
               <label for="th-caption-style">Estilo das Legendas</label>
               <select id="th-caption-style">
                 <option value="hormozi-bold" selected>🔥 Hormozi Impact (Alto CTR)</option>
+                <option value="neon-cyber">🟣 Neon Tech / SaaS</option>
+                <option value="minimal-apple">🤍 Minimal Keynote</option>
                 <option value="viral-hook">⚡ Gancho Viral (Ciano)</option>
                 <option value="editorial-clean">🌑 Editorial Dark</option>
                 <option value="news-alert">🚨 Breaking News</option>
                 <option value="luxury-gold">👑 Editorial Luxo</option>
+                <option value="cinema-sub">🎞️ Cinema Editorial</option>
               </select>
             </div>
             <div class="field-group">
@@ -669,8 +819,11 @@
               <select id="th-color-grade">
                 <option value="clean-corporate" selected>💼 Clean Corporate HD</option>
                 <option value="teal-orange">🎬 Teal &amp; Orange (Cinema)</option>
+                <option value="cyber-neon">🟣 Cyber Neon</option>
                 <option value="editorial-moody">🌑 Editorial Moody</option>
                 <option value="luxury-warm">👑 Luxury Warm</option>
+                <option value="vintage-film">🎞️ Kodak 35mm Film</option>
+                <option value="mono-noir">⚫ Mono Noir (P&amp;B)</option>
                 <option value="none">🚫 Natural (Original)</option>
               </select>
             </div>
@@ -705,7 +858,8 @@
           </div>
         </form>
       </section>
-      <!-- VIEW 3: Configurações de LLMs, B-Roll, Voz & MCP (Estilo Social360) -->
+
+      <!-- VIEW 3: Configurações de LLMs, B-Roll, Voz & MCP -->
       <section id="view-settings" class="hidden">
         <form id="form-settings" class="settings-stack">
 
@@ -725,7 +879,7 @@
                 <select id="cfg-llm-provider">
                   <option value="auto">✨ Automático (Detecta pela chave ou .env)</option>
                   <option value="opencode">💻 OpenCode Zen (Big Pickle / Claude / DeepSeek / Free)</option>
-                  <option value="nvidia">🟢 NVIDIA NIM (Llama 3.3 / DeepSeek / Nemotron)</option>
+                  <option value="nvidia">🟢 NVIDIA NIM (Nemotron 3.5 / Qwen 4 / Super-VL)</option>
                   <option value="gemini">⚡ Google Gemini (Flash / Pro)</option>
                   <option value="openai">🧠 OpenAI (GPT-4o Mini / GPT-4o)</option>
                   <option value="openrouter">🌐 OpenRouter (Universal)</option>
@@ -733,7 +887,7 @@
                   <option value="groq">🚀 Groq (LLaMA 3.3 Turbo)</option>
                   <option value="deepseek">🔬 DeepSeek (V3 Chat)</option>
                   <option value="ollama">🖥️ Ollama (Local / Privado)</option>
-                  <option value="none">⚙️ Motor Estruturado Nativo (Sem IA)</option>
+                  <option value="none">⚙️ Motor Estruturado Nativo Inteligente (Sem IA Externa)</option>
                 </select>
               </div>
               <div class="field-group">
@@ -759,12 +913,12 @@
             <div id="llm-test-feedback" class="test-feedback hidden"></div>
           </div>
 
-          <!-- Card 1B: Motor de Decisão Jev (System 1 · OpenRouter Decisions API) -->
+          <!-- Card 1B: Motor de Decisão Jev -->
           <div class="panel-card">
             <div class="panel-header compact">
               <div>
                 <h2>⚡ Motor de Decisão Jev (System 1 · OpenRouter)</h2>
-                <p>Camada rápida complementar (70–500ms) via <code>POST /api/alpha/decisions</code> para pontuar ganchos, escolher estilo/câmera e curar B-Roll do Pexels.</p>
+                <p>Camada rápida complementar (70–500ms) via <code>POST /api/alpha/decisions</code> para pontuar ganchos, escolher estilo/câmera e curar B-Roll.</p>
               </div>
               <button type="button" id="btn-test-jev" class="btn-ghost-sm">⚡ Testar Jev ao Vivo</button>
             </div>
@@ -806,19 +960,19 @@
               </label>
               <label class="checkbox-inline">
                 <input type="checkbox" id="cfg-jev-broll" checked>
-                <span>🎞️ Curadoria Semântica de B-Roll Pexels (<code>choice</code>)</span>
+                <span>🎞️ Curadoria Semântica de B-Roll (<code>choice</code>)</span>
               </label>
             </div>
 
             <div id="jev-test-feedback" class="test-feedback hidden"></div>
           </div>
 
-          <!-- Card 2: B-Roll HD (Pixabay / Unsplash / Pexels / Wikimedia) & Voz Neural (TTS) -->
+          <!-- Card 2: Stock Vídeos, Fotos Editoriais (2.5D) & Voz Neural (TTS) -->
           <div class="panel-card">
             <div class="panel-header compact">
               <div>
                 <h2>🎞️ Stock Vídeos, Fotos Editoriais (2.5D) &amp; Voz Neural (TTS)</h2>
-                <p>Use <a href="https://pixabay.com/api/docs/" target="_blank" rel="noopener" style="color:var(--accent);">Pixabay</a> (vídeos + fotos), <a href="https://unsplash.com/developers" target="_blank" rel="noopener" style="color:var(--accent);">Unsplash</a> (fotos editoriais HD), Pexels + Wikimedia Commons (sem chave). Todas as fotos recebem animação cinematográfica 2.5D!</p>
+                <p>Use <a href="https://pixabay.com/api/docs/" target="_blank" rel="noopener" style="color:var(--accent);">Pixabay</a>, <a href="https://unsplash.com/developers" target="_blank" rel="noopener" style="color:var(--accent);">Unsplash</a>, Pexels + Wikimedia Commons (sem chave). Todas as fotos recebem animação cinematográfica 2.5D!</p>
               </div>
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
                 <button type="button" id="btn-test-pixabay" class="btn-ghost-sm">🔍 Pixabay</button>
@@ -853,17 +1007,17 @@
 
             <div class="grid-3" style="margin-bottom: 16px;">
               <div class="field-group">
-                <label for="cfg-tts-provider">Motor de Locução (TTS)</label>
+                <label for="cfg-tts-provider">Motor de Locução Padrão (TTS)</label>
                 <select id="cfg-tts-provider">
                   <option value="auto">✨ Automático (Premium → Edge Neural PT-BR Estúdio)</option>
-                  <option value="edge-neural">🎙️ Microsoft Edge Neural PT-BR (Gratuito · Qualidade Estúdio + Word Sync)</option>
+                  <option value="edge-neural">🎙️ Microsoft Edge Neural PT-BR (Gratuito · Word Sync)</option>
                   <option value="openai">🧠 OpenAI TTS (Onyx / Nova / Alloy)</option>
                   <option value="elevenlabs">🔥 ElevenLabs (Ultra-Realista)</option>
                   <option value="google-free">🌐 Google TTS Clássico (Fallback)</option>
                 </select>
               </div>
               <div class="field-group">
-                <label for="cfg-tts-edge-voice">🎙️ Voz Neural Brasileira (Gratuita)</label>
+                <label for="cfg-tts-edge-voice">🎙️ Voz Neural Brasileira Padrão</label>
                 <select id="cfg-tts-edge-voice">
                   <option value="pt-BR-AntonioNeural">🎙️ Antônio Neural (Masculina Executiva)</option>
                   <option value="pt-BR-FranciscaNeural">🎙️ Francisca Neural (Feminina Comercial)</option>
@@ -881,14 +1035,14 @@
 
             <div class="grid-2" style="margin-bottom: 16px;">
               <div class="field-group">
-                <label for="cfg-tts-openai-key">OpenAI TTS API Key (Opcional — herda se LLM for OpenAI)</label>
+                <label for="cfg-tts-openai-key">OpenAI TTS API Key (Opcional)</label>
                 <div class="secret-input-wrap">
                   <input type="password" id="cfg-tts-openai-key" placeholder="sk-... (opcional)">
                   <button type="button" class="btn-eye" data-target="cfg-tts-openai-key" title="Mostrar/Ocultar">👁️</button>
                 </div>
               </div>
               <div class="field-group">
-                <label for="cfg-tts-openai-voice">Voz OpenAI</label>
+                <label for="cfg-tts-openai-voice">Voz OpenAI Padrão</label>
                 <select id="cfg-tts-openai-voice">
                   <option value="onyx">Onyx (Masculina Grave &amp; Firme)</option>
                   <option value="nova">Nova (Feminina Ágil &amp; Dinâmica)</option>
@@ -918,11 +1072,11 @@
               <label for="cfg-ai-visual-provider">🎨 Motor de Imagens IA (Direção de Arte pela LLM + Animação 2.5D)</label>
               <select id="cfg-ai-visual-provider">
                 <option value="auto">✨ Automático — Cascata Inteligente (NVIDIA FLUX → Gemini Image → OpenRouter Image → OpenAI → Pollinations)</option>
-                <option value="nvidia-flux">🟢 NVIDIA NIM FLUX.1-dev (Altíssima qualidade — herda sua chave nvapi-...)</option>
-                <option value="nvidia-schnell">⚡ NVIDIA NIM FLUX.1-schnell (Ultra-rápido 4 steps — herda chave nvapi-...)</option>
-                <option value="openrouter-image">🌐 OpenRouter Multimodal Image (Gemini 2.5 Flash Image — herda chave sk-or-...)</option>
-                <option value="gemini-image">✨ Google Gemini Native Image + Imagen 3 (Herda chave Gemini AIza...)</option>
-                <option value="openai-image">🧠 OpenAI DALL-E 3 (Herda chave OpenAI sk-...)</option>
+                <option value="nvidia-flux">🟢 NVIDIA NIM FLUX.1-dev (Altíssima qualidade — herda chave nvapi-...)</option>
+                <option value="nvidia-schnell">⚡ NVIDIA NIM FLUX.1-schnell (Ultra-rápido — herda chave nvapi-...)</option>
+                <option value="openrouter-image">🌐 OpenRouter Multimodal Image (Gemini Flash Image — herda sk-or-...)</option>
+                <option value="gemini-image">✨ Google Gemini Native Image + Imagen 3 (Herda AIza...)</option>
+                <option value="openai-image">🧠 OpenAI DALL-E 3 (Herda sk-...)</option>
                 <option value="pollinations-flux">🎨 Pollinations FLUX (100% gratuito sem chave)</option>
                 <option value="pollinations-turbo">🚀 Pollinations Turbo (Gratuito 3x mais rápido)</option>
                 <option value="none">🚫 Desativado (usar apenas Stock Vídeo/Foto, Upload ou Fundo da Marca)</option>
@@ -1051,7 +1205,7 @@
             <div class="panel-header compact">
               <div>
                 <h2>🧹 Armazenamento &amp; Limpeza Automática</h2>
-                <p>Monitore o espaço usado pelos vídeos renderizados e uploads no servidor Docker.</p>
+                <p>Monitore o espaço usado pelos vídeos renderizados e uploads no servidor.</p>
               </div>
               <div style="display:flex; gap:8px;">
                 <button type="button" id="btn-refresh-storage" class="btn-ghost-sm">↻ Atualizar</button>
@@ -1073,6 +1227,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="/js/app.js?v=2.5.1"></script>
+  <script type="module" src="/js/app.js?v=2.6.0"></script>
 </body>
 </html>

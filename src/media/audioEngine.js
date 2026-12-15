@@ -1,9 +1,10 @@
 const fs = require('fs');
 const path = require('path');
 const { runFfmpeg } = require('../engine/ffmpeg');
+const { MUSIC_MOODS, TRANSITION_STYLES } = require('../contracts/designTokens');
 
 /**
- * Motor de Áudio Broadcast (Video360 Studio v2.2)
+ * Motor de Áudio Broadcast (Video360 Studio v2.6)
  * - Trilhas comerciais reais embutidas (assets/music/*.mp3) + fallback sintetizado offline
  * - Auto-ducking real via sidechaincompress (a música abaixa quando a voz entra)
  * - Sound Design contextual: Hook Impact Boom (0.0s), Whoosh nas transições e Pop sutil em KPIs/Checklists
@@ -13,25 +14,6 @@ const { runFfmpeg } = require('../engine/ffmpeg');
 const AUDIO_CACHE_DIR = path.join(__dirname, '..', '..', 'data', 'audio-assets');
 const BUNDLED_MUSIC_DIR = path.join(__dirname, '..', '..', 'assets', 'music');
 fs.mkdirSync(AUDIO_CACHE_DIR, { recursive: true });
-
-const MUSIC_MOODS = [
-  { id: 'corporate-modern', name: 'Corporativo Moderno (Trilha Real)', icon: '💼', desc: 'Inspired — produção instrumental moderna e positiva' },
-  { id: 'tech-energetic', name: 'Tech Dinâmico (Trilha Real)', icon: '⚡', desc: 'Cloud Dancer — eletrônica ágil e envolvente' },
-  { id: 'cinematic-epic', name: 'Cinematográfico Épico (Trilha Real)', icon: '🎬', desc: 'Industrial Cinematic — tensão e impacto de cinema' },
-  { id: 'lofi-calm', name: 'Lo-Fi Editorial (Trilha Real)', icon: '☕', desc: 'Chill Wave — batida suave e moderna para storytelling' },
-  { id: 'none', name: 'Sem Trilha Sonora', icon: '🔇', desc: 'Apenas locução limpa masterizada (-14 LUFS)' }
-];
-
-const TRANSITION_STYLES = [
-  { id: 'smoothleft', name: 'Deslize Suave (Esquerda)', icon: '➡️' },
-  { id: 'smoothright', name: 'Deslize Suave (Direita)', icon: '⬅️' },
-  { id: 'zoom', name: 'Zoom Cinematográfico (Flash)', icon: '🚀' },
-  { id: 'wipeleft', name: 'Wipe Editorial (Feixe Neon)', icon: '⚡' },
-  { id: 'fade', name: 'Cross-Dissolve Suave', icon: '🎞️' },
-  { id: 'circleopen', name: 'Abertura Circular (Íris)', icon: '⭕' },
-  { id: 'dissolve', name: 'Dissolve Dinâmico', icon: '✨' },
-  { id: 'cut', name: 'Corte Seco (Direto)', icon: '✂️' }
-];
 
 const MOOD_EXPRESSIONS = {
   'corporate-modern': {

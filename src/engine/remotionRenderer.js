@@ -33,17 +33,28 @@ function findChromeExecutable() {
   return null;
 }
 
-function getLatestRemotionSourceMtime() {
-  const dir = path.join(__dirname, '..', 'remotion');
-  if (!fs.existsSync(dir)) return 0;
+function getMaxMtimeRecursive(dirPath) {
+  if (!fs.existsSync(dirPath)) return 0;
   let max = 0;
-  for (const f of fs.readdirSync(dir)) {
+  for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+    const full = path.join(dirPath, entry.name);
     try {
-      const m = fs.statSync(path.join(dir, f)).mtimeMs;
-      if (m > max) max = m;
+      if (entry.isDirectory()) {
+        const sub = getMaxMtimeRecursive(full);
+        if (sub > max) max = sub;
+      } else {
+        const m = fs.statSync(full).mtimeMs;
+        if (m > max) max = m;
+      }
     } catch {}
   }
   return max;
+}
+
+function getLatestRemotionSourceMtime() {
+  const remDir = path.join(__dirname, '..', 'remotion');
+  const contractsDir = path.join(__dirname, '..', 'contracts');
+  return Math.max(getMaxMtimeRecursive(remDir), getMaxMtimeRecursive(contractsDir));
 }
 
 async function getOrBuildRemotionBundle() {

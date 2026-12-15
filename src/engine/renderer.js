@@ -1,7 +1,11 @@
 const fs = require('fs');
 const path = require('path');
 const sharp = require('sharp');
-const { VIDEO_FORMATS } = require('../director');
+const {
+  VIDEO_FORMATS,
+  resolveScaledFormatSpec,
+  resolveColorGradeSpec
+} = require('../contracts/designTokens');
 const { runFfmpeg, getMediaDuration } = require('./ffmpeg');
 const { renderFormatWithRemotion, checkRemotionAvailable } = require('./remotionRenderer');
 const { generateSceneVoiceover } = require('../media/tts');
@@ -16,42 +20,19 @@ const {
 } = require('../media/captionEngine');
 
 /**
- * Motor de Renderização Multi-Formato (Video360 Studio)
- * Compila um Video Blueprint em MP4 H.264/AAC nos formatos escolhidos (9:16, 16:9, 4:5, 1:1)
- * com Ken Burns suave / B-roll HD, locução neural sincronizada e legendas dinâmicas por tempo.
+ * Motor de Renderização Multi-Formato Unificado (Video360 Studio v2.6)
+ * - Consome formatos, escalas e filtros de Color Grading diretamente de `src/contracts/designTokens`
+ * - Conecta voz escolhida por projeto (`voice` + `voiceProvider` + `speed`) ao TTS neural
+ * - Suporta Remotion Pro (24fps Motion Graphics 2.5D) e FFmpeg Clássico / Draft 480p
  */
 
-/**
- * Converte o preset de Color Grading (LUT Cinema) em filtros reais do FFmpeg (eq + colorbalance)
- * para garantir que tanto o Preview 480p quanto o FFmpeg Clássico apliquem o grading escolhido!
- */
 function buildColorGradeFfmpegFilter(colorGrade = 'auto', captionStyle = 'hormozi-bold') {
-  const styleDefaultMap = {
-    'hormozi-bold': 'teal-orange',
-    'editorial-clean': 'editorial-moody',
-    'news-alert': 'clean-corporate',
-    'luxury-gold': 'luxury-warm',
-    'viral-hook': 'teal-orange'
-  };
-  const key = (!colorGrade || colorGrade === 'auto') ? (styleDefaultMap[captionStyle] || 'teal-orange') : colorGrade;
-  if (key === 'teal-orange') {
-    return ',eq=contrast=1.14:saturation=1.22:brightness=0.01,colorbalance=rs=-0.08:gs=0.04:bs=0.10:rh=0.12:gh=0.03:bh=-0.10';
-  }
-  if (key === 'editorial-moody') {
-    return ',eq=contrast=1.20:saturation=0.78:brightness=-0.05,colorbalance=rs=-0.06:gs=-0.02:bs=0.09';
-  }
-  if (key === 'clean-corporate') {
-    return ',eq=contrast=1.08:saturation=1.08:brightness=0.03,colorbalance=bs=0.05';
-  }
-  if (key === 'luxury-warm') {
-    return ',eq=contrast=1.12:saturation=1.06:brightness=-0.02,colorbalance=rs=0.10:gs=0.05:bs=-0.10:rh=0.10:gh=0.06:bh=-0.08';
-  }
-  return '';
+  const spec = resolveColorGradeSpec(colorGrade, captionStyle);
+  return spec?.ffmpegFilter || '';
 }
 
 function buildKenBurnsFilter(motion, width, height, fps, totalFrames) {
   const frames = Math.max(20, totalFrames);
-  // A imagem já entra pré-dimensionada em 1.10x pelo Sharp (evita scale redundante no FFmpeg -> ~2x mais rápido!)
   if (motion === 'zoom-out') {
     return `zoompan=z='max(1.0,1.10-0.0006*on)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${width}x${height}:fps=${fps}`;
   }
@@ -64,13 +45,9 @@ function buildKenBurnsFilter(motion, width, height, fps, totalFrames) {
   if (motion === 'static') {
     return `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=${fps}`;
   }
-  // zoom-in padrão
   return `zoompan=z='min(1.10,1.0+0.0006*on)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${width}x${height}:fps=${fps}`;
 }
 
-/**
- * Renderiza uma cena individual em um formato específico (com overlays + legendas temporizadas + áudio).
- */
 async function renderSingleScene({
   scene,
   sceneIndex,
@@ -93,7 +70,6 @@ async function renderSingleScene({
   const brandLogoPath = blueprint.brand?.logoPath || savedBrandKit.logoPath || null;
   const brandLogoPosition = blueprint.brand?.logoPosition || savedBrandKit.logoPosition || 'top-left';
 
-  // 1. Overlay fixo da cena (barra de progresso + marca/logo PNG + badge + manchete)
   const chromePath = path.join(workDir, `chrome_${formatSpec.id.replace(':', 'x')}_${sceneIndex}.png`);
   const chromeBuf = await renderSceneChromeOverlay({
     width,
@@ -113,14 +89,13 @@ async function renderSingleScene({
   });
   fs.writeFileSync(chromePath, chromeBuf);
 
-  // 2. Legendas sincronizadas no tempo (Karaokê com Word Timestamps reais do Edge Neural TTS, ou Bloco, ou Sem Legenda)
   const noCaptions = blueprint.captionMode === 'none';
   const useKaraoke = !noCaptions && blueprint.captionMode !== 'block';
   const chunks = noCaptions
     ? []
     : (useKaraoke
-        ? splitNarrationIntoKaraokeSteps(scene.narration, durationSec, wordTimings)
-        : splitNarrationIntoCaptionChunks(scene.narration, durationSec));
+      ? splitNarrationIntoKaraokeSteps(scene.narration, durationSec, wordTimings)
+      : splitNarrationIntoCaptionChunks(scene.narration, durationSec));
 
   const chunkOverlays = [];
   for (let c = 0; c < chunks.length; c++) {
@@ -141,7 +116,6 @@ async function renderSingleScene({
     chunkOverlays.push({ path: chPath, start: ch.start, end: ch.end });
   }
 
-  // 3. Monta comando FFmpeg com filter_complex encadeado (visual + color grading LUT + chrome + legendas temporizadas)
   const gradeFilter = buildColorGradeFfmpegFilter(blueprint.colorGrade, blueprint.captionStyle);
   const inputs = [];
   let baseFilter = '';
@@ -167,16 +141,13 @@ async function renderSingleScene({
     }
   }
 
-  // Input 1: áudio da cena
   inputs.push('-i', audioPath);
-  // Input 2: chrome overlay
   inputs.push('-i', chromePath);
-  // Inputs 3+: caption chunks
   for (const co of chunkOverlays) {
     inputs.push('-i', co.path);
   }
 
-  // IMPORTANTE: [2:v] é um PNG estático de 1 frame — NUNCA usar shortest=1 aqui senão o vídeo trava no 1º frame!
+  // CRÍTICO: usar eof_action=repeat (nunca shortest=1 com PNGs de 1 frame!)
   const filterSteps = [baseFilter, `[v0][2:v]overlay=0:0:eof_action=repeat[v1]`];
   let lastLabel = 'v1';
 
@@ -215,16 +186,13 @@ async function renderSingleScene({
   return outSceneMp4;
 }
 
-/**
- * Executa a renderização completa de um projeto Video360 em todos os formatos pedidos no Blueprint.
- */
 async function renderVideoProject({
   projectId,
   blueprint,
   outputDir,
   sourceImagePath = null,
   useAiVisuals = true,
-  quality = 'final', // 'final' (1080p Full HD) | 'hd720' (Rápido 720p estilo CapCut) | 'draft' (Preview Rápido 480p)
+  quality = 'final',
   onProgress = () => {}
 }) {
   const isDraft = quality === 'draft';
@@ -240,7 +208,7 @@ async function renderVideoProject({
 
   let formats = (blueprint.formats || ['9:16']).filter(f => VIDEO_FORMATS[f]);
   if (formats.length === 0) formats.push('9:16');
-  if (isDraft) formats = [formats[0]]; // Draft renderiza apenas o formato principal em alta velocidade
+  if (isDraft) formats = [formats[0]];
 
   onProgress({
     percent: 8,
@@ -248,17 +216,18 @@ async function renderVideoProject({
     message: isDraft
       ? `⚡ Preview Rápido 480p: preparando narração para ${scenes.length} cenas...`
       : (is720
-        ? `⚡ Rápido 720p (CapCut): preparando narração neural e mídia otimizada para ${scenes.length} cenas...`
+        ? `⚡ Rápido 720p (CapCut): preparando narração neural e mídia para ${scenes.length} cenas...`
         : `Preparando narração neural e mídia Full HD para ${scenes.length} cenas...`)
   });
 
-  // Etapa 1: Gerar áudios TTS + resolver visuais em lotes paralelos de 2 (2x mais rápido sem saturar APIs!)
   const preparedScenes = new Array(scenes.length);
   const batchSize = 2;
   let readyCount = 0;
 
   const primaryFormat = formats[0] || '9:16';
-  const projectSeed = String(projectId || 'v360').split('').reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) % 90000, 1000);
+  const projectSeed = String(projectId || 'v360')
+    .split('')
+    .reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) % 90000, 1000);
 
   for (let start = 0; start < scenes.length; start += batchSize) {
     const slice = scenes.slice(start, start + batchSize);
@@ -269,8 +238,8 @@ async function renderVideoProject({
       const [ttsRes, visualRes] = await Promise.all([
         generateSceneVoiceover(scene.narration, audioPath, {
           voiceProvider: blueprint.audio?.voiceProvider || 'auto',
-          voice: blueprint.audio?.voice || 'pt-BR',
-          speed: blueprint.audio?.speed || 1.0,
+          voice: blueprint.audio?.voice || 'auto',
+          speed: blueprint.audio?.speed || 1.04,
           fallbackDurationSec: scene.durationSec || 5
         }),
         resolveSceneVisual(scene, workDir, {
@@ -312,37 +281,9 @@ async function renderVideoProject({
   const totalDurationSec = Number(preparedScenes.reduce((acc, s) => acc + s.durationSec, 0).toFixed(2));
   const renderedOutputs = [];
 
-  // Etapa 2: Renderizar cada formato solicitado (9:16, 16:9, 4:5, 1:1)
   for (let fIdx = 0; fIdx < formats.length; fIdx++) {
     const fmtId = formats[fIdx];
-    const baseSpec = VIDEO_FORMATS[fmtId];
-    // Escala proporcional exata (números pares p/ H.264):
-    // - draft (480p): 50% (ex: 540x960 @ 20fps)
-    // - hd720 (720p CapCut): 2/3 (ex: 720x1280, 1280x720, 720x900, 720x720 @ 24fps) — 55% menos pixels!
-    // - final (1080p Full HD): 100% (ex: 1080x1920)
-    const even = (n) => Math.max(2, Math.floor(n / 2) * 2);
-    const scaleRatio = isDraft ? 0.5 : (is720 ? (2 / 3) : 1.0);
-    const formatSpec = scaleRatio === 1.0
-      ? {
-          ...baseSpec,
-          baseWidth: baseSpec.width,
-          baseHeight: baseSpec.height,
-          baseSafeTop: baseSpec.safeTop,
-          baseSafeBottom: baseSpec.safeBottom
-        }
-      : {
-          ...baseSpec,
-          width: even(Math.round(baseSpec.width * scaleRatio)),
-          height: even(Math.round(baseSpec.height * scaleRatio)),
-          fps: isDraft ? 20 : (is720 ? 24 : baseSpec.fps),
-          safeTop: Math.round(baseSpec.safeTop * scaleRatio),
-          safeBottom: Math.round(baseSpec.safeBottom * scaleRatio),
-          baseWidth: baseSpec.width,
-          baseHeight: baseSpec.height,
-          baseSafeTop: baseSpec.safeTop,
-          baseSafeBottom: baseSpec.safeBottom
-        };
-
+    const formatSpec = resolveScaledFormatSpec(fmtId, quality);
     const fmtSlug = fmtId.replace(':', 'x');
     const sceneFiles = [];
 
@@ -439,7 +380,6 @@ async function renderVideoProject({
         });
       }
 
-      // Agora tanto o Preview 480p quanto o FFmpeg Clássico respeitam a transição escolhida no Estúdio!
       const rawTrans = blueprint.transition || 'smoothleft';
       const transitionStyle = rawTrans === 'zoom' ? 'zoomin' : rawTrans;
       const xfadeDur = isDraft ? 0.30 : 0.38;
@@ -522,18 +462,17 @@ async function renderVideoProject({
       }
     }
 
-    // Calcula timestamps de micro-SFX "Pop" para cenas com cards gráficos (KPI, Checklist, Split, End-Card)
+    const popLayouts = new Set(['big-stat', 'bullet-checklist', 'split-compare', 'timeline-steps', 'feature-spotlight', 'cta-endcard']);
     const popOffsets = [];
     let sceneStartCursor = 0;
     for (let i = 0; i < preparedScenes.length; i++) {
       const ly = preparedScenes[i].scene?.layout || 'hero-broll';
-      if (i > 0 && ['big-stat', 'bullet-checklist', 'split-compare', 'cta-endcard'].includes(ly)) {
+      if (i > 0 && popLayouts.has(ly)) {
         popOffsets.push(Number((sceneStartCursor + 0.16).toFixed(2)));
       }
       sceneStartCursor += preparedScenes[i].durationSec || 5;
     }
 
-    // Mixagem final de Trilha Sonora (auto-ducking) + Micro-SFX + Masterização Broadcast (-14 LUFS)
     onProgress({
       percent: Math.min(96, 44 + Math.round(((fIdx + 0.92) / formats.length) * 50)),
       stage: 'mixing_audio',
@@ -553,7 +492,6 @@ async function renderVideoProject({
       customMusicPath: blueprint.audio?.customMusicPath || null
     });
 
-    // Extrai thumbnail do primeiro segundo
     const thumbName = isDraft
       ? `thumb_draft_${fmtSlug}.jpg`
       : (is720 ? `thumb_720p_${fmtSlug}.jpg` : `thumb_${fmtSlug}.jpg`);
@@ -590,7 +528,6 @@ async function renderVideoProject({
     });
   }
 
-  // Limpa arquivos temporários de trabalho para economizar disco
   try { fs.rmSync(workDir, { recursive: true, force: true }); } catch {}
 
   onProgress({ percent: 100, stage: 'completed', message: `${renderedOutputs.length} formato(s) renderizado(s) com sucesso!` });
@@ -605,5 +542,6 @@ async function renderVideoProject({
 }
 
 module.exports = {
+  buildColorGradeFfmpegFilter,
   renderVideoProject
 };

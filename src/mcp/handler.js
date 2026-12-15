@@ -1,22 +1,29 @@
-const { directVideoBlueprint, reviseVideoBlueprint, VIDEO_FORMATS, CAPTION_STYLES } = require('../director');
+const {
+  VIDEO_FORMATS,
+  CAPTION_STYLES,
+  COLOR_GRADES,
+  TRANSITION_STYLES,
+  VOICE_CATALOG
+} = require('../contracts/designTokens');
+const { directVideoBlueprint, reviseVideoBlueprint } = require('../director');
 const {
   createProjectRecord,
   getProjectById,
   listProjects,
   updateProject,
-  enqueueRenderJob
+  enqueueRenderJob,
+  appendBlueprintHistory
 } = require('../engine/jobQueue');
 
 /**
- * Servidor MCP (Model Context Protocol — JSON-RPC 2.0) do Video360 Studio
- * Permite que agentes de IA (Antigravity, Claude, agentes autônomos ou Social360)
- * criem roteiros com o Agente Diretor, revisem por linguagem natural e renderizem MP4 multi-formato.
+ * Servidor MCP (Model Context Protocol — JSON-RPC 2.0) do Video360 Studio v2.6
+ * Derivado diretamente dos contratos unificados em `src/contracts/designTokens.js`.
  */
 
 const MCP_TOOLS = [
   {
     name: 'create_video_blueprint',
-    description: 'Aciona o Agente Diretor de Vídeo IA para criar um Video Blueprint JSON estruturado (cenas, narração, B-roll/IA, formatos 9:16/16:9/4:5/1:1 e legendas). Opcionalmente já inicia o render.',
+    description: 'Aciona o Agente Diretor de Vídeo IA para criar um Video Blueprint JSON estruturado (cenas, 8 arquétipos visuais, narração neural, B-roll/IA, formatos 9:16/16:9/4:5/1:1 e legendas). Opcionalmente já inicia o render.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -25,6 +32,7 @@ const MCP_TOOLS = [
         script: { type: 'string', description: 'Roteiro ou texto base opcional' },
         brandName: { type: 'string', description: 'Nome da marca (ex: Anauê Design)' },
         brandHandle: { type: 'string', description: '@handle da marca' },
+        targetDurationSec: { type: 'integer', minimum: 10, maximum: 300, description: 'Duração alvo em segundos (10 a 300)' },
         formats: {
           type: 'array',
           items: { type: 'string', enum: Object.keys(VIDEO_FORMATS) },
@@ -35,30 +43,47 @@ const MCP_TOOLS = [
           enum: CAPTION_STYLES.map(s => s.id),
           description: 'Estilo visual das legendas e overlays'
         },
-        autoRender: { type: 'boolean', description: 'Se true, já enfileira a renderização MP4 automaticamente' }
+        colorGrade: {
+          type: 'string',
+          enum: COLOR_GRADES.map(g => g.id),
+          description: 'Preset de Color Grading (LUT Cinema)'
+        },
+        transition: {
+          type: 'string',
+          enum: TRANSITION_STYLES.map(t => t.id),
+          description: 'Transição entre cenas'
+        },
+        voice: {
+          type: 'string',
+          enum: VOICE_CATALOG.map(v => v.id),
+          description: 'Voz neural da locução'
+        },
+        autoRender: { type: 'boolean', description: 'Se true, já enfileira a renderização MP4 automaticamente' },
+        quality: { type: 'string', enum: ['draft', 'hd720', 'final'], description: 'Qualidade do autoRender (padrão hd720)' }
       },
       required: ['title']
     }
   },
   {
     name: 'revise_video_blueprint',
-    description: 'Envia uma instrução em linguagem natural ao Agente Diretor para editar um projeto existente (alterar cenas, formatos, estilo de legenda, ritmo ou falas).',
+    description: 'Envia uma instrução em linguagem natural ao Agente Diretor para editar um projeto existente (alterar cenas, layouts, formatos, estilo, LUT, voz, ritmo ou falas).',
     inputSchema: {
       type: 'object',
       properties: {
         projectId: { type: 'string', description: 'ID do projeto Video360 (ex: vid_...)' },
-        instruction: { type: 'string', description: 'Comando de edição em português (ex: "adicione formato 16:9 e mude legenda para luxury-gold")' }
+        instruction: { type: 'string', description: 'Comando de edição em português (ex: "adicione formato 16:9, mude estilo para neon-cyber e voz Francisca")' }
       },
       required: ['projectId', 'instruction']
     }
   },
   {
     name: 'render_video_project',
-    description: 'Inicia a renderização assíncrona em MP4 (H.264/AAC) de todos os formatos configurados no Blueprint do projeto.',
+    description: 'Inicia a renderização assíncrona em MP4 (H.264/AAC -14 LUFS) dos formatos configurados no Blueprint do projeto.',
     inputSchema: {
       type: 'object',
       properties: {
         projectId: { type: 'string', description: 'ID do projeto Video360' },
+        quality: { type: 'string', enum: ['draft', 'hd720', 'final'], description: 'draft (480p), hd720 (720p rápido) ou final (1080p Full HD)' },
         useAiVisuals: { type: 'boolean', description: 'Usar IA visual / B-roll externo (padrão true)' }
       },
       required: ['projectId']
@@ -93,7 +118,8 @@ async function executeMcpTool(toolName, args = {}) {
       const blueprint = await directVideoBlueprint(args);
       const project = createProjectRecord({ blueprint });
       if (args.autoRender) {
-        enqueueRenderJob(project.id);
+        const quality = ['draft', 'hd720', 'final'].includes(args.quality) ? args.quality : 'hd720';
+        enqueueRenderJob(project.id, { quality });
       }
       return getProjectById(project.id);
     }
@@ -102,21 +128,30 @@ async function executeMcpTool(toolName, args = {}) {
       const project = getProjectById(args.projectId);
       if (!project) throw new Error(`Projeto "${args.projectId}" não encontrado.`);
       const rev = await reviseVideoBlueprint(project.blueprint, args.instruction);
-      const updated = updateProject(project.id, p => ({
-        ...p,
-        title: rev.blueprint.projectTitle || p.title,
-        blueprint: rev.blueprint,
-        chatHistory: [
-          ...(p.chatHistory || []),
-          { role: 'user', text: args.instruction, at: new Date().toISOString() },
-          { role: 'director', text: rev.reply, at: new Date().toISOString() }
-        ]
-      }));
-      return { reply: rev.reply, project: updated };
+      const now = new Date().toISOString();
+      const updated = updateProject(project.id, p => {
+        const hist = appendBlueprintHistory(p, rev.blueprint, `MCP: ${String(args.instruction || '').slice(0, 40)}`);
+        return {
+          ...p,
+          title: rev.blueprint.projectTitle || p.title,
+          blueprint: rev.blueprint,
+          ...hist,
+          chatHistory: [
+            ...(p.chatHistory || []),
+            { role: 'user', text: args.instruction, at: now },
+            { role: 'director', text: rev.reply, at: now }
+          ]
+        };
+      });
+      return { reply: rev.reply, engine: rev.engine, project: updated };
     }
 
     case 'render_video_project': {
-      return enqueueRenderJob(args.projectId, { useAiVisuals: args.useAiVisuals !== false });
+      const quality = ['draft', 'hd720', 'final'].includes(args.quality) ? args.quality : 'final';
+      return enqueueRenderJob(args.projectId, {
+        quality,
+        useAiVisuals: args.useAiVisuals !== false
+      });
     }
 
     case 'get_video_project': {
@@ -144,7 +179,7 @@ async function handleMcpJsonRpc(body = {}) {
         id,
         result: {
           protocolVersion: '2024-11-05',
-          serverInfo: { name: 'video360-studio-mcp', version: '1.0.0' },
+          serverInfo: { name: 'video360-studio-mcp', version: '2.6.0' },
           capabilities: { tools: {} }
         }
       };

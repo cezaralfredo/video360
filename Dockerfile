@@ -1,4 +1,4 @@
-FROM node:20-slim
+FROM node:22-slim
 
 # Instalar FFmpeg nativo, Chromium Headless (para Remotion Motion Graphics), fontconfig e utilitários
 RUN apt-get update && apt-get install -y --no-install-recommends \

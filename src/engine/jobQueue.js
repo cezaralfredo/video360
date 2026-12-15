@@ -1,7 +1,26 @@
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 const EventEmitter = require('events');
+const { DATA_DIR } = require('../db');
+const {
+  createProjectRecord,
+  getProjectById,
+  listProjects,
+  updateProject,
+  updateProjectProgressFast,
+  appendBlueprintHistory,
+  undoProjectBlueprint,
+  redoProjectBlueprint,
+  restoreProjectVersion,
+  deleteProjectRecord
+} = require('../db/repositories/projectRepo');
+const {
+  enqueuePersistentJob,
+  claimNextQueuedJob,
+  completePersistentJob,
+  failPersistentJob,
+  recoverJobsOnStartup
+} = require('../db/repositories/jobRepo');
 const { renderVideoProject } = require('./renderer');
 const { runAutoClipPipeline } = require('../media/autoClipper');
 const { runTalkingHeadPipeline } = require('../media/talkingHead');
@@ -9,235 +28,47 @@ const { generateCtrThumbnailsForProject } = require('../media/thumbnailEngine');
 const { runVisualQaAudit } = require('../director/visualQa');
 const { reviseVideoBlueprint } = require('../director');
 
-const DATA_DIR = path.join(__dirname, '..', '..', 'data');
 const OUTPUT_DIR = path.join(__dirname, '..', '..', 'output');
-const STORE_PATH = path.join(DATA_DIR, 'projects.json');
-
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(OUTPUT_DIR, { recursive: true });
 
 const progressBus = new EventEmitter();
-progressBus.setMaxListeners(100);
+progressBus.setMaxListeners(120);
 
 let isWorkerRunning = false;
-const renderQueue = [];
-
-function loadProjects() {
-  try {
-    if (!fs.existsSync(STORE_PATH)) return [];
-    const parsed = JSON.parse(fs.readFileSync(STORE_PATH, 'utf8'));
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveProjects(projects) {
-  const tmpPath = `${STORE_PATH}.tmp.${Date.now()}.${Math.random().toString(16).slice(2)}`;
-  fs.writeFileSync(tmpPath, JSON.stringify(projects, null, 2), 'utf8');
-  try {
-    fs.renameSync(tmpPath, STORE_PATH);
-  } catch {
-    try {
-      fs.copyFileSync(tmpPath, STORE_PATH);
-      fs.unlinkSync(tmpPath);
-    } catch {
-      fs.writeFileSync(STORE_PATH, JSON.stringify(projects, null, 2), 'utf8');
-      try { fs.unlinkSync(tmpPath); } catch {}
-    }
-  }
-}
-
-/**
- * Marca projetos presos em 'rendering' ou 'queued' após reinicialização do container.
- */
-function recoverStaleJobsOnStartup() {
-  try {
-    const projects = loadProjects();
-    let recovered = 0;
-    for (const p of projects) {
-      if (p.status === 'rendering' || p.status === 'queued') {
-        p.status = 'error';
-        p.error = 'Render interrompido por reinicialização do servidor. Clique em Renderizar novamente.';
-        p.progress = { percent: 0, stage: 'error', message: p.error };
-        p.updatedAt = new Date().toISOString();
-        recovered++;
-      }
-    }
-    if (recovered > 0) {
-      saveProjects(projects);
-      console.log(`♻️ [JobQueue] ${recovered} projeto(s) órfão(s) recuperado(s) após reinicialização.`);
-    }
-  } catch (err) {
-    console.warn('[JobQueue] Falha ao verificar jobs órfãos:', err.message);
-  }
-}
 
 function cloneJson(obj) {
   return JSON.parse(JSON.stringify(obj));
 }
 
-function createProjectRecord({ blueprint, sourceImageUrl = null, webhookUrl = null, social360PackageId = null, clientId = null }) {
-  const id = `vid_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-  const now = new Date().toISOString();
-  const project = {
-    id,
-    title: blueprint.projectTitle || 'Novo Vídeo',
-    status: 'draft', // draft | queued | rendering | completed | error
-    progress: { percent: 0, stage: 'draft', message: 'Blueprint pronto para revisão ou renderização.' },
-    blueprint,
-    blueprintHistory: [
-      {
-        version: 1,
-        label: 'Versão inicial',
-        savedAt: now,
-        blueprint: cloneJson(blueprint)
-      }
-    ],
-    historyCursor: 0,
-    sourceImageUrl,
-    webhookUrl,
-    social360PackageId,
-    clientId,
-    chatHistory: [
-      {
-        role: 'director',
-        text: blueprint.directorNotes || 'Roteiro de direção criado! Você pode me pedir ajustes por chat ou renderizar agora.',
-        at: now
-      }
-    ],
-    outputs: [],
-    error: null,
-    createdAt: now,
-    updatedAt: now
-  };
-
-  const projects = loadProjects();
-  projects.unshift(project);
-  saveProjects(projects.slice(0, 200));
-  return project;
+function emitProjectEvent(projectId, eventName, payload) {
+  progressBus.emit(`project:${projectId}`, { event: eventName, data: payload });
 }
 
-function getProjectById(id) {
-  return loadProjects().find(p => p.id === id) || null;
+function emitAndStoreProgress(projectId, prog) {
+  updateProjectProgressFast(projectId, prog);
+  emitProjectEvent(projectId, 'progress', prog);
 }
 
-function listProjects(limit = 50) {
-  return loadProjects().slice(0, limit);
-}
-
-function updateProject(id, updater) {
-  const projects = loadProjects();
-  const idx = projects.findIndex(p => p.id === id);
-  if (idx === -1) return null;
-
-  const updated = typeof updater === 'function' ? updater(projects[idx]) : { ...projects[idx], ...updater };
-  updated.updatedAt = new Date().toISOString();
-  projects[idx] = updated;
-  saveProjects(projects);
-  return updated;
-}
-
-/**
- * Registra uma nova versão no histórico de Undo/Redo do Blueprint (mantém até 20 versões).
- */
-function appendBlueprintHistory(project, nextBlueprint, label = 'Edição no Blueprint') {
-  const now = new Date().toISOString();
-  let history = Array.isArray(project.blueprintHistory) ? [...project.blueprintHistory] : [];
-  let cursor = typeof project.historyCursor === 'number' ? project.historyCursor : (history.length - 1);
-
-  if (history.length === 0 && project.blueprint) {
-    history.push({
-      version: 1,
-      label: 'Versão anterior',
-      savedAt: project.createdAt || now,
-      blueprint: cloneJson(project.blueprint)
-    });
-    cursor = 0;
+function recoverStaleJobsOnStartup() {
+  try {
+    const rec = recoverJobsOnStartup();
+    if (rec.requeued > 0 || rec.failed > 0) {
+      console.log(`♻️ [JobQueue SQLite] Recuperação concluída: ${rec.requeued} re-enfileirado(s), ${rec.failed} encerrado(s).`);
+    }
+    if (rec.pendingCount > 0) {
+      setImmediate(processNextJob);
+    }
+  } catch (err) {
+    console.warn('[JobQueue SQLite] Falha ao recuperar fila na inicialização:', err.message);
   }
-
-  // Se o usuário fez Undo e depois editou, descarta o ramo futuro (comportamento padrão de Undo/Redo)
-  if (cursor >= 0 && cursor < history.length - 1) {
-    history = history.slice(0, cursor + 1);
-  }
-
-  const nextVer = (history[history.length - 1]?.version || 0) + 1;
-  history.push({
-    version: nextVer,
-    label: String(label || 'Edição').slice(0, 64),
-    savedAt: now,
-    blueprint: cloneJson(nextBlueprint)
-  });
-
-  if (history.length > 20) {
-    history = history.slice(history.length - 20);
-  }
-
-  return {
-    blueprintHistory: history,
-    historyCursor: history.length - 1
-  };
-}
-
-function undoProjectBlueprint(projectId) {
-  const project = getProjectById(projectId);
-  if (!project) throw new Error('Projeto não encontrado.');
-  const history = Array.isArray(project.blueprintHistory) ? project.blueprintHistory : [];
-  const cursor = typeof project.historyCursor === 'number' ? project.historyCursor : (history.length - 1);
-  if (history.length <= 1 || cursor <= 0) {
-    throw new Error('Já está na primeira versão do Blueprint.');
-  }
-  const nextCursor = cursor - 1;
-  const snap = history[nextCursor];
-  return updateProject(projectId, p => ({
-    ...p,
-    title: snap.blueprint.projectTitle || p.title,
-    blueprint: cloneJson(snap.blueprint),
-    historyCursor: nextCursor
-  }));
-}
-
-function redoProjectBlueprint(projectId) {
-  const project = getProjectById(projectId);
-  if (!project) throw new Error('Projeto não encontrado.');
-  const history = Array.isArray(project.blueprintHistory) ? project.blueprintHistory : [];
-  const cursor = typeof project.historyCursor === 'number' ? project.historyCursor : (history.length - 1);
-  if (cursor >= history.length - 1) {
-    throw new Error('Já está na versão mais recente do Blueprint.');
-  }
-  const nextCursor = cursor + 1;
-  const snap = history[nextCursor];
-  return updateProject(projectId, p => ({
-    ...p,
-    title: snap.blueprint.projectTitle || p.title,
-    blueprint: cloneJson(snap.blueprint),
-    historyCursor: nextCursor
-  }));
-}
-
-function restoreProjectVersion(projectId, targetIndex) {
-  const project = getProjectById(projectId);
-  if (!project) throw new Error('Projeto não encontrado.');
-  const history = Array.isArray(project.blueprintHistory) ? project.blueprintHistory : [];
-  const idx = Number(targetIndex);
-  if (Number.isNaN(idx) || idx < 0 || idx >= history.length) {
-    throw new Error('Versão solicitada não existe no histórico.');
-  }
-  const snap = history[idx];
-  return updateProject(projectId, p => ({
-    ...p,
-    title: snap.blueprint.projectTitle || p.title,
-    blueprint: cloneJson(snap.blueprint),
-    historyCursor: idx
-  }));
 }
 
 function deleteProject(id) {
   const safeId = String(id || '').replace(/[^a-zA-Z0-9_-]/g, '');
-  const projects = loadProjects();
-  const filtered = projects.filter(p => p.id !== id);
-  if (filtered.length === projects.length) return false;
-  saveProjects(filtered);
+  const removed = deleteProjectRecord(id);
+  if (!removed) return false;
+
   if (safeId) {
     const projDir = path.join(OUTPUT_DIR, safeId);
     if (fs.existsSync(projDir)) {
@@ -251,13 +82,6 @@ function deleteProject(id) {
   return true;
 }
 
-function emitProjectEvent(projectId, eventName, payload) {
-  progressBus.emit(`project:${projectId}`, { event: eventName, data: payload });
-}
-
-/**
- * Baixa imagem de referência (se veio do Social360 via URL) para usar na cena 1.
- */
 async function downloadSourceImageIfNeeded(sourceImageUrl, projDir) {
   if (!sourceImageUrl || !sourceImageUrl.startsWith('http')) return null;
   try {
@@ -274,9 +98,6 @@ async function downloadSourceImageIfNeeded(sourceImageUrl, projDir) {
   }
 }
 
-/**
- * Notifica webhook de retorno (ex: Social360) com os MP4s finalizados.
- */
 async function notifyCompletionWebhook(project) {
   if (!project.webhookUrl || !project.webhookUrl.startsWith('http')) return;
   const baseUrl = (process.env.BASE_URL || `http://localhost:${process.env.PORT || 3002}`).replace(/\/+$/, '');
@@ -317,108 +138,72 @@ async function notifyCompletionWebhook(project) {
   }
 }
 
-/**
- * Enfileira renderização assíncrona de um projeto.
- */
 function enqueueRenderJob(projectId, options = {}) {
   const project = getProjectById(projectId);
   if (!project) throw new Error('Projeto não encontrado.');
 
-  updateProject(projectId, p => ({
-    ...p,
-    status: 'queued',
-    error: null,
-    progress: { percent: 3, stage: 'queued', message: 'Na fila de renderização...' }
-  }));
+  const prog = { percent: 3, stage: 'queued', message: 'Na fila de renderização...' };
+  updateProject(projectId, p => ({ ...p, status: 'queued', error: null, progress: prog }));
+  emitProjectEvent(projectId, 'progress', prog);
 
-  emitProjectEvent(projectId, 'progress', { percent: 3, stage: 'queued', message: 'Na fila de renderização...' });
-
-  if (!renderQueue.some(j => j.projectId === projectId)) {
-    renderQueue.push({ type: 'render', projectId, options });
-  }
-  processNextJob();
+  enqueuePersistentJob(projectId, 'render', options);
+  setImmediate(processNextJob);
   return getProjectById(projectId);
 }
 
-/**
- * Enfileira processamento assíncrono de Auto-Clipping (OpusClip) de um vídeo longo.
- */
 function enqueueAutoClipJob(projectId, options = {}) {
   const project = getProjectById(projectId);
   if (!project) throw new Error('Projeto não encontrado.');
 
-  updateProject(projectId, p => ({
-    ...p,
-    status: 'queued',
-    error: null,
-    progress: { percent: 4, stage: 'queued', message: '✂️ Vídeo na fila do Auto-Clipper (Whisper + Jev)...' }
-  }));
+  const prog = { percent: 4, stage: 'queued', message: '✂️ Vídeo na fila do Auto-Clipper (Whisper + Jev)...' };
+  updateProject(projectId, p => ({ ...p, status: 'queued', error: null, progress: prog }));
+  emitProjectEvent(projectId, 'progress', prog);
 
-  emitProjectEvent(projectId, 'progress', { percent: 4, stage: 'queued', message: '✂️ Vídeo na fila do Auto-Clipper...' });
-
-  if (!renderQueue.some(j => j.projectId === projectId)) {
-    renderQueue.push({ type: 'autoclip', projectId, options });
-  }
-  processNextJob();
+  enqueuePersistentJob(projectId, 'autoclip', options);
+  setImmediate(processNextJob);
   return getProjectById(projectId);
 }
 
-/**
- * Enfileira pós-produção assíncrona Talking Head + B-Roll IA (Jump Cuts + Cutaways + Karaokê + -14 LUFS).
- */
 function enqueueTalkingHeadJob(projectId, options = {}) {
   const project = getProjectById(projectId);
   if (!project) throw new Error('Projeto não encontrado.');
 
-  updateProject(projectId, p => ({
-    ...p,
-    status: 'queued',
-    error: null,
-    progress: { percent: 4, stage: 'queued', message: '🎙️ Talking Head na fila (Jump Cuts + B-Roll IA + Karaokê)...' }
-  }));
+  const prog = { percent: 4, stage: 'queued', message: '🎙️ Talking Head na fila (Jump Cuts + B-Roll IA + Karaokê)...' };
+  updateProject(projectId, p => ({ ...p, status: 'queued', error: null, progress: prog }));
+  emitProjectEvent(projectId, 'progress', prog);
 
-  emitProjectEvent(projectId, 'progress', { percent: 4, stage: 'queued', message: '🎙️ Talking Head na fila...' });
-
-  if (!renderQueue.some(j => j.projectId === projectId)) {
-    renderQueue.push({ type: 'talking_head', projectId, options });
-  }
-  processNextJob();
+  enqueuePersistentJob(projectId, 'talking_head', options);
+  setImmediate(processNextJob);
   return getProjectById(projectId);
 }
 
-/**
- * Enfileira renderização em lote das 3 variações A/B de Gancho (A, B e C) dentro do mesmo projeto.
- */
 function enqueueAbHooksRenderJob(projectId, options = {}) {
   const project = getProjectById(projectId);
   if (!project) throw new Error('Projeto não encontrado.');
 
-  updateProject(projectId, p => ({
-    ...p,
-    status: 'queued',
-    error: null,
-    progress: { percent: 3, stage: 'queued', message: '🎯 Fábrica A/B na fila (3 variações de Gancho)...' }
-  }));
+  const prog = { percent: 3, stage: 'queued', message: '🎯 Fábrica A/B na fila (3 variações de Gancho)...' };
+  updateProject(projectId, p => ({ ...p, status: 'queued', error: null, progress: prog }));
+  emitProjectEvent(projectId, 'progress', prog);
 
-  emitProjectEvent(projectId, 'progress', { percent: 3, stage: 'queued', message: '🎯 Fábrica A/B na fila...' });
-
-  if (!renderQueue.some(j => j.projectId === projectId)) {
-    renderQueue.push({ type: 'ab_hooks', projectId, options });
-  }
-  processNextJob();
+  enqueuePersistentJob(projectId, 'ab_hooks', options);
+  setImmediate(processNextJob);
   return getProjectById(projectId);
 }
 
 async function processNextJob() {
-  if (isWorkerRunning || renderQueue.length === 0) return;
-  isWorkerRunning = true;
+  if (isWorkerRunning) return;
+  const job = claimNextQueuedJob();
+  if (!job) return;
 
-  const job = renderQueue.shift();
-  const { type = 'render', projectId, options = {} } = job;
+  isWorkerRunning = true;
+  const { id: jobId, type = 'render', projectId, options = {} } = job;
 
   try {
     const project = getProjectById(projectId);
-    if (!project) return;
+    if (!project) {
+      completePersistentJob(jobId);
+      return;
+    }
 
     const projDir = path.join(OUTPUT_DIR, projectId);
     fs.mkdirSync(projDir, { recursive: true });
@@ -442,10 +227,7 @@ async function processNextJob() {
         brandName: options.brandName || project.blueprint?.brand?.name,
         brandHandle: options.brandHandle || project.blueprint?.brand?.handle,
         brandColors: options.brandColors || project.blueprint?.brand?.colors,
-        onProgress: (prog) => {
-          updateProject(projectId, p => ({ ...p, progress: prog }));
-          emitProjectEvent(projectId, 'progress', prog);
-        }
+        onProgress: (prog) => emitAndStoreProgress(projectId, prog)
       });
 
       const finished = updateProject(projectId, p => ({
@@ -461,6 +243,7 @@ async function processNextJob() {
         error: null
       }));
 
+      completePersistentJob(jobId);
       emitProjectEvent(projectId, 'done', { project: finished, quality: 'autoclip' });
       return;
     }
@@ -487,10 +270,7 @@ async function processNextJob() {
         brandName: options.brandName || project.blueprint?.brand?.name,
         brandHandle: options.brandHandle || project.blueprint?.brand?.handle,
         brandColors: options.brandColors || project.blueprint?.brand?.colors,
-        onProgress: (prog) => {
-          updateProject(projectId, p => ({ ...p, progress: prog }));
-          emitProjectEvent(projectId, 'progress', prog);
-        }
+        onProgress: (prog) => emitAndStoreProgress(projectId, prog)
       });
 
       let ctrThumbnails = null;
@@ -518,6 +298,7 @@ async function processNextJob() {
         error: null
       }));
 
+      completePersistentJob(jobId);
       emitProjectEvent(projectId, 'done', { project: finished, quality: 'talking_head' });
       await notifyCompletionWebhook(finished);
       return;
@@ -566,13 +347,11 @@ async function processNextJob() {
           quality,
           onProgress: (prog) => {
             const overall = Math.min(98, Math.round(((hIdx + (prog.percent || 0) / 100) / hooks.length) * 95));
-            const pObj = {
+            emitAndStoreProgress(projectId, {
               percent: overall,
               stage: 'ab_hooks',
               message: `🎯 Gancho ${hk.id} (${hIdx + 1}/${hooks.length} · ${hk.angle}): ${prog.message}`
-            };
-            updateProject(projectId, p => ({ ...p, progress: pObj }));
-            emitProjectEvent(projectId, 'progress', pObj);
+            });
           }
         });
 
@@ -611,10 +390,12 @@ async function processNextJob() {
         error: null
       }));
 
+      completePersistentJob(jobId);
       emitProjectEvent(projectId, 'done', { project: finished, quality: 'ab_hooks' });
       return;
     }
 
+    // Job padrão: 'render'
     updateProject(projectId, p => ({
       ...p,
       status: 'rendering',
@@ -622,7 +403,6 @@ async function processNextJob() {
     }));
 
     const sourceImagePath = options.sourceImagePath || await downloadSourceImageIfNeeded(project.sourceImageUrl, projDir);
-
     const quality = ['draft', 'hd720', 'final'].includes(options.quality) ? options.quality : 'final';
     const wantAutoHeal = quality !== 'draft' && Boolean(options.autoHeal);
     const wantPostQa = quality !== 'draft' && (wantAutoHeal || Boolean(options.runPostQa));
@@ -638,28 +418,23 @@ async function processNextJob() {
       quality,
       onProgress: (prog) => {
         const scaledPct = wantPostQa ? Math.min(86, Math.round((prog.percent || 0) * 0.86)) : prog.percent;
-        const pObj = { ...prog, percent: scaledPct };
-        updateProject(projectId, p => ({ ...p, progress: pObj }));
-        emitProjectEvent(projectId, 'progress', pObj);
+        emitAndStoreProgress(projectId, { ...prog, percent: scaledPct });
       }
     });
 
-    // Fase 2: Auto-QA Visual + Self-Healing Loop Autônomo (Modo Piloto Automático)
     let visualQaResult = null;
     if (wantPostQa && Array.isArray(result.outputs) && result.outputs.length > 0) {
       const primaryOut = result.outputs.find(o => o.format === '9:16') || result.outputs[0];
       const primaryMp4Path = path.join(projDir, primaryOut.fileName);
 
       if (fs.existsSync(primaryMp4Path)) {
-        const qaProg = {
+        emitAndStoreProgress(projectId, {
           percent: 89,
           stage: 'visual_qa',
           message: wantAutoHeal
             ? `🤖 Piloto Automático: auditando qualidade visual (meta ★ ${minQaScore}/10)...`
             : '👁️ Atualizando Auto-QA Visual pós-correção...'
-        };
-        updateProject(projectId, p => ({ ...p, progress: qaProg }));
-        emitProjectEvent(projectId, 'progress', qaProg);
+        });
 
         const sbName = `storyboard_qa_${Date.now()}.jpg`;
         const sbPath = path.join(projDir, sbName);
@@ -716,7 +491,6 @@ async function processNextJob() {
                 };
               });
 
-              // 2ª e última passagem (Self-Healed Render)
               result = await renderVideoProject({
                 projectId,
                 blueprint: activeBlueprint,
@@ -726,13 +500,10 @@ async function processNextJob() {
                 quality,
                 onProgress: (prog) => {
                   const pct2 = Math.min(95, 50 + Math.round((prog.percent || 0) * 0.45));
-                  const pObj = { ...prog, percent: pct2, message: `🤖 [Auto-Correção] ${prog.message}` };
-                  updateProject(projectId, p => ({ ...p, progress: pObj }));
-                  emitProjectEvent(projectId, 'progress', pObj);
+                  emitAndStoreProgress(projectId, { ...prog, percent: pct2, message: `🤖 [Auto-Correção] ${prog.message}` });
                 }
               });
 
-              // Re-audita storyboard final para comprovar evolução antes -> depois
               const healedOut = result.outputs.find(o => o.format === '9:16') || result.outputs[0];
               const healedMp4 = healedOut ? path.join(projDir, healedOut.fileName) : null;
               if (healedMp4 && fs.existsSync(healedMp4)) {
@@ -792,12 +563,14 @@ async function processNextJob() {
       };
     });
 
+    completePersistentJob(jobId);
     emitProjectEvent(projectId, 'done', { project: finished, quality, autoHealed: visualQaResult?.autoHeal?.status === 'healed' });
     if (quality === 'final' || quality === 'hd720') {
       await notifyCompletionWebhook(finished);
     }
   } catch (err) {
     console.error(`❌ [Render Worker] Erro no projeto ${projectId}:`, err.message);
+    failPersistentJob(jobId, err.message);
     const failed = updateProject(projectId, p => ({
       ...p,
       status: 'error',
@@ -808,9 +581,7 @@ async function processNextJob() {
     emitProjectEvent(projectId, 'error', { error: err.message, project: failed });
   } finally {
     isWorkerRunning = false;
-    if (renderQueue.length > 0) {
-      setImmediate(processNextJob);
-    }
+    setImmediate(processNextJob);
   }
 }
 

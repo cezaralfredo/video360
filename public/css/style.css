@@ -819,3 +819,351 @@ button:disabled { opacity: 0.55; cursor: wait; }
   .studio-grid { grid-template-columns: 1fr; }
   .formats-checks, .grid-2 { grid-template-columns: 1fr 1fr; }
 }
+
+
+/* ==========================================================================
+   Video360 Studio v2.6 — Templates 1-Clique, Editor Completo de Cenas & Live Preview
+   ========================================================================== */
+.presets-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  margin-bottom: 18px;
+  border-radius: 11px;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.09), rgba(99, 102, 241, 0.09));
+  border: 1px solid rgba(56, 189, 248, 0.26);
+}
+.presets-bar-label {
+  font-size: 0.75rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--accent);
+  margin-right: 4px;
+}
+.preset-chip {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(10, 16, 32, 0.78);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.preset-chip:hover,
+.preset-chip.active {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.18);
+  color: #fff;
+}
+
+.inline-control-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.range-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 9px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+}
+.range-row input[type="range"] {
+  flex: 1;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.range-val {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--accent);
+  min-width: 40px;
+  text-align: right;
+}
+
+.studio-brand-bar {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 0.9fr auto auto;
+  gap: 8px;
+  align-items: end;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: rgba(10, 16, 32, 0.55);
+  border: 1px solid var(--border);
+}
+.studio-brand-bar input[type="text"] {
+  padding: 7px 10px;
+  font-size: 0.82rem;
+}
+.color-mini {
+  width: 38px !important;
+  height: 34px !important;
+  padding: 2px !important;
+  border-radius: 7px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.chat-quick-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.chat-chip {
+  font-size: 0.73rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.12);
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  color: #c7d2fe;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.chat-chip:hover {
+  border-color: var(--accent);
+  color: #fff;
+  background: rgba(56, 189, 248, 0.18);
+}
+
+.scenes-header-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.scene-actions-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.btn-xs {
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+  font-size: 0.73rem;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.btn-xs:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: #fff;
+  background: rgba(56, 189, 248, 0.14);
+}
+.btn-xs.danger:hover:not(:disabled) {
+  border-color: var(--danger);
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.16);
+}
+.scene-sub-controls {
+  display: grid;
+  grid-template-columns: 1fr 110px auto;
+  gap: 8px;
+  align-items: center;
+}
+.scene-sub-controls select,
+.scene-sub-controls input {
+  padding: 6px 9px !important;
+  font-size: 0.78rem !important;
+}
+.scene-card.active-preview {
+  border-color: rgba(56, 189, 248, 0.65);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25);
+}
+
+/* Stage Mode Switcher & Live Visual Storyboard Canvas */
+.stage-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+.stage-mode-tabs {
+  display: inline-flex;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 3px;
+  gap: 4px;
+}
+.stage-mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 6px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.stage-mode-btn.active {
+  background: rgba(56, 189, 248, 0.18);
+  color: #fff;
+}
+
+.live-canvas-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.live-canvas-frame {
+  position: relative;
+  width: 100%;
+  max-width: 310px;
+  aspect-ratio: 9 / 16;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #050814;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 18px 45px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 18px 16px;
+  user-select: none;
+}
+.live-canvas-frame.fmt-16x9 {
+  max-width: 100%;
+  aspect-ratio: 16 / 9;
+}
+.live-canvas-frame.fmt-4x5 {
+  max-width: 350px;
+  aspect-ratio: 4 / 5;
+}
+.live-canvas-frame.fmt-1x1 {
+  max-width: 350px;
+  aspect-ratio: 1 / 1;
+}
+.live-canvas-bg {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  z-index: 0;
+}
+.live-canvas-tint {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.live-canvas-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(5, 8, 18, 0.82) 0%, rgba(5, 8, 18, 0.34) 45%, rgba(5, 8, 18, 0.88) 100%);
+  z-index: 2;
+  pointer-events: none;
+}
+.live-canvas-top,
+.live-canvas-body,
+.live-canvas-bottom {
+  position: relative;
+  z-index: 3;
+}
+.live-progress-track {
+  height: 4px;
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 99px;
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+.live-progress-fill {
+  height: 100%;
+  border-radius: 99px;
+}
+.live-hud-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: #f8fafc;
+}
+.live-canvas-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: auto 0;
+  padding: 8px 0;
+}
+.live-badge-pill {
+  display: inline-flex;
+  align-self: flex-start;
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 1px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  text-transform: uppercase;
+}
+.live-headline {
+  font-size: 1.02rem;
+  font-weight: 900;
+  line-height: 1.18;
+  color: #fff;
+  text-shadow: 0 3px 12px rgba(0, 0, 0, 0.85);
+}
+.live-card-box {
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: rgba(8, 13, 28, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+.live-caption-pill {
+  padding: 8px 11px;
+  border-radius: 10px;
+  text-align: center;
+  font-size: 0.78rem;
+  font-weight: 800;
+  line-height: 1.25;
+  margin-bottom: 4px;
+}
+.live-handle {
+  text-align: center;
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.82);
+}
+.live-nav-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+@media (max-width: 1024px) {
+  .studio-brand-bar {
+    grid-template-columns: 1fr 1fr;
+  }
+  .scene-sub-controls {
+    grid-template-columns: 1fr;
+  }
+}
