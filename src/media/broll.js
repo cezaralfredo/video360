@@ -712,7 +712,12 @@ function buildArtDirectorPrompt(query, artContext = {}) {
  * 3. stabilityai/stable-diffusion-xl (SDXL 1.0)
  * 4. stabilityai/sdxl-turbo (4 steps sub-segundo)
  */
+let nvidiaGenAiUnavailableUntil = 0;
+
 async function fetchNvidiaFluxImage(query, destPath, apiKey, variant = 'flux', seed = 0, artContext = {}) {
+  if (Date.now() < nvidiaGenAiUnavailableUntil) {
+    throw new Error('NVIDIA NIM Visual GenAI indisponível nesta conta (circuit-breaker ativo)');
+  }
   const dims = resolveAiFormatDimensions(artContext.primaryFormat);
   const prompt = buildArtDirectorPrompt(query, artContext);
   const cleanSeed = Math.abs(Number(seed) || 0) % 100000;
@@ -788,8 +793,10 @@ async function fetchNvidiaFluxImage(query, destPath, apiKey, variant = 'flux', s
         return { type: 'image', path: destPath, source: cand.tag };
       } catch (err) {
         lastErr = err;
-        if (err.status === 401) {
-          throw new Error('NVIDIA API Key inválida ou expirada (HTTP 401)');
+        const msg = String(err.message || '');
+        if (err.status === 401 || err.status === 402 || err.status === 403 || /not found for account/i.test(msg)) {
+          nvidiaGenAiUnavailableUntil = Date.now() + 15 * 60 * 1000;
+          throw new Error(`NVIDIA NIM Visual indisponível na conta (${msg.slice(0, 90)})`);
         }
         // Se não for erro 422 de schema/dimensão, pula para o próximo modelo NVIDIA
         if (err.status !== 422 && err.status !== 400) break;

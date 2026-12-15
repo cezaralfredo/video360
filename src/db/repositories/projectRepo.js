@@ -52,6 +52,7 @@ function hydrateProjectRow(db, row, { includeHistory = true } = {}) {
     ctrThumbnails: meta.ctrThumbnails || null,
     autoClipMeta: meta.autoClipMeta || null,
     talkingHeadMeta: meta.talkingHeadMeta || null,
+    sceneMediaMeta: meta.sceneMediaMeta || null,
     totalDurationSec: meta.totalDurationSec || null,
     chatHistory: safeJsonParse(row.chat_json, []),
     outputs: safeJsonParse(row.outputs_json, []),
@@ -78,6 +79,7 @@ function extractMetaFromProject(p = {}) {
     ctrThumbnails: p.ctrThumbnails || null,
     autoClipMeta: p.autoClipMeta || null,
     talkingHeadMeta: p.talkingHeadMeta || null,
+    sceneMediaMeta: p.sceneMediaMeta || null,
     totalDurationSec: p.totalDurationSec || null
   };
 }

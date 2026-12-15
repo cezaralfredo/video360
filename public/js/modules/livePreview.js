@@ -135,10 +135,12 @@ export function renderLiveStoryboardStage({
   const sceneMeta = Array.isArray(project?.sceneMediaMeta)
     ? project.sceneMediaMeta.find(m => m && m.sceneIndex === idx) || project.sceneMediaMeta[idx]
     : null;
-  const hasRealMediaPreview = Boolean(project?.id && (sc.customMediaName || sceneMeta?.hasPreview));
+  const hasOutputs = Array.isArray(project?.outputs) && project.outputs.length > 0;
+  const hasRealMediaPreview = Boolean(project?.id && (sc.customMediaName || sceneMeta?.hasPreview || hasOutputs));
+  const fallbackGrad = `radial-gradient(circle at ${22 + (idx * 17) % 60}% 28%, ${brandAccent}55, transparent 58%), radial-gradient(circle at 80% 76%, ${brandPrimary}55, transparent 58%), linear-gradient(135deg, #060b1d, #0f1b38)`;
   const bgStyle = hasRealMediaPreview
-    ? `background-image:url('/api/projects/${encodeURIComponent(project.id)}/scenes/${idx}/media-preview?t=${encodeURIComponent(project.updatedAt || Date.now())}'); background-size:cover; background-position:center; filter:${gradeObj.cssFilter || 'none'};`
-    : `background: radial-gradient(circle at ${22 + (idx * 17) % 60}% 28%, ${brandAccent}55, transparent 58%), radial-gradient(circle at 80% 76%, ${brandPrimary}55, transparent 58%), linear-gradient(135deg, #060b1d, #0f1b38); filter:${gradeObj.cssFilter || 'none'};`;
+    ? `background-image:url('/api/projects/${encodeURIComponent(project.id)}/scenes/${idx}/media-preview?t=${encodeURIComponent(project.updatedAt || Date.now())}') , ${fallbackGrad}; background-size:cover; background-position:center; filter:${gradeObj.cssFilter || 'none'};`
+    : `background: ${fallbackGrad}; filter:${gradeObj.cssFilter || 'none'};`;
   const sourceBadge = sc.customMediaName
     ? `📎 ${sc.customMediaName}`
     : (sceneMeta?.source ? `🎨 ${sceneMeta.source}` : '');
