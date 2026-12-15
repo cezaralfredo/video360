@@ -27,7 +27,7 @@ const { testAiImageGeneration } = require('../../media/broll');
 const { requireApiKeyIfExternal } = require('../middlewares/security');
 const { uploadLogo } = require('../middlewares/uploads');
 
-const APP_VERSION = '2.6.2';
+const APP_VERSION = '2.6.3';
 const router = express.Router();
 
 router.get('/health', (req, res) => {

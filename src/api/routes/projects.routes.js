@@ -350,7 +350,8 @@ router.post('/projects/:id/generate-media-previews', requireApiKeyIfExternal, as
             isDraft: true,
             enableVisionCuration: false,
             wantSecondaryClip: false,
-            usedAssetIds
+            usedAssetIds,
+            projectTitle: bp.projectTitle || project.title || ''
           });
           const previewPath = path.join(projDir, 'previews', `scene_${i + 1}.jpg`);
           const ok = await extractVisualPreviewJpeg(visualRes, previewPath);

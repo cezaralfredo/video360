@@ -66,7 +66,11 @@ REGRAS ESTRITAS:
 - Crie exatamente ${sceneCount} cenas (Cena 1: hook forte; Cenas intermediárias: insights concretos; Cena ${sceneCount}: CTA engajador).
 - Cada "headline" deve ser curta e impactante (máx 65 caracteres, sem markdown).
 - Cada "narration" deve ser natural para locução em voz alta (~${targetWordsPerScene} palavras, entre ${minChars} e ${maxChars} caracteres, sem emojis e sem links).
-- Cada "visualQuery" deve ser em INGLÊS (4 a 9 palavras descrevendo uma cena física/cinematográfica realista, zero texto na imagem).
+- DIREÇÃO VISUAL LITERAL POR CENA ("visualQuery"):
+  * Escreva em INGLÊS (8 a 16 palavras) descrevendo uma CENA FÍSICA, HUMANA E CONCRETA que traduza literalmente o que está sendo dito na "headline" e "narration" daquela cena.
+  * PROIBIDO metáforas abstratas genéricas ("glowing data grid", "light beam", "abstract network", "floating neon shapes", "ascending glowing steps").
+  * SEMPRE especifique: [Sujeito real ou objeto concreto] + [Ação exata ligada à narração] + [Ambiente real] + [Enquadramento/clima]. Ex.: se a cena fala de "93% das decisões começam numa busca", use "person typing on laptop searching online at modern desk, focused expression, warm screen light, realistic candid photo"; se fala de "feed bagunçado vs site organizado", use "creative professional organizing sleek portfolio layout on wide studio monitor, clean desk, realistic photography".
+  * Zero texto, letras, números ou logotipos desenhados na imagem (a tipografia será sobreposta pelo motor de vídeo).
 - ARQUÉTIPOS VISUAIS POR CENA ("layout" + "layoutData") — NUNCA repita "hero-broll" em todas as cenas! Varie como um editor sênior:
   * Cena 1 (hook): use "hero-broll".
   * Cenas intermediárias — escolha conforme o conteúdo:
@@ -94,7 +98,7 @@ REGRAS ESTRITAS:
       "badge": "TAG CURTA",
       "headline": "Manchete na tela",
       "narration": "Texto falado pela locução",
-      "visualQuery": "cinematic english visual scene description",
+      "visualQuery": "concrete literal physical scene in English matching headline and narration (8-16 words, zero text)",
       "cameraMotion": "zoom-in | zoom-out | pan-left | pan-right",
       "durationSec": ${avgSceneSec}
     }

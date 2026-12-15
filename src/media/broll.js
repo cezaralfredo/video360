@@ -26,19 +26,39 @@ const STOCK_FILLER_WORDS = new Set([
   'high', 'low', 'room', 'space', 'area', 'scene', 'showing', 'presenting'
 ]);
 
+const PT_VISUAL_CONCEPT_MAP = [
+  { rx: /\b(instagram|redes sociais|seguidores|feed|algoritmo|curtid[ao]s?|postar|stories)\b/i, en: 'person holding smartphone scrolling social media' },
+  { rx: /\b(site|website|p[áa]gina|dom[íi]nio|google|busca|pesquisa|ranqueia|seo|tr[áa]fego)\b/i, en: 'person typing laptop website search desk' },
+  { rx: /\b(dados|m[ée]tricas|analytics|relat[óo]rio|dashboard|convers[ãa]o|vendas|faturamento)\b/i, en: 'business analytics laptop screen modern office' },
+  { rx: /\b(cliente|clientes|reuni[ãa]o|atendimento|equipe|time|neg[óo]cio|empresa|autoridade|marca)\b/i, en: 'confident business professional meeting modern office' },
+  { rx: /\b(designer|design|est[úu]dio|portf[óo]lio|criativo|projeto|projetos|arquivo|organizado)\b/i, en: 'creative designer working monitor modern studio' },
+  { rx: /\b(compra|comprador|loja|produto|oferta|e-?commerce|checkout|pagamento)\b/i, en: 'customer shopping online laptop credit card' },
+  { rx: /\b(ia|intelig[êe]ncia artificial|automa[çc][ãa]o|rob[ôo]|tecnologia|software|app)\b/i, en: 'developer working computer screen modern tech office' },
+  { rx: /\b(v[íi]deo|c[âa]mera|grava[çc][ãa]o|podcast|microfone|conte[úu]do)\b/i, en: 'creator filming studio camera microphone lighting' },
+  { rx: /\b(dinheiro|lucro|investimento|pre[çc]o|custo|economia|financeiro)\b/i, en: 'entrepreneur reviewing finances laptop desk' },
+  { rx: /\b(tempo|rel[óo]gio|produtividade|rotina|etapas|passo|processo)\b/i, en: 'focused professional planning notebook laptop office' }
+];
+
+function inferConcreteStockQueryFromScene(scene = {}) {
+  const ptText = `${scene.headline || ''} ${scene.narration || ''}`.trim();
+  if (!ptText) return '';
+  for (const rule of PT_VISUAL_CONCEPT_MAP) {
+    if (rule.rx.test(ptText)) return rule.en;
+  }
+  return '';
+}
+
 /**
- * Converte descrições visuais longas da LLM (ex: "glowing smartphone alone on dark desk city bokeh")
- * em até 3 queries progressivas de altíssima taxa de acerto em APIs Stock (Pixabay, Pexels, Unsplash, Wikimedia).
+ * Converte descrições visuais longas da LLM em até 4 queries progressivas de altíssima aderência
+ * para APIs Stock (Pixabay, Pexels, Unsplash, Wikimedia), cruzando visualQuery + texto real da cena em PT-BR.
  */
-function buildStockQueryCandidates(rawQuery) {
+function buildStockQueryCandidates(rawQuery, scene = null) {
   const cleaned = String(rawQuery || 'modern business technology')
     .replace(/[^\w\sÀ-ÿ-]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
-  if (!cleaned) return ['technology business', 'office computer'];
-
-  const allWords = cleaned.split(' ').filter(w => w.length >= 2);
+  const allWords = cleaned ? cleaned.split(' ').filter(w => w.length >= 2) : [];
   const coreNouns = allWords.filter(w => !STOCK_FILLER_WORDS.has(w.toLowerCase()));
 
   const candidates = [];
@@ -49,12 +69,17 @@ function buildStockQueryCandidates(rawQuery) {
     }
   };
 
-  if (allWords.length <= 4) {
+  if (allWords.length <= 4 && allWords.length > 0) {
     pushUnique(allWords.join(' '));
   } else if (coreNouns.length >= 3) {
     pushUnique(coreNouns.slice(0, 3).join(' '));
-  } else {
+  } else if (allWords.length > 0) {
     pushUnique(allWords.slice(0, 3).join(' '));
+  }
+
+  const sceneHint = scene ? inferConcreteStockQueryFromScene(scene) : '';
+  if (sceneHint) {
+    pushUnique(sceneHint.split(' ').slice(0, 3).join(' '));
   }
 
   if (coreNouns.length >= 2) {
@@ -67,7 +92,7 @@ function buildStockQueryCandidates(rawQuery) {
     pushUnique('business technology');
   }
 
-  return candidates.slice(0, 3);
+  return candidates.slice(0, 4);
 }
 
 function filterUnusedItems(items, usedAssetIds, prefix) {
@@ -145,21 +170,21 @@ async function curateBrollCandidatesWithVision(scene, candidates = [], getThumbU
     .toBuffer();
 
   const prompt = `You are a Senior Video Director curating stock B-Roll for one scene.
-Scene Headline: "${scene.headline || ''}"
-Scene Narration: "${scene.narration || ''}"
+Scene Headline (pt-BR): "${scene.headline || ''}"
+Scene Narration (pt-BR): "${scene.narration || ''}"
 Requested Visual: "${scene.visualQuery || ''}"
 
-Look at the ${loaded.length} numbered video frames (left to right: ${loaded.map(x => x.idx + 1).join(', ')}).
-Evaluate thematic relevance to the narration, visual quality, and absence of ugly text/watermarks.
+Look at the ${loaded.length} numbered frames (left to right: ${loaded.map(x => x.idx + 1).join(', ')}).
+Evaluate STRICT semantic relevance to what is actually being spoken in the narration, visual quality, and absence of ugly text/watermarks.
 Respond ONLY in valid JSON:
 {
   "bestNumber": 1,
   "bestScore": 8,
   "secondNumber": 2,
   "useAiImage": false,
-  "improvedAiPrompt": "concise cinematic English prompt if useAiImage is true, else empty"
+  "improvedAiPrompt": "concrete, literal physical/human scene in English (12-20 words) directly illustrating the narration — NO abstract grids or generic light beams, NO text"
 }
-Set "useAiImage": true if ALL frames score below 7.5/10 (generic, off-topic, cliché, or poor visual fit).`;
+Set "useAiImage": true if ALL frames score below 7.5/10 (generic, off-topic, cliché, or poor visual fit to the narration).`;
 
   try {
     const res = await callVisionCriticJson({
@@ -195,7 +220,7 @@ Set "useAiImage": true if ALL frames score below 7.5/10 (generic, off-topic, cli
 
 async function fetchPixabayVideo(query, destPath, apiKey, scene = {}, options = {}) {
   const { preferFastTiny = false, enableVisionCuration = false, wantSecondaryClip = false, secondaryDestPath = null } = options;
-  const queriesToTry = buildStockQueryCandidates(query);
+  const queriesToTry = buildStockQueryCandidates(query, scene);
 
   let hits = [];
   for (const q of queriesToTry) {
@@ -288,7 +313,7 @@ async function fetchPixabayVideo(query, destPath, apiKey, scene = {}, options = 
 
 async function fetchPexelsVideo(query, orientation = 'portrait', destPath, apiKey, scene = {}, options = {}) {
   const { enableVisionCuration = false, wantSecondaryClip = false, secondaryDestPath = null } = options;
-  const queriesToTry = buildStockQueryCandidates(query);
+  const queriesToTry = buildStockQueryCandidates(query, scene);
 
   let videos = [];
   for (const q of queriesToTry) {
@@ -410,7 +435,7 @@ async function saveStockPhotoWithOptionalSecondary({
 
 async function fetchUnsplashPhoto(query, destPath, accessKey, scene = {}, options = {}) {
   const { enableVisionCuration = false, wantSecondaryClip = false, secondaryDestPath = null } = options;
-  const queriesToTry = buildStockQueryCandidates(query);
+  const queriesToTry = buildStockQueryCandidates(query, scene);
 
   let photos = [];
   for (const q of queriesToTry) {
@@ -476,7 +501,7 @@ async function fetchUnsplashPhoto(query, destPath, accessKey, scene = {}, option
 
 async function fetchPixabayPhoto(query, destPath, apiKey, scene = {}, options = {}) {
   const { enableVisionCuration = false, wantSecondaryClip = false, secondaryDestPath = null } = options;
-  const queriesToTry = buildStockQueryCandidates(query);
+  const queriesToTry = buildStockQueryCandidates(query, scene);
 
   let hits = [];
   for (const q of queriesToTry) {
@@ -536,7 +561,7 @@ async function fetchPixabayPhoto(query, destPath, apiKey, scene = {}, options = 
 
 async function fetchPexelsPhoto(query, destPath, apiKey, scene = {}, options = {}) {
   const { enableVisionCuration = false, wantSecondaryClip = false, secondaryDestPath = null } = options;
-  const queriesToTry = buildStockQueryCandidates(query);
+  const queriesToTry = buildStockQueryCandidates(query, scene);
 
   let photos = [];
   for (const q of queriesToTry) {
@@ -597,7 +622,7 @@ async function fetchPexelsPhoto(query, destPath, apiKey, scene = {}, options = {
 
 async function fetchWikimediaCommonsPhoto(query, destPath, scene = {}, options = {}) {
   const { enableVisionCuration = false, wantSecondaryClip = false, secondaryDestPath = null } = options;
-  const queriesToTry = buildStockQueryCandidates(query);
+  const queriesToTry = buildStockQueryCandidates(query, scene);
 
   let candidates = [];
   for (const q of queriesToTry) {
@@ -674,10 +699,19 @@ function resolveAiFormatDimensions(primaryFormat = '9:16') {
 }
 
 /**
- * Direção de Arte Unificada pela LLM cobrindo os 8 estilos e 9 LUTs v2.6.
+ * Direção de Arte Semântica Unificada (v2.6.3):
+ * Ancora a imagem gerada DIRETAMENTE no texto real da cena (headline + narration + role + projectTitle),
+ * exigindo narrativa visual concreta/humana, safe-zones limpas no topo/base para tipografia e ZERO texto desenhado!
  */
 function buildArtDirectorPrompt(query, artContext = {}) {
-  const { primaryFormat = '9:16', colorGrade = 'auto', captionStyle = 'hormozi-bold', brandColors = [] } = artContext;
+  const {
+    primaryFormat = '9:16',
+    colorGrade = 'auto',
+    captionStyle = 'hormozi-bold',
+    brandColors = [],
+    scene = null,
+    projectTitle = ''
+  } = artContext;
   const dims = resolveAiFormatDimensions(primaryFormat);
   const styleDefaultMap = {
     'hormozi-bold': 'teal-orange',
@@ -692,7 +726,7 @@ function buildArtDirectorPrompt(query, artContext = {}) {
   const grade = (!colorGrade || colorGrade === 'auto') ? (styleDefaultMap[captionStyle] || 'teal-orange') : colorGrade;
   const moodDirections = {
     'teal-orange': 'cinematic anamorphic teal shadows and warm amber highlights, dramatic rim lighting',
-    'cyber-neon': 'futuristic cyberpunk electric cyan and neon violet rim lighting, sleek dark glass reflections, high-tech atmosphere',
+    'cyber-neon': 'subtle modern electric cyan and violet ambient rim lighting on a real physical environment, sleek dark shadows, photorealistic (NOT abstract sci-fi wallpaper)',
     'editorial-moody': 'dark moody editorial studio atmosphere, deep slate shadows, sleek high-contrast lighting',
     'clean-corporate': 'crisp modern architectural lighting, sleek Apple-style executive aesthetic, ultra-sharp depth of field',
     'luxury-warm': 'warm golden-hour luxury editorial photography, refined champagne highlights, rich tactile textures',
@@ -702,7 +736,34 @@ function buildArtDirectorPrompt(query, artContext = {}) {
   };
   const moodStr = moodDirections[grade] || moodDirections['teal-orange'];
   const accentHint = (brandColors?.[2] || brandColors?.[0]) ? ', subtle ambient accent light harmony' : '';
-  return `${query}, ${dims.framing}, ${moodStr}${accentHint}, shot on 35mm cinema lens, photorealistic editorial campaign photography, ultra-detailed, zero text, no letters, no words, no numbers, no logos, no watermark`;
+
+  const headline = String(scene?.headline || '').trim();
+  const narration = String(scene?.narration || '').trim();
+  const roleHint = scene?.role === 'hook'
+    ? 'high-impact visual storytelling opening frame'
+    : (scene?.role === 'cta' ? 'confident welcoming professional closing frame' : 'clear editorial storytelling frame');
+
+  const narrativeContextParts = [];
+  if (projectTitle) narrativeContextParts.push(`Video topic: "${projectTitle}"`);
+  if (headline) narrativeContextParts.push(`Scene headline (pt-BR): "${headline}"`);
+  if (narration) narrativeContextParts.push(`Spoken narration (pt-BR) that this photo MUST visually illustrate: "${narration}"`);
+
+  const safeZoneRule = primaryFormat === '9:16'
+    ? 'Keep the main subject clearly framed in the center band with clean darker breathing room at the top 22% and bottom 24% for text overlays.'
+    : 'Keep the main subject balanced with clean negative space for title and lower-third captions.';
+
+  if (narrativeContextParts.length > 0) {
+    return [
+      'Create a single photorealistic editorial photograph that LITERALLY and CONCRETELY depicts the real-world situation described in this scene:',
+      narrativeContextParts.join(' | '),
+      `Base visual direction: ${query}.`,
+      'Show real human actions, tangible objects, or authentic environments that directly match the spoken meaning (avoid generic abstract light grids, random floating icons, or empty neon wallpapers).',
+      `Style & Composition: ${roleHint}, ${dims.framing}, ${safeZoneRule} ${moodStr}${accentHint}, shot on 35mm cinema lens, natural shallow depth of field, ultra-detailed editorial campaign photography.`,
+      'STRICT NEGATIVE RULE: ZERO text, NO readable words, NO letters, NO numbers, NO logos, NO UI labels, NO watermarks anywhere in the image.'
+    ].join(' ');
+  }
+
+  return `${query}, ${dims.framing}, ${safeZoneRule} ${moodStr}${accentHint}, shot on 35mm cinema lens, photorealistic editorial campaign photography, ultra-detailed, zero text, no letters, no words, no numbers, no logos, no watermark`;
 }
 
 /**
@@ -1246,9 +1307,10 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
     isDraft = false,
     enableVisionCuration = false,
     wantSecondaryClip = false,
-    usedAssetIds = null
+    usedAssetIds = null,
+    projectTitle = ''
   } = options;
-  const artContext = { primaryFormat, colorGrade, captionStyle, brandColors, isDraft };
+  const artContext = { primaryFormat, colorGrade, captionStyle, brandColors, isDraft, scene, projectTitle };
 
   const idx = scene.id || 1;
   const imgDest = path.join(workDir, `scene_${idx}_visual.jpg`);

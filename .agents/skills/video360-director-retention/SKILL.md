@@ -38,8 +38,8 @@ Manual agêntico para garantir que cada vídeo criado pelo Video360 Studio tenha
 Ordem padrão na estratégia **`smart`**:
 1. **Nível 1 — Stock Vídeo HD:** Pixabay Videos → Pexels Videos. O Crítico de Visão avalia uma folha de contato `1×3` numerada (`1`, `2`, `3`). Só aprova se nota **≥ 7.5/10**.
 2. **Nível 2 — Stock Foto HD + Animação 2.5D:** Unsplash Editorial → Pixabay Photos → Pexels Photos (também com Vision Gate **≥ 7.5/10** e suporte a Multi-Cut com 2ª foto).
-3. **Nível 3 — IA Visual Dirigida pela LLM + Animação 2.5D:** quando nenhum stock atinge 7.5/10 (ou estratégia `ai-only`), a LLM atua como Diretora de Arte (`buildArtDirectorPrompt`), gerando imagem na **proporção nativa do vídeo** (`768×1344`, `1344×768`, `896×1120` ou `1024×1024`), clima alinhado ao `colorGrade`, *seed* de campanha coerente e regra estrita **zero texto/letras/watermarks**. Cascata: NVIDIA FLUX → Gemini Native Image / Imagen 3 → OpenRouter Multimodal Image → OpenAI DALL-E 3 → Pollinations.
-4. **Nível 3B — Wikimedia Commons:** fallback gratuito sem chave apenas se IA Visual estiver desligada ou falhar.
+3. **Nível 3 — IA Visual Semântica Ancorada no Texto + Animação 2.5D:** `buildArtDirectorPrompt()` recebe `scene.headline`, `scene.narration`, `scene.role` e `projectTitle` (não apenas `visualQuery`), exigindo **narrativa visual literal e humana** (sujeito + ação + ambiente real), proibindo clichês abstratos (*data grids*, feixes de luz genéricos), respeitando *safe zones* de tipografia (topo 22% / base 24%) e regra estrita **zero texto/letras/logos/watermarks**. Cascata: NVIDIA NIM (com *circuit-breaker* de conta) → OpenRouter Multimodal (`gemini-3.1-flash-lite-image` / `gemini-nano-banana-3`) → Gemini Native Image / Imagen 3 → OpenAI DALL-E 3 → Pollinations (recorte limpo).
+4. **Nível 4 — Rede de Segurança Real-Media:** simplificador progressivo `buildStockQueryCandidates(query, scene)` (cruzando `visualQuery` com mapeamento PT-BR → EN da narração) + deduplicação `usedAssetIds` entre cenas, garantindo mídia real em 100% das cenas (incluindo `Preview 480p`).
 
 ---
 

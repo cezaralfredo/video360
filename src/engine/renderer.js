@@ -256,7 +256,8 @@ async function renderVideoProject({
           isDraft,
           enableVisionCuration: !isDraft && blueprint.visionCuration !== false,
           wantSecondaryClip: !isDraft && blueprint.multiCut !== false && (scene.durationSec || 5) >= 4.6,
-          usedAssetIds
+          usedAssetIds,
+          projectTitle: blueprint.projectTitle || ''
         })
       ]);
 
