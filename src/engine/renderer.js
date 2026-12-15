@@ -9,7 +9,7 @@ const {
 const { runFfmpeg, getMediaDuration } = require('./ffmpeg');
 const { renderFormatWithRemotion, checkRemotionAvailable } = require('./remotionRenderer');
 const { generateSceneVoiceover } = require('../media/tts');
-const { resolveSceneVisual } = require('../media/broll');
+const { resolveSceneVisual, extractVisualPreviewJpeg } = require('../media/broll');
 const { mixBackgroundMusicAndSfx } = require('../media/audioEngine');
 const { loadSettings } = require('../config/settingsStore');
 const {
@@ -221,6 +221,7 @@ async function renderVideoProject({
   });
 
   const preparedScenes = new Array(scenes.length);
+  const usedAssetIds = new Set();
   const batchSize = 2;
   let readyCount = 0;
 
@@ -245,17 +246,22 @@ async function renderVideoProject({
         resolveSceneVisual(scene, workDir, {
           brandColors: blueprint.brand?.colors,
           sourceImagePath,
-          useAiVisuals: isDraft ? false : useAiVisuals,
+          useAiVisuals,
           mediaStrategy: blueprint.mediaStrategy || 'smart',
           primaryFormat,
           colorGrade: blueprint.colorGrade || 'auto',
           captionStyle: blueprint.captionStyle || 'hormozi-bold',
           projectSeed,
           preferFastTiny: isDraft || is720,
+          isDraft,
           enableVisionCuration: !isDraft && blueprint.visionCuration !== false,
-          wantSecondaryClip: !isDraft && blueprint.multiCut !== false && (scene.durationSec || 5) >= 4.6
+          wantSecondaryClip: !isDraft && blueprint.multiCut !== false && (scene.durationSec || 5) >= 4.6,
+          usedAssetIds
         })
       ]);
+
+      const previewJpgPath = path.join(outputDir, 'previews', `scene_${i + 1}.jpg`);
+      await extractVisualPreviewJpeg(visualRes, previewJpgPath);
 
       preparedScenes[i] = {
         scene,
@@ -264,7 +270,8 @@ async function renderVideoProject({
         durationSec: ttsRes.durationSec,
         ttsProvider: ttsRes.provider,
         visual: visualRes,
-        secondaryVisual: visualRes.secondaryVisual || null
+        secondaryVisual: visualRes.secondaryVisual || null,
+        hasPreview: fs.existsSync(previewJpgPath)
       };
 
       readyCount++;
@@ -532,10 +539,18 @@ async function renderVideoProject({
 
   onProgress({ percent: 100, stage: 'completed', message: `${renderedOutputs.length} formato(s) renderizado(s) com sucesso!` });
 
+  const sceneMediaMeta = preparedScenes.map((ps, idx) => ({
+    sceneIndex: idx,
+    source: ps.visual?.source || null,
+    type: ps.visual?.type || null,
+    hasPreview: Boolean(ps.hasPreview)
+  }));
+
   return {
     projectId,
     totalDurationSec,
     scenesCount: preparedScenes.length,
+    sceneMediaMeta,
     outputs: renderedOutputs,
     renderedAt: new Date().toISOString()
   };

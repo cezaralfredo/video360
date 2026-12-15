@@ -556,6 +556,7 @@ async function processNextJob() {
         ...p,
         status: 'completed',
         outputs: nextOutputs,
+        sceneMediaMeta: result.sceneMediaMeta || p.sceneMediaMeta || null,
         visualQa: visualQaResult || p.visualQa,
         totalDurationSec: result.totalDurationSec,
         progress: { percent: 100, stage: 'completed', message: doneMsg },

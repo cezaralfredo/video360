@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=2.6.0">
+  <link rel="stylesheet" href="/css/style.css?v=2.6.1">
 </head>
 <body>
   <!-- Tela de Login (ativa quando Proteção de Acesso estiver ligada) -->
@@ -978,6 +978,7 @@
                 <button type="button" id="btn-test-pixabay" class="btn-ghost-sm">🔍 Pixabay</button>
                 <button type="button" id="btn-test-unsplash" class="btn-ghost-sm">🔍 Unsplash</button>
                 <button type="button" id="btn-test-pexels" class="btn-ghost-sm">🔍 Pexels</button>
+                <button type="button" id="btn-test-ai-image" class="btn-ghost-sm">🎨 Imagem IA</button>
               </div>
             </div>
 
@@ -1071,14 +1072,14 @@
             <div class="field-group">
               <label for="cfg-ai-visual-provider">🎨 Motor de Imagens IA (Direção de Arte pela LLM + Animação 2.5D)</label>
               <select id="cfg-ai-visual-provider">
-                <option value="auto">✨ Automático — Cascata Inteligente (NVIDIA FLUX → Gemini Image → OpenRouter Image → OpenAI → Pollinations)</option>
-                <option value="nvidia-flux">🟢 NVIDIA NIM FLUX.1-dev (Altíssima qualidade — herda chave nvapi-...)</option>
-                <option value="nvidia-schnell">⚡ NVIDIA NIM FLUX.1-schnell (Ultra-rápido — herda chave nvapi-...)</option>
-                <option value="openrouter-image">🌐 OpenRouter Multimodal Image (Gemini Flash Image — herda sk-or-...)</option>
+                <option value="auto">✨ Automático — Cascata Inteligente (NVIDIA FLUX.2/SD3 → OpenRouter Nano Banana → Gemini → OpenAI → Pollinations)</option>
+                <option value="nvidia-flux">🟢 NVIDIA NIM FLUX.2 Klein 4B + SD3 Medium (Alta qualidade — herda chave nvapi-...)</option>
+                <option value="nvidia-schnell">⚡ NVIDIA NIM FLUX.2 Klein 4B + SDXL Turbo (Ultra-rápido 4 steps — herda chave nvapi-...)</option>
+                <option value="openrouter-image">🌐 OpenRouter Multimodal Image (Gemini 3.1 Flash Image / Nano Banana 3 — herda sk-or-...)</option>
                 <option value="gemini-image">✨ Google Gemini Native Image + Imagen 3 (Herda AIza...)</option>
                 <option value="openai-image">🧠 OpenAI DALL-E 3 (Herda sk-...)</option>
-                <option value="pollinations-flux">🎨 Pollinations FLUX (100% gratuito sem chave)</option>
-                <option value="pollinations-turbo">🚀 Pollinations Turbo (Gratuito 3x mais rápido)</option>
+                <option value="pollinations-flux">🎨 Pollinations FLUX (Gratuito sem chave · recorte limpo)</option>
+                <option value="pollinations-turbo">🚀 Pollinations Turbo (Gratuito rápido · recorte limpo)</option>
                 <option value="none">🚫 Desativado (usar apenas Stock Vídeo/Foto, Upload ou Fundo da Marca)</option>
               </select>
             </div>
@@ -1227,6 +1228,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script type="module" src="/js/app.js?v=2.6.0"></script>
+  <script type="module" src="/js/app.js?v=2.6.1"></script>
 </body>
 </html>

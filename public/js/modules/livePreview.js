@@ -101,7 +101,8 @@ export function renderLiveStoryboardStage({
   sceneIndex = 0,
   formatId = '9:16',
   configOptions = null,
-  onSelectScene = () => {}
+  onSelectScene = () => {},
+  onGenerateMedia = null
 }) {
   const stageEl = $('video-player-stage');
   if (!stageEl || !blueprint) return;
@@ -131,10 +132,16 @@ export function renderLiveStoryboardStage({
   const fmtClass = `fmt-${String(formatId || '9:16').replace(':', 'x')}`;
   const pct = Math.round(((idx + 1) / scenes.length) * 100);
 
-  const hasUploadedImage = sc.customMediaName && sc.customMediaType === 'image' && project?.id;
-  const bgStyle = hasUploadedImage
-    ? `background-image:url('/api/projects/${encodeURIComponent(project.id)}/scenes/${idx}/media-preview?t=${Date.now()}'); filter:${gradeObj.cssFilter || 'none'};`
+  const sceneMeta = Array.isArray(project?.sceneMediaMeta)
+    ? project.sceneMediaMeta.find(m => m && m.sceneIndex === idx) || project.sceneMediaMeta[idx]
+    : null;
+  const hasRealMediaPreview = Boolean(project?.id && (sc.customMediaName || sceneMeta?.hasPreview));
+  const bgStyle = hasRealMediaPreview
+    ? `background-image:url('/api/projects/${encodeURIComponent(project.id)}/scenes/${idx}/media-preview?t=${encodeURIComponent(project.updatedAt || Date.now())}'); background-size:cover; background-position:center; filter:${gradeObj.cssFilter || 'none'};`
     : `background: radial-gradient(circle at ${22 + (idx * 17) % 60}% 28%, ${brandAccent}55, transparent 58%), radial-gradient(circle at 80% 76%, ${brandPrimary}55, transparent 58%), linear-gradient(135deg, #060b1d, #0f1b38); filter:${gradeObj.cssFilter || 'none'};`;
+  const sourceBadge = sc.customMediaName
+    ? `📎 ${sc.customMediaName}`
+    : (sceneMeta?.source ? `🎨 ${sceneMeta.source}` : '');
 
   const showBadge = sc.badge !== '' && Boolean(sc.badge !== undefined ? String(sc.badge).trim() : true);
   const badgeText = sc.badge !== undefined ? String(sc.badge).trim() : `CENA ${idx + 1}`;
@@ -185,9 +192,10 @@ export function renderLiveStoryboardStage({
 
       <div class="live-nav-bar">
         <button type="button" id="btn-live-prev" class="btn-ghost-sm" ${idx <= 0 ? 'disabled' : ''}>◀ Cena Anterior</button>
-        <span class="meta-line">Cena <strong>${idx + 1}/${scenes.length}</strong> · ${escapeHtml(sc.layout || 'hero-broll')} · ~${sc.durationSec || 5}s</span>
+        <span class="meta-line">Cena <strong>${idx + 1}/${scenes.length}</strong> · ${escapeHtml(sc.layout || 'hero-broll')} · ~${sc.durationSec || 5}s${sourceBadge ? ` · <strong>${escapeHtml(sourceBadge)}</strong>` : ''}</span>
         <button type="button" id="btn-live-next" class="btn-ghost-sm" ${idx >= scenes.length - 1 ? 'disabled' : ''}>Próxima ▶</button>
         <button type="button" id="btn-live-speak" class="btn-ghost-sm" title="Ouvir locução neural desta cena">🔊 Ouvir Cena</button>
+        ${onGenerateMedia ? `<button type="button" id="btn-live-gen-media" class="btn-ghost-sm" title="Gerar/atualizar imagens IA ou B-Roll reais para o Storyboard">${hasRealMediaPreview ? '🔄 Atualizar Mídias' : '🎨 Gerar Mídias'}</button>` : ''}
       </div>
     </div>
   `;
@@ -201,5 +209,8 @@ export function renderLiveStoryboardStage({
       speed: blueprint.audio?.speed || 1.04,
       buttonEl: e.currentTarget
     });
+  });
+  $('btn-live-gen-media')?.addEventListener('click', (e) => {
+    if (onGenerateMedia) onGenerateMedia(e.currentTarget);
   });
 }

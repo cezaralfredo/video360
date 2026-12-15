@@ -9,6 +9,7 @@ const {
 const { resolveJevConfig, evaluateBlueprintWithJev } = require('../../director/jevDecider');
 const { loadSettings } = require('../../config/settingsStore');
 const { buildZipFromFiles } = require('../../engine/zipBuilder');
+const { resolveSceneVisual, extractVisualPreviewJpeg } = require('../../media/broll');
 const {
   OUTPUT_DIR,
   progressBus,
@@ -279,14 +280,107 @@ router.post('/projects/:id/scenes/:sceneIndex/media', requireApiKeyIfExternal, u
   res.json({ ok: true, project: updated, message: `Mídia própria anexada à Cena ${idx + 1}!` });
 });
 
-router.get('/projects/:id/scenes/:sceneIndex/media-preview', requireApiKeyIfExternal, (req, res) => {
+router.get('/projects/:id/scenes/:sceneIndex/media-preview', requireApiKeyIfExternal, async (req, res) => {
   const project = getProjectById(req.params.id);
   if (!project) return res.status(404).end();
   const idx = parseInt(req.params.sceneIndex, 10);
   const sc = project.blueprint?.scenes?.[idx];
-  if (!sc?.customMediaPath || !fs.existsSync(sc.customMediaPath)) return res.status(404).end();
+  if (!sc) return res.status(404).end();
+
   res.setHeader('Cache-Control', 'no-store');
-  res.sendFile(path.resolve(sc.customMediaPath));
+
+  if (sc.customMediaPath && fs.existsSync(sc.customMediaPath)) {
+    if (sc.customMediaType === 'video' || /\.(mp4|mov|webm|mkv)$/i.test(sc.customMediaPath)) {
+      const vidThumbPath = path.join(OUTPUT_DIR, project.id, 'previews', `custom_${idx + 1}.jpg`);
+      if (!fs.existsSync(vidThumbPath)) {
+        await extractVisualPreviewJpeg({ type: 'video', path: sc.customMediaPath }, vidThumbPath);
+      }
+      if (fs.existsSync(vidThumbPath)) return res.sendFile(path.resolve(vidThumbPath));
+    } else {
+      return res.sendFile(path.resolve(sc.customMediaPath));
+    }
+  }
+
+  const resolvedPreview = path.join(OUTPUT_DIR, project.id, 'previews', `scene_${idx + 1}.jpg`);
+  if (fs.existsSync(resolvedPreview)) {
+    return res.sendFile(path.resolve(resolvedPreview));
+  }
+
+  return res.status(404).end();
+});
+
+router.post('/projects/:id/generate-media-previews', requireApiKeyIfExternal, async (req, res) => {
+  try {
+    const project = getProjectById(req.params.id);
+    if (!project) return res.status(404).json({ ok: false, error: 'Projeto não encontrado.' });
+
+    const bp = project.blueprint || {};
+    const scenes = Array.isArray(bp.scenes) ? bp.scenes : [];
+    if (scenes.length === 0) {
+      return res.status(400).json({ ok: false, error: 'Nenhuma cena encontrada no projeto.' });
+    }
+
+    const projDir = path.join(OUTPUT_DIR, project.id);
+    const workPreviewDir = path.join(projDir, 'work_previews');
+    fs.mkdirSync(workPreviewDir, { recursive: true });
+
+    const primaryFormat = (bp.formats || ['9:16'])[0] || '9:16';
+    const projectSeed = String(project.id || 'v360')
+      .split('')
+      .reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) % 90000, 1000);
+
+    const sceneMediaMeta = new Array(scenes.length);
+    const usedAssetIds = new Set();
+    const batchSize = 2;
+
+    try {
+      for (let start = 0; start < scenes.length; start += batchSize) {
+        const slice = scenes.slice(start, start + batchSize);
+        await Promise.all(slice.map(async (scene, offset) => {
+          const i = start + offset;
+          const visualRes = await resolveSceneVisual(scene, workPreviewDir, {
+            brandColors: bp.brand?.colors,
+            useAiVisuals: true,
+            mediaStrategy: bp.mediaStrategy || 'smart',
+            primaryFormat,
+            colorGrade: bp.colorGrade || 'auto',
+            captionStyle: bp.captionStyle || 'hormozi-bold',
+            projectSeed,
+            preferFastTiny: true,
+            isDraft: true,
+            enableVisionCuration: false,
+            wantSecondaryClip: false,
+            usedAssetIds
+          });
+          const previewPath = path.join(projDir, 'previews', `scene_${i + 1}.jpg`);
+          const ok = await extractVisualPreviewJpeg(visualRes, previewPath);
+          sceneMediaMeta[i] = {
+            sceneIndex: i,
+            source: visualRes?.source || 'media',
+            type: visualRes?.type || 'image',
+            hasPreview: ok
+          };
+        }));
+      }
+    } finally {
+      try { fs.rmSync(workPreviewDir, { recursive: true, force: true }); } catch {}
+    }
+
+    const updated = updateProject(project.id, p => ({
+      ...p,
+      sceneMediaMeta
+    }));
+
+    const summary = sceneMediaMeta.map(m => m?.source).filter(Boolean);
+    res.json({
+      ok: true,
+      project: updated,
+      sceneMediaMeta,
+      message: `🎨 Mídias geradas para ${scenes.length} cenas (${[...new Set(summary)].join(', ')})!`
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
 });
 
 router.delete('/projects/:id/scenes/:sceneIndex/media', requireApiKeyIfExternal, (req, res) => {

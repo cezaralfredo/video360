@@ -23,10 +23,11 @@ const { checkRemotionAvailable } = require('../../engine/remotionRenderer');
 const { getStorageSummary, runStorageCleanup } = require('../../engine/cleanup');
 const { resolveWhisperCredentials } = require('../../media/autoClipper');
 const { synthesizeVoicePreviewBuffer } = require('../../media/tts');
+const { testAiImageGeneration } = require('../../media/broll');
 const { requireApiKeyIfExternal } = require('../middlewares/security');
 const { uploadLogo } = require('../middlewares/uploads');
 
-const APP_VERSION = '2.6.0';
+const APP_VERSION = '2.6.1';
 const router = express.Router();
 
 router.get('/health', (req, res) => {
@@ -198,6 +199,16 @@ router.post('/settings/test-unsplash', requireApiKeyIfExternal, async (req, res)
       });
     }
     return res.json({ ok: false, error: `Unsplash retornou HTTP ${r.status}: ${data?.errors?.join(', ') || 'Access Key inválida'}` });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+router.post('/settings/test-ai-image', requireApiKeyIfExternal, async (req, res) => {
+  try {
+    const provider = req.body?.provider || loadSettings().media?.aiVisualProvider || 'auto';
+    const result = await testAiImageGeneration({ provider });
+    res.json(result);
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }

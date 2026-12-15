@@ -794,6 +794,28 @@ import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.
             c.classList.toggle('active-preview', ci === nextIdx);
           });
           refreshStageArea();
+        },
+        onGenerateMedia: async (btnEl) => {
+          if (!state.activeProject) return;
+          const orig = btnEl.textContent;
+          btnEl.disabled = true;
+          btnEl.textContent = '⏳ Gerando mídias...';
+          try {
+            await syncStudioEditsToServer({ silent: true, rerender: false });
+            const res = await fetch(`/api/projects/${encodeURIComponent(state.activeProject.id)}/generate-media-previews`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' }
+            });
+            const data = await res.json();
+            if (!res.ok || !data.ok) throw new Error(data.error || 'Falha ao gerar mídias das cenas.');
+            state.activeProject = data.project;
+            refreshStageArea();
+            showToast(data.message || '🎨 Mídias das cenas atualizadas!', 'success');
+          } catch (err) {
+            btnEl.disabled = false;
+            btnEl.textContent = orig;
+            showToast(`✕ ${err.message}`, 'error');
+          }
         }
       });
     } else {
@@ -1357,6 +1379,7 @@ import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.
   bindStockTest('btn-test-pixabay', '/api/settings/test-pixabay', () => ({ pixabayApiKey: $('cfg-pixabay-key').value.trim() }), 'Pixabay API');
   bindStockTest('btn-test-unsplash', '/api/settings/test-unsplash', () => ({ unsplashAccessKey: $('cfg-unsplash-key').value.trim() }), 'Unsplash API');
   bindStockTest('btn-test-pexels', '/api/settings/test-pexels', () => ({ pexelsApiKey: $('cfg-pexels-key').value.trim() }), 'Pexels API');
+  bindStockTest('btn-test-ai-image', '/api/settings/test-ai-image', () => ({ provider: $('cfg-ai-visual-provider')?.value || 'auto' }), 'Geração de Imagem IA');
 
   // Submissão Novo Briefing
   $('form-direct-video').addEventListener('submit', async (e) => {
