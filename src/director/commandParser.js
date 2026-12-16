@@ -51,8 +51,23 @@ function applyDeterministicCommands(currentBlueprint = {}, rawInstruction = '') 
     }
   }
 
-  // 2. ESTILOS VISUAIS & LEGENDAS (todos os 8 estilos)
-  if (/\b(hormozi|impacto?\s+amarelo)\b/i.test(lower)) {
+  // 2. ESTILOS VISUAIS & LEGENDAS (13 estilos: 8 com caixa + 5 flutuantes sem fundo)
+  if (/\b(limpo\s+contorno|clean\s+outline|sem\s+fundo\s+amarelo|legenda\s+sem\s+fundo|sem\s+caixa|flutuante\s+limp)\b/i.test(lower)) {
+    bp.captionStyle = 'clean-outline';
+    changes.push('estilo Limpo Contorno (Sem Fundo)');
+  } else if (/\b(pop\s+colorido|pop\s+color|sem\s+fundo\s+verde|capcut\s+sem\s+fundo)\b/i.test(lower)) {
+    bp.captionStyle = 'pop-color';
+    changes.push('estilo Pop Colorido (Sem Fundo)');
+  } else if (/\b(editorial\s+flutuante|serif\s+float|serifado\s+sem\s+fundo|luxo\s+sem\s+fundo)\b/i.test(lower)) {
+    bp.captionStyle = 'serif-float';
+    changes.push('estilo Editorial Flutuante (Sem Fundo)');
+  } else if (/\b(neon\s+glow|neon\s+sem\s+fundo|ciano\s+sem\s+fundo)\b/i.test(lower)) {
+    bp.captionStyle = 'neon-glow';
+    changes.push('estilo Neon Glow (Sem Fundo)');
+  } else if (/\b(legenda\s+cinema|cinema\s+clean|cinema\s+sem\s+fundo|netflix|streaming)\b/i.test(lower)) {
+    bp.captionStyle = 'cinema-clean';
+    changes.push('estilo Legenda Cinema (Sem Fundo)');
+  } else if (/\b(hormozi|impacto?\s+amarelo)\b/i.test(lower)) {
     bp.captionStyle = 'hormozi-bold';
     changes.push('estilo Hormozi Impact');
   } else if (/\b(neon|cyber|saas\s+neon|roxo)\b/i.test(lower) && !/\b(lut|color|cor\s+de\s+fundo|wipe\s+neon)\b/i.test(lower)) {

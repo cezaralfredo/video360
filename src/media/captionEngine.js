@@ -189,14 +189,15 @@ async function renderCaptionChunkOverlay({
   const activeFontSize = Math.round(fontSize * 1.09);
   const lineH = Math.round(fontSize * 1.28);
 
+  const isNoBox = Boolean(theme.noBox);
   const boxFill = theme.captionBoxBg || 'rgba(7, 11, 22, 0.80)';
   const boxStroke = accent;
-  const spokenFill = captionStyle === 'cinema-sub' ? '#FEF08A' : '#FFFFFF';
-  const upcomingFill = 'rgba(226, 232, 240, 0.64)';
+  const spokenFill = theme.captionTextColor || (captionStyle === 'cinema-sub' ? '#FEF08A' : '#FFFFFF');
+  const upcomingFill = isNoBox ? 'rgba(241, 245, 249, 0.78)' : 'rgba(226, 232, 240, 0.64)';
   const activePillBg = theme.activePillBg || accent;
   const activePillText = theme.activePillText || '#090D16';
-  const blockFill = captionStyle === 'cinema-sub' ? '#FEF08A' : '#FFFFFF';
-  const isSerif = captionStyle === 'luxury-gold';
+  const blockFill = theme.captionTextColor || (captionStyle === 'cinema-sub' ? '#FEF08A' : '#FFFFFF');
+  const isSerif = captionStyle === 'luxury-gold' || captionStyle === 'serif-float';
   const fontFam = isSerif ? FONT_SERIF : FONT_SANS;
 
   const wordList = Array.isArray(words) && words.length > 0
@@ -218,9 +219,9 @@ async function renderCaptionChunkOverlay({
   const isActiveIdx = (idx) => isKaraoke && idx >= activeWordIdx && idx <= endActive;
 
   const gapW = Math.max(3, Math.round(fontSize * 0.36));
-  const pillPadX = Math.max(2, Math.round(fontSize * 0.3));
+  const pillPadX = isNoBox ? 0 : Math.max(2, Math.round(fontSize * 0.3));
   const pillPadY = Math.max(1, Math.round(fontSize * 0.07));
-  const strokeW = Math.max(2, Math.round(s(4)));
+  const strokeW = Math.max(2, Math.round(s(isNoBox ? 6 : 4)));
 
   const lineMetrics = wrappedLines.map((lineItems) => {
     const slots = lineItems.map((item) => {
@@ -251,7 +252,7 @@ async function renderCaptionChunkOverlay({
     for (const slot of line.slots) {
       const centerX = cursorX + slot.slotW / 2;
 
-      if (isKaraoke && slot.active) {
+      if (isKaraoke && slot.active && !isNoBox) {
         const pillTop = y - slot.fSize * 0.84 - pillPadY;
         const pillH = slot.fSize * 1.14 + pillPadY * 2;
         pillRects.push(`<rect x="${cursorX.toFixed(1)}" y="${pillTop.toFixed(1)}" width="${slot.slotW.toFixed(1)}" height="${pillH.toFixed(1)}" rx="${s(12)}" fill="${activePillBg}" />`);
@@ -264,10 +265,11 @@ async function renderCaptionChunkOverlay({
         else fill = upcomingFill;
       }
 
-      const isPillActive = isKaraoke && slot.active;
+      const isPillActive = isKaraoke && slot.active && !isNoBox;
+      const strokeColor = theme.captionStrokeColor || '#000000';
       const strokeAttrs = isPillActive
         ? ''
-        : `stroke="#000000" stroke-width="${strokeW}" stroke-linejoin="round" paint-order="stroke" filter="url(#capShadow)"`;
+        : `stroke="${strokeColor}" stroke-width="${strokeW}" stroke-linejoin="round" paint-order="stroke" filter="url(#capShadow)"`;
 
       textNodes.push(
         `<text x="${centerX.toFixed(1)}" y="${y}" text-anchor="middle" xml:space="preserve" font-family="${fontFam}" font-weight="900" font-size="${slot.fSize}" fill="${fill}" ${strokeAttrs}>${escapeXml(slot.item.word)}</text>`
@@ -284,7 +286,7 @@ async function renderCaptionChunkOverlay({
           <feDropShadow dx="0" dy="${s(4)}" stdDeviation="${s(8)}" flood-color="#000000" flood-opacity="0.92" />
         </filter>
       </defs>
-      <rect x="${boxX}" y="${boxTop}" width="${boxW}" height="${blockH}" rx="${s(24)}" fill="${boxFill}" stroke="${boxStroke}" stroke-opacity="0.45" stroke-width="${s(2)}" />
+      ${isNoBox ? '' : `<rect x="${boxX}" y="${boxTop}" width="${boxW}" height="${blockH}" rx="${s(24)}" fill="${boxFill}" stroke="${boxStroke}" stroke-opacity="0.45" stroke-width="${s(2)}" />`}
       ${pillRects.join('')}
       ${textNodes.join('')}
     </svg>

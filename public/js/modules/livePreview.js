@@ -8,7 +8,12 @@ const FALLBACK_THEMES = {
   'viral-hook': { accent: '#38BDF8', badgeBg: '#38BDF8', badgeText: '#060A14', captionBoxBg: 'rgba(5,10,22,0.82)', uppercase: true, centered: true },
   'neon-cyber': { accent: '#A855F7', badgeBg: 'rgba(168,85,247,0.26)', badgeText: '#E9D5FF', captionBoxBg: 'rgba(10,6,26,0.85)', uppercase: true, centered: false },
   'minimal-apple': { accent: '#FFFFFF', badgeBg: 'rgba(255,255,255,0.16)', badgeText: '#FFFFFF', captionBoxBg: 'rgba(15,23,42,0.70)', uppercase: false, centered: true },
-  'cinema-sub': { accent: '#FDE047', badgeBg: 'rgba(253,224,71,0.18)', badgeText: '#FEF08A', captionBoxBg: 'rgba(0,0,0,0.65)', uppercase: false, centered: true }
+  'cinema-sub': { accent: '#FDE047', badgeBg: 'rgba(253,224,71,0.18)', badgeText: '#FEF08A', captionBoxBg: 'rgba(0,0,0,0.65)', uppercase: false, centered: true },
+  'clean-outline': { accent: '#FACC15', badgeBg: '#FACC15', badgeText: '#090D16', captionBoxBg: 'transparent', noBox: true, captionTextColor: '#FFFFFF', uppercase: true, centered: true },
+  'pop-color': { accent: '#34D399', badgeBg: '#34D399', badgeText: '#052E16', captionBoxBg: 'transparent', noBox: true, captionTextColor: '#FFFFFF', uppercase: true, centered: true },
+  'serif-float': { accent: '#F3E29B', badgeBg: 'rgba(243,226,155,0.22)', badgeText: '#F3E29B', captionBoxBg: 'transparent', noBox: true, captionTextColor: '#FAF6EC', uppercase: false, centered: true },
+  'neon-glow': { accent: '#00F0FF', badgeBg: 'rgba(0,240,255,0.20)', badgeText: '#00F0FF', captionBoxBg: 'transparent', noBox: true, captionTextColor: '#F8FAFC', uppercase: true, centered: true },
+  'cinema-clean': { accent: '#FEF08A', badgeBg: 'rgba(254,240,138,0.18)', badgeText: '#FEF08A', captionBoxBg: 'transparent', noBox: true, captionTextColor: '#FEF08A', uppercase: false, centered: true }
 };
 
 function renderArchetypeMiniHtml(scene, theme, brandPrimary) {
@@ -150,10 +155,14 @@ export function renderLiveStoryboardStage({
   const rawHead = String(sc.headline ?? '').trim();
   const displayHead = theme.uppercase ? rawHead.toUpperCase() : rawHead;
 
+  const isNoBox = Boolean(theme.noBox);
   const words = String(sc.narration || '').trim().split(/\s+/).filter(Boolean).slice(0, 5);
   const capSample = words.map((w, wi) => {
     const dw = theme.uppercase ? w.toUpperCase() : w;
     if (blueprint.captionMode === 'karaoke' && wi === Math.min(1, words.length - 1)) {
+      if (isNoBox) {
+        return `<span style="color:${theme.activePillText || theme.accent}; text-shadow:0 2px 10px rgba(0,0,0,0.95), 0 0 12px ${theme.accent}88;">${escapeHtml(dw)}</span>`;
+      }
       return `<span style="background:${theme.accent}; color:#090D16; padding:1px 6px; border-radius:6px;">${escapeHtml(dw)}</span>`;
     }
     return escapeHtml(dw);
@@ -184,7 +193,9 @@ export function renderLiveStoryboardStage({
 
         <div class="live-canvas-bottom">
           ${blueprint.captionMode !== 'none' && words.length > 0
-            ? `<div class="live-caption-pill" style="background:${theme.captionBoxBg || 'rgba(7,11,22,0.82)'}; border:1.5px solid ${theme.accent}66;">${capSample}</div>`
+            ? `<div class="live-caption-pill" style="${isNoBox
+                ? `background:transparent; border:none; box-shadow:none; color:${theme.captionTextColor || '#FFFFFF'}; text-shadow:0 2px 6px rgba(0,0,0,0.98), -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000;`
+                : `background:${theme.captionBoxBg || 'rgba(7,11,22,0.82)'}; border:1.5px solid ${theme.accent}66;`}">${capSample}</div>`
             : ''}
           ${blueprint.brand?.handle && sc.layout !== 'cta-endcard'
             ? `<div class="live-handle">${escapeHtml(blueprint.brand.handle)}</div>`

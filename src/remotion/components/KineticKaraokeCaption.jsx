@@ -46,6 +46,7 @@ export const KineticKaraokeCaption = ({
   const fontSize = isLandscape ? 42 : 46;
   const activeBg = theme.activePillBg || brandAccent || '#FACC15';
   const activeTxt = theme.activePillText || '#090D16';
+  const isNoBox = Boolean(theme.noBox);
   const isMinimalOrCinema = captionStyle === 'cinema-sub' || captionStyle === 'minimal-apple';
 
   const displayWords = activeWin.words.map(item => ({
@@ -92,14 +93,18 @@ export const KineticKaraokeCaption = ({
           display: 'inline-flex',
           flexDirection: 'column',
           alignItems: 'center',
-          gap: 2,
-          padding: isMinimalOrCinema ? '14px 24px' : '16px 26px',
-          borderRadius: isMinimalOrCinema ? 16 : 20,
-          backgroundColor: theme.captionBoxBg || 'rgba(7, 11, 22, 0.82)',
-          border: captionStyle === 'cinema-sub' ? '1px solid rgba(253, 224, 71, 0.25)' : `2px solid ${theme.accent}66`,
-          boxShadow: captionStyle === 'neon-cyber'
-            ? `0 16px 40px rgba(0, 0, 0, 0.72), 0 0 28px ${theme.accent}44`
-            : '0 16px 40px rgba(0, 0, 0, 0.68)',
+          gap: isNoBox ? 4 : 2,
+          padding: isNoBox ? '6px 12px' : (isMinimalOrCinema ? '14px 24px' : '16px 26px'),
+          borderRadius: isNoBox ? 0 : (isMinimalOrCinema ? 16 : 20),
+          backgroundColor: isNoBox ? 'transparent' : (theme.captionBoxBg || 'rgba(7, 11, 22, 0.82)'),
+          border: isNoBox
+            ? 'none'
+            : (captionStyle === 'cinema-sub' ? '1px solid rgba(253, 224, 71, 0.25)' : `2px solid ${theme.accent}66`),
+          boxShadow: isNoBox
+            ? 'none'
+            : (captionStyle === 'neon-cyber'
+              ? `0 16px 40px rgba(0, 0, 0, 0.72), 0 0 28px ${theme.accent}44`
+              : '0 16px 40px rgba(0, 0, 0, 0.68)'),
           maxWidth: '100%'
         }}
       >
@@ -123,26 +128,38 @@ export const KineticKaraokeCaption = ({
               const pop = isSpeaking
                 ? spring({ frame: wordFrame, fps, config: { damping: 12, stiffness: 280, mass: 0.5 } })
                 : 0;
-              const wScale = isSpeaking ? interpolate(pop, [0, 1], [1.0, 1.1]) : 1;
+              const wScale = isSpeaking ? interpolate(pop, [0, 1], [1.0, isNoBox ? 1.14 : 1.1]) : 1;
+              const wTranslateY = (isNoBox && isSpeaking) ? interpolate(pop, [0, 1], [0, -4]) : 0;
+              const strokeCol = theme.captionStrokeColor || '#050814';
+              const glowCol = theme.captionGlowColor || `${theme.accent}99`;
+              const noBoxOutlineShadow = `0 4px 14px rgba(0,0,0,0.95), 0 2px 4px rgba(0,0,0,0.98), -2px -2px 0 ${strokeCol}, 2px -2px 0 ${strokeCol}, -2px 2px 0 ${strokeCol}, 2px 2px 0 ${strokeCol}`;
 
               return (
                 <span
                   key={`${rowIdx}-${idx}-${item.word}`}
                   style={{
-                    fontFamily: captionStyle === 'cinema-sub' ? "'Montserrat', 'Liberation Sans', sans-serif" : theme.headlineFont,
-                    fontWeight: captionStyle === 'minimal-apple' ? 800 : 900,
-                    fontSize,
+                    fontFamily: (captionStyle === 'cinema-sub' || captionStyle === 'cinema-clean')
+                      ? "'Montserrat', 'Liberation Sans', sans-serif"
+                      : theme.headlineFont,
+                    fontWeight: captionStyle === 'minimal-apple' || captionStyle === 'cinema-clean' ? 800 : 900,
+                    fontSize: isNoBox ? (captionStyle === 'cinema-clean' ? fontSize - 2 : fontSize + 2) : fontSize,
                     lineHeight: 1.18,
-                    padding: isSpeaking ? '3px 13px' : '3px 4px',
-                    borderRadius: 12,
-                    backgroundColor: isSpeaking ? activeBg : 'transparent',
+                    padding: isNoBox ? '2px 4px' : (isSpeaking ? '3px 13px' : '3px 4px'),
+                    borderRadius: isNoBox ? 0 : 12,
+                    backgroundColor: (!isNoBox && isSpeaking) ? activeBg : 'transparent',
                     color: isSpeaking
                       ? activeTxt
                       : (isPast || captionMode === 'block'
-                        ? (captionStyle === 'cinema-sub' ? '#FEF08A' : '#FFFFFF')
-                        : 'rgba(226, 232, 240, 0.64)'),
-                    transform: `scale(${wScale})`,
-                    textShadow: isSpeaking ? 'none' : '0 3px 10px rgba(0,0,0,0.92)',
+                        ? (theme.captionTextColor || (captionStyle === 'cinema-sub' ? '#FEF08A' : '#FFFFFF'))
+                        : (isNoBox ? 'rgba(241, 245, 249, 0.78)' : 'rgba(226, 232, 240, 0.64)')),
+                    transform: isNoBox
+                      ? `translateY(${wTranslateY}px) scale(${wScale})`
+                      : `scale(${wScale})`,
+                    WebkitTextStroke: isNoBox ? `1.5px ${strokeCol}` : undefined,
+                    paintOrder: isNoBox ? 'stroke fill' : undefined,
+                    textShadow: isNoBox
+                      ? (isSpeaking ? `${noBoxOutlineShadow}, 0 0 22px ${glowCol}` : noBoxOutlineShadow)
+                      : (isSpeaking ? 'none' : '0 3px 10px rgba(0,0,0,0.92)'),
                     display: 'inline-block',
                     whiteSpace: 'nowrap'
                   }}

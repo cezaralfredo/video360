@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=2.8.2">
+  <link rel="stylesheet" href="/css/style.css?v=2.8.3">
 </head>
 <body>
   <!-- Tela de Login (ativa quando Proteção de Acesso estiver ligada) -->
@@ -107,17 +107,26 @@
               <input type="text" id="in-title" required placeholder="Ex: 3 erros que travam a escala com IA nas empresas em 2026">
             </div>
             <div class="field-group">
-              <label for="in-caption-style">🎨 Estilo Visual &amp; Legendas (8 Temas)</label>
+              <label for="in-caption-style">🎨 Estilo Visual &amp; Legendas (13 Temas)</label>
               <select id="in-caption-style">
                 <option value="auto">⚡ Automático (Jev System 1 escolhe pelo tema)</option>
-                <option value="hormozi-bold" selected>🔥 Hormozi Impact (Montserrat Black + Amarelo)</option>
-                <option value="neon-cyber">🟣 Neon Tech / SaaS (Violeta &amp; Ciano Futurista)</option>
-                <option value="minimal-apple">🤍 Minimal Keynote (Vidro Fosco &amp; Clean)</option>
-                <option value="editorial-clean">🌑 Editorial Dark (Clean &amp; Corporativo)</option>
-                <option value="luxury-gold">👑 Editorial Luxo (Playfair + Dourado)</option>
-                <option value="cinema-sub">🎞️ Cinema Editorial (Legenda Âmbar de Filme)</option>
-                <option value="news-alert">🚨 Breaking News (Pílula + Alto Contraste)</option>
-                <option value="viral-hook">⚡ Gancho Viral (Hero Centralizado)</option>
+                <optgroup label="Com Caixa de Fundo (8 Temas)">
+                  <option value="hormozi-bold" selected>🔥 Hormozi Impact (Montserrat Black + Amarelo)</option>
+                  <option value="neon-cyber">🟣 Neon Tech / SaaS (Violeta &amp; Ciano Futurista)</option>
+                  <option value="minimal-apple">🤍 Minimal Keynote (Vidro Fosco &amp; Clean)</option>
+                  <option value="editorial-clean">🌑 Editorial Dark (Clean &amp; Corporativo)</option>
+                  <option value="luxury-gold">👑 Editorial Luxo (Playfair + Dourado)</option>
+                  <option value="cinema-sub">🎞️ Cinema Editorial (Legenda Âmbar de Filme)</option>
+                  <option value="news-alert">🚨 Breaking News (Pílula + Alto Contraste)</option>
+                  <option value="viral-hook">⚡ Gancho Viral (Hero Centralizado)</option>
+                </optgroup>
+                <optgroup label="Sem Fundo — Flutuantes (5 Temas)">
+                  <option value="clean-outline">✨ Limpo Contorno (Sem Fundo · Destaque Amarelo)</option>
+                  <option value="pop-color">🎯 Pop Colorido (Sem Fundo · CapCut Esmeralda)</option>
+                  <option value="serif-float">🖋️ Editorial Flutuante (Sem Fundo · Playfair Dourado)</option>
+                  <option value="neon-glow">💠 Neon Glow (Sem Fundo · Brilho Ciano)</option>
+                  <option value="cinema-clean">🎬 Legenda Cinema (Sem Fundo · Streaming Limpo)</option>
+                </optgroup>
               </select>
             </div>
           </div>
@@ -430,14 +439,23 @@
               <div class="field-group">
                 <label for="st-caption-style">🎨 Estilo Visual &amp; Legendas</label>
                 <select id="st-caption-style">
-                  <option value="hormozi-bold">🔥 Hormozi Impact</option>
-                  <option value="neon-cyber">🟣 Neon Tech / SaaS</option>
-                  <option value="minimal-apple">🤍 Minimal Keynote</option>
-                  <option value="editorial-clean">🌑 Editorial Dark</option>
-                  <option value="luxury-gold">👑 Editorial Luxo</option>
-                  <option value="cinema-sub">🎞️ Cinema Editorial</option>
-                  <option value="news-alert">🚨 Breaking News</option>
-                  <option value="viral-hook">⚡ Gancho Viral</option>
+                  <optgroup label="Com Caixa de Fundo">
+                    <option value="hormozi-bold">🔥 Hormozi Impact</option>
+                    <option value="neon-cyber">🟣 Neon Tech / SaaS</option>
+                    <option value="minimal-apple">🤍 Minimal Keynote</option>
+                    <option value="editorial-clean">🌑 Editorial Dark</option>
+                    <option value="luxury-gold">👑 Editorial Luxo</option>
+                    <option value="cinema-sub">🎞️ Cinema Editorial</option>
+                    <option value="news-alert">🚨 Breaking News</option>
+                    <option value="viral-hook">⚡ Gancho Viral</option>
+                  </optgroup>
+                  <optgroup label="Sem Fundo (Flutuantes)">
+                    <option value="clean-outline">✨ Limpo Contorno (Sem Fundo)</option>
+                    <option value="pop-color">🎯 Pop Colorido (Sem Fundo)</option>
+                    <option value="serif-float">🖋️ Editorial Flutuante (Sem Fundo)</option>
+                    <option value="neon-glow">💠 Neon Glow (Sem Fundo)</option>
+                    <option value="cinema-clean">🎬 Legenda Cinema (Sem Fundo)</option>
+                  </optgroup>
                 </select>
               </div>
               <div class="field-group">
@@ -740,14 +758,23 @@
             <div class="field-group">
               <label for="ac-caption-style">Estilo das Legendas Karaokê</label>
               <select id="ac-caption-style">
-                <option value="hormozi-bold" selected>🔥 Hormozi Impact (Amarelo + Alto CTR)</option>
-                <option value="neon-cyber">🟣 Neon Tech / SaaS</option>
-                <option value="minimal-apple">🤍 Minimal Keynote</option>
-                <option value="viral-hook">⚡ Gancho Viral (Ciano Elétrico)</option>
-                <option value="news-alert">🚨 Breaking News (Vermelho)</option>
-                <option value="editorial-clean">🌑 Editorial Dark</option>
-                <option value="luxury-gold">👑 Editorial Luxo (Dourado)</option>
-                <option value="cinema-sub">🎞️ Cinema Editorial</option>
+                <optgroup label="Com Caixa de Fundo">
+                  <option value="hormozi-bold" selected>🔥 Hormozi Impact (Amarelo + Alto CTR)</option>
+                  <option value="neon-cyber">🟣 Neon Tech / SaaS</option>
+                  <option value="minimal-apple">🤍 Minimal Keynote</option>
+                  <option value="viral-hook">⚡ Gancho Viral (Ciano Elétrico)</option>
+                  <option value="news-alert">🚨 Breaking News (Vermelho)</option>
+                  <option value="editorial-clean">🌑 Editorial Dark</option>
+                  <option value="luxury-gold">👑 Editorial Luxo (Dourado)</option>
+                  <option value="cinema-sub">🎞️ Cinema Editorial</option>
+                </optgroup>
+                <optgroup label="Sem Fundo (Flutuantes)">
+                  <option value="clean-outline">✨ Limpo Contorno (Sem Fundo)</option>
+                  <option value="pop-color">🎯 Pop Colorido (Sem Fundo)</option>
+                  <option value="serif-float">🖋️ Editorial Flutuante (Sem Fundo)</option>
+                  <option value="neon-glow">💠 Neon Glow (Sem Fundo)</option>
+                  <option value="cinema-clean">🎬 Legenda Cinema (Sem Fundo)</option>
+                </optgroup>
               </select>
             </div>
             <div class="field-group" style="justify-content:flex-end;">
@@ -801,14 +828,23 @@
             <div class="field-group">
               <label for="th-caption-style">Estilo das Legendas</label>
               <select id="th-caption-style">
-                <option value="hormozi-bold" selected>🔥 Hormozi Impact (Alto CTR)</option>
-                <option value="neon-cyber">🟣 Neon Tech / SaaS</option>
-                <option value="minimal-apple">🤍 Minimal Keynote</option>
-                <option value="viral-hook">⚡ Gancho Viral (Ciano)</option>
-                <option value="editorial-clean">🌑 Editorial Dark</option>
-                <option value="news-alert">🚨 Breaking News</option>
-                <option value="luxury-gold">👑 Editorial Luxo</option>
-                <option value="cinema-sub">🎞️ Cinema Editorial</option>
+                <optgroup label="Com Caixa de Fundo">
+                  <option value="hormozi-bold" selected>🔥 Hormozi Impact (Alto CTR)</option>
+                  <option value="neon-cyber">🟣 Neon Tech / SaaS</option>
+                  <option value="minimal-apple">🤍 Minimal Keynote</option>
+                  <option value="viral-hook">⚡ Gancho Viral (Ciano)</option>
+                  <option value="editorial-clean">🌑 Editorial Dark</option>
+                  <option value="news-alert">🚨 Breaking News</option>
+                  <option value="luxury-gold">👑 Editorial Luxo</option>
+                  <option value="cinema-sub">🎞️ Cinema Editorial</option>
+                </optgroup>
+                <optgroup label="Sem Fundo (Flutuantes)">
+                  <option value="clean-outline">✨ Limpo Contorno (Sem Fundo)</option>
+                  <option value="pop-color">🎯 Pop Colorido (Sem Fundo)</option>
+                  <option value="serif-float">🖋️ Editorial Flutuante (Sem Fundo)</option>
+                  <option value="neon-glow">💠 Neon Glow (Sem Fundo)</option>
+                  <option value="cinema-clean">🎬 Legenda Cinema (Sem Fundo)</option>
+                </optgroup>
               </select>
             </div>
             <div class="field-group">
@@ -1236,6 +1272,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script type="module" src="/js/app.js?v=2.8.2"></script></script>
+  <script type="module" src="/js/app.js?v=2.8.3"></script></script>
 </body>
 </html>

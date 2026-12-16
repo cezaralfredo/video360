@@ -111,10 +111,17 @@ export const CtaEndcard = ({
             fontSize: isLandscape ? 28 : 32,
             letterSpacing: 1,
             textTransform: 'uppercase',
-            boxShadow: `0 12px 34px ${theme.accent}66`
+            boxShadow: `0 12px 34px ${theme.accent}66`,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 14
           }}
         >
-          🚀 {ld.ctaButton || 'Comece Agora'}
+          <span>{ld.ctaButton || 'Comece Agora'}</span>
+          <svg width={isLandscape ? 26 : 30} height={isLandscape ? 26 : 30} viewBox="0 0 24 24" fill="none" stroke="#050814" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+            <line x1="5" y1="12" x2="19" y2="12" />
+            <polyline points="12 5 19 12 12 19" />
+          </svg>
         </div>
 
         <div

@@ -940,7 +940,12 @@ function buildArtDirectorPrompt(query, artContext = {}) {
     'news-alert': 'clean-corporate',
     'luxury-gold': 'luxury-warm',
     'cinema-sub': 'vintage-film',
-    'viral-hook': 'teal-orange'
+    'viral-hook': 'teal-orange',
+    'clean-outline': 'teal-orange',
+    'pop-color': 'clean-corporate',
+    'serif-float': 'luxury-warm',
+    'neon-glow': 'cyber-neon',
+    'cinema-clean': 'vintage-film'
   };
   const grade = (!colorGrade || colorGrade === 'auto') ? (styleDefaultMap[captionStyle] || 'teal-orange') : colorGrade;
   const moodDirections = {

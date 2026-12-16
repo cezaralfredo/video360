@@ -127,6 +127,36 @@ const CAPTION_STYLES = [
     name: 'Cinema Editorial',
     icon: '🎞️',
     desc: 'Legenda clássica de cinema amarelo-âmbar com foco máximo na fotografia'
+  },
+  {
+    id: 'clean-outline',
+    name: 'Limpo Contorno (Sem Fundo)',
+    icon: '✨',
+    desc: 'Tipografia flutuante sem caixa com contorno escuro nítido e destaque amarelo na palavra ativa'
+  },
+  {
+    id: 'pop-color',
+    name: 'Pop Colorido (Sem Fundo)',
+    icon: '🎯',
+    desc: 'Estilo CapCut/TikTok sem fundo com salto dinâmico verde-esmeralda na palavra falada'
+  },
+  {
+    id: 'serif-float',
+    name: 'Editorial Flutuante (Sem Fundo)',
+    icon: '🖋️',
+    desc: 'Playfair Display flutuando direto sobre a imagem com brilho champanhe-dourado'
+  },
+  {
+    id: 'neon-glow',
+    name: 'Neon Glow (Sem Fundo)',
+    icon: '💠',
+    desc: 'Legenda futurista sem caixa com brilho neon ciano elétrico na palavra ativa'
+  },
+  {
+    id: 'cinema-clean',
+    name: 'Legenda Cinema (Sem Fundo)',
+    icon: '🎬',
+    desc: 'Legenda limpa estilo streaming/cinema em amarelo suave sem barra de fundo'
   }
 ];
 
@@ -230,6 +260,91 @@ const STYLE_THEMES = {
     activePillText: '#090D16',
     captionBoxBg: 'rgba(0, 0, 0, 0.62)',
     headlineFont: "'Playfair Display', Georgia, serif",
+    headlineColor: '#FFFFFF',
+    uppercase: false,
+    centered: true,
+    defaultGrade: 'vintage-film'
+  },
+  'clean-outline': {
+    accent: '#FACC15',
+    badgeBg: '#FACC15',
+    badgeText: '#090D16',
+    activePillBg: 'transparent',
+    activePillText: '#FACC15',
+    captionBoxBg: 'transparent',
+    noBox: true,
+    captionTextColor: '#FFFFFF',
+    captionStrokeColor: '#050814',
+    captionGlowColor: 'rgba(250, 204, 21, 0.55)',
+    headlineFont: "'Montserrat', 'Liberation Sans', sans-serif",
+    headlineColor: '#FFFFFF',
+    uppercase: true,
+    centered: true,
+    defaultGrade: 'teal-orange'
+  },
+  'pop-color': {
+    accent: '#34D399',
+    badgeBg: '#34D399',
+    badgeText: '#052E16',
+    activePillBg: 'transparent',
+    activePillText: '#34D399',
+    captionBoxBg: 'transparent',
+    noBox: true,
+    captionTextColor: '#FFFFFF',
+    captionStrokeColor: '#020617',
+    captionGlowColor: 'rgba(52, 211, 153, 0.65)',
+    headlineFont: "'Montserrat', 'Liberation Sans', sans-serif",
+    headlineColor: '#FFFFFF',
+    uppercase: true,
+    centered: true,
+    defaultGrade: 'clean-corporate'
+  },
+  'serif-float': {
+    accent: '#F3E29B',
+    badgeBg: 'rgba(243, 226, 155, 0.22)',
+    badgeText: '#F3E29B',
+    activePillBg: 'transparent',
+    activePillText: '#F3E29B',
+    captionBoxBg: 'transparent',
+    noBox: true,
+    captionTextColor: '#FAF6EC',
+    captionStrokeColor: '#0B0906',
+    captionGlowColor: 'rgba(243, 226, 155, 0.6)',
+    headlineFont: "'Playfair Display', Georgia, serif",
+    headlineColor: '#FFF8DC',
+    uppercase: false,
+    centered: true,
+    defaultGrade: 'luxury-warm'
+  },
+  'neon-glow': {
+    accent: '#00F0FF',
+    badgeBg: 'rgba(0, 240, 255, 0.20)',
+    badgeText: '#00F0FF',
+    activePillBg: 'transparent',
+    activePillText: '#00F0FF',
+    captionBoxBg: 'transparent',
+    noBox: true,
+    captionTextColor: '#F8FAFC',
+    captionStrokeColor: '#04081A',
+    captionGlowColor: 'rgba(0, 240, 255, 0.85)',
+    headlineFont: "'Montserrat', 'Liberation Sans', sans-serif",
+    headlineColor: '#FFFFFF',
+    uppercase: true,
+    centered: true,
+    defaultGrade: 'cyber-neon'
+  },
+  'cinema-clean': {
+    accent: '#FEF08A',
+    badgeBg: 'rgba(254, 240, 138, 0.18)',
+    badgeText: '#FEF08A',
+    activePillBg: 'transparent',
+    activePillText: '#FFFFFF',
+    captionBoxBg: 'transparent',
+    noBox: true,
+    captionTextColor: '#FEF08A',
+    captionStrokeColor: '#000000',
+    captionGlowColor: 'rgba(255, 255, 255, 0.55)',
+    headlineFont: "'Montserrat', 'Liberation Sans', sans-serif",
     headlineColor: '#FFFFFF',
     uppercase: false,
     centered: true,
