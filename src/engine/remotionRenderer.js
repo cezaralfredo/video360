@@ -233,6 +233,7 @@ async function renderFormatWithRemotion({
       captionStyle: blueprint.captionStyle || 'hormozi-bold',
       captionMode: blueprint.captionMode || 'karaoke',
       colorGrade: blueprint.colorGrade || 'auto',
+      cardTheme: blueprint.cardTheme || 'auto',
       transition: blueprint.transition || 'smoothleft',
       brand: {
         name: blueprint.brand?.name || 'Anauê Design',

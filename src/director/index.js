@@ -6,6 +6,7 @@ const {
   COLOR_GRADES,
   resolveColorGradeSpec,
   SCENE_LAYOUTS,
+  CARD_THEMES,
   CAMERA_MOTIONS,
   TRANSITION_STYLES,
   MEDIA_STRATEGIES,
@@ -53,6 +54,7 @@ async function directVideoBlueprint(brief = {}, llmOptions = {}) {
 
   const validStyleIds = CAPTION_STYLES.map(s => s.id).join(' | ');
   const validGradeIds = COLOR_GRADES.map(g => g.id).join(' | ');
+  const validCardThemeIds = CARD_THEMES.filter(c => c.id !== 'auto').map(c => c.id).join(' | ');
   const validLayoutIds = SCENE_LAYOUTS.map(l => l.id).join(' | ');
   const validTransIds = TRANSITION_STYLES.map(t => t.id).join(' | ');
 
@@ -71,16 +73,22 @@ REGRAS ESTRITAS:
   * PROIBIDO metáforas abstratas genéricas ("glowing data grid", "light beam", "abstract network", "floating neon shapes", "ascending glowing steps").
   * SEMPRE especifique: [Sujeito real ou objeto concreto] + [Ação exata ligada à narração] + [Ambiente real] + [Enquadramento/clima]. Ex.: se a cena fala de "93% das decisões começam numa busca", use "person typing on laptop searching online at modern desk, focused expression, warm screen light, realistic candid photo"; se fala de "feed bagunçado vs site organizado", use "creative professional organizing sleek portfolio layout on wide studio monitor, clean desk, realistic photography".
   * Zero texto, letras, números ou logotipos desenhados na imagem (a tipografia será sobreposta pelo motor de vídeo).
-- ARQUÉTIPOS VISUAIS POR CENA ("layout" + "layoutData") — NUNCA repita "hero-broll" em todas as cenas! Varie como um editor sênior:
+- DESIGN DOS CARDS CENTRAIS ("cardTheme") — varie entre projetos conforme o tema e público:
+  * "glass-dark" (vidro escuro elegante), "neo-brutal" (cartões sólidos de alto contraste com sombra rígida — ótimo p/ impacto/Reels), "minimal-borderless" (editorial limpo sem caixa, só barra vertical), "apple-frosted" (vidro claro estilo Keynote), "cyber-hud" (painel angular neon tech/IA), "warm-editorial" (revista/luxo dourado).
+- ARQUÉTIPOS VISUAIS POR CENA ("layout" + "layoutData") — REGRA ANTI-REPETIÇÃO: NUNCA repita o mesmo layout em cenas consecutivas e use ao menos 4 arquétipos diferentes nas cenas centrais! Escolha o formato ideal para cada argumento:
   * Cena 1 (hook): use "hero-broll".
   * Cenas intermediárias — escolha conforme o conteúdo:
-    - "big-stat": números/métricas, layoutData: { "statValue": "+68%", "statLabel": "Rótulo curto", "statProgress": 85 }
+    - "big-stat": 1 número/métrica gigante, layoutData: { "statValue": "+68%", "statLabel": "Rótulo curto", "statProgress": 85 }
+    - "stat-duo": comparação de 2 números lado a lado, layoutData: { "leftValue": "93%", "leftLabel": "Lado A", "rightValue": "7%", "rightLabel": "Lado B", "dividerText": "VS" }
+    - "myth-vs-fact": quebrar crença falsa vs realidade, layoutData: { "mythLabel": "MITO", "mythText": "Crença falsa curta", "factLabel": "VERDADE", "factText": "Fato real curto" }
+    - "metric-bars": gráfico de 3 barras comparativas animadas, layoutData: { "bars": [{"label": "Item A", "value": "94%", "pct": 94}, {"label": "Item B", "value": "76%", "pct": 76}, {"label": "Item C", "value": "22%", "pct": 22}] }
+    - "numbered-pillars": grade modular de 3 pilares numerados (quebra listas verticais), layoutData: { "pillars": [{"num": "01", "title": "Pilar 1", "desc": "Resumo curto"}, {"num": "02", "title": "Pilar 2", "desc": "Resumo curto"}, {"num": "03", "title": "Pilar 3", "desc": "Resumo curto"}] }
     - "bullet-checklist": checklist de benefícios/itens, layoutData: { "bullets": ["Item 1", "Item 2", "Item 3"] }
     - "timeline-steps": etapas em sequência/roadmap, layoutData: { "steps": ["Passo 1", "Passo 2", "Passo 3"] }
     - "feature-spotlight": destaque de produto/oferta/diferencial, layoutData: { "featureTag": "DIFERENCIAL", "featureTitle": "Título curto", "featureHighlight": "10× PRO", "featureDesc": "Resumo curto" }
     - "split-compare": Antes vs Depois / Dor vs Solução, layoutData: { "beforeLabel": "ANTES", "beforeText": "Dor curta", "afterLabel": "DEPOIS", "afterText": "Solução curta" }
     - "quote-spotlight": citação de autoridade, layoutData: { "quoteAuthor": "Nome/Marca" }
-    - "hero-broll": cena cinematográfica limpa.
+    - "hero-broll": cena cinematográfica limpa sem card central.
   * Última cena (cta): use "cta-endcard" com layoutData: { "ctaButton": "Texto curto do botão", "ctaSub": "Ação complementar curta" }.
 - Responda EXCLUSIVAMENTE com um objeto JSON válido seguindo o schema:
 {
@@ -88,6 +96,7 @@ REGRAS ESTRITAS:
   "formats": ["9:16"],
   "captionStyle": "${validStyleIds}",
   "colorGrade": "${validGradeIds}",
+  "cardTheme": "${validCardThemeIds}",
   "transition": "${validTransIds}",
   "pace": "fast | dynamic | calm",
   "scenes": [
@@ -120,6 +129,7 @@ REGRAS ESTRITAS:
     requestedCaptionMode: brief.captionMode || 'karaoke',
     requestedTransition: brief.transition || 'smoothleft',
     requestedColorGrade: brief.colorGrade || 'auto',
+    requestedCardTheme: brief.cardTheme || 'auto',
     requestedMusicMood: brief.musicMood || 'corporate-modern',
     requestedMediaStrategy: brief.mediaStrategy || 'smart',
     targetDurationSec: targetDur,
@@ -140,6 +150,7 @@ REGRAS ESTRITAS:
       captionMode: brief.captionMode || llmResult.parsed.captionMode,
       transition: brief.transition || llmResult.parsed.transition,
       colorGrade: (brief.colorGrade && brief.colorGrade !== 'auto') ? brief.colorGrade : (brief.colorGrade || llmResult.parsed.colorGrade),
+      cardTheme: (brief.cardTheme && brief.cardTheme !== 'auto') ? brief.cardTheme : (llmResult.parsed.cardTheme || brief.cardTheme || 'auto'),
       renderEngine: brief.renderEngine || llmResult.parsed.renderEngine,
       mediaStrategy: brief.mediaStrategy || llmResult.parsed.mediaStrategy,
       directorEngine: llmResult.engine,
@@ -208,6 +219,7 @@ async function reviseVideoBlueprint(currentBlueprint, instruction, llmOptions = 
     const validStyles = CAPTION_STYLES.map(s => s.id).join('", "');
     const validLayouts = SCENE_LAYOUTS.map(l => l.id).join('", "');
     const validGrades = COLOR_GRADES.map(g => g.id).join('", "');
+    const validCardThemes = CARD_THEMES.map(c => c.id).join('", "');
     const validTrans = TRANSITION_STYLES.map(t => t.id).join('", "');
 
     const systemPrompt = `Você é o Agente Diretor do Video360 Studio. O usuário quer editar um Video Blueprint JSON existente.
@@ -216,6 +228,7 @@ Aplique EXATAMENTE todas as alterações solicitadas pelo usuário mantendo os d
 - Estilos aceitos em "captionStyle": "${validStyles}"
 - Modos de legenda em "captionMode": "karaoke", "block", "none"
 - Arquétipos visuais por cena em "layout": "${validLayouts}" (com "layoutData" correspondente)
+- Design dos cards centrais em "cardTheme": "${validCardThemes}"
 - Color grading em "colorGrade": "${validGrades}"
 - Transições em "transition": "${validTrans}"
 - Estratégia de mídia em "mediaStrategy": "smart", "photo-ai-25d", "ai-only", "video-first"
@@ -290,6 +303,7 @@ module.exports = {
   COLOR_GRADES,
   resolveColorGradeSpec,
   SCENE_LAYOUTS,
+  CARD_THEMES,
   CAMERA_MOTIONS,
   TRANSITION_STYLES,
   MEDIA_STRATEGIES,

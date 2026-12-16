@@ -9,7 +9,7 @@ import {
   useCurrentFrame,
   useVideoConfig
 } from 'remotion';
-import { STYLE_THEMES, resolveColorGradeSpec } from '../contracts/designTokens';
+import { STYLE_THEMES, resolveColorGradeSpec, resolveCardThemeSpec } from '../contracts/designTokens';
 import { computeTransitionStyle } from './components/Transitions';
 import { CinematicPhotoLayer } from './components/CinematicPhotoLayer';
 import { KineticKaraokeCaption } from './components/KineticKaraokeCaption';
@@ -25,8 +25,12 @@ import { SceneArchetypeRenderer } from './archetypes';
 
 const SOFT_BG_LAYOUTS = new Set([
   'big-stat',
+  'stat-duo',
   'bullet-checklist',
   'split-compare',
+  'myth-vs-fact',
+  'metric-bars',
+  'numbered-pillars',
   'quote-spotlight',
   'timeline-steps',
   'feature-spotlight',
@@ -63,6 +67,7 @@ const SceneSlide = ({
   captionStyle,
   captionMode,
   colorGrade,
+  cardTheme,
   transition,
   transFrames,
   audioDurFrames,
@@ -87,6 +92,7 @@ const SceneSlide = ({
     : baseTheme;
 
   const lutSpec = resolveColorGradeSpec(colorGrade, captionStyle);
+  const cardThemeSpec = resolveCardThemeSpec(cardTheme, captionStyle);
   const layout = scene.layout || (sceneIndex === totalScenes ? 'cta-endcard' : 'hero-broll');
   const ld = scene.layoutData || {};
   const isFirst = sceneIndex === 1;
@@ -296,7 +302,7 @@ const SceneSlide = ({
         />
       ) : null}
 
-      {/* 3. Arquétipo Visual Dedicado da Cena */}
+      {/* 3. Arquétipo Visual Dedicado da Cena (12 layouts × 6 sistemas cardTheme) */}
       <SceneArchetypeRenderer
         layout={layout}
         scene={scene}
@@ -304,6 +310,7 @@ const SceneSlide = ({
         sceneIndex={sceneIndex}
         brand={brand}
         theme={theme}
+        cardThemeSpec={cardThemeSpec}
         captionStyle={captionStyle}
         brandPrimary={brandPrimary}
         brandAccent={brandAccent}
@@ -372,6 +379,7 @@ export const VideoComposition = ({
   captionStyle = 'hormozi-bold',
   captionMode = 'karaoke',
   colorGrade = 'auto',
+  cardTheme = 'auto',
   transition = 'smoothleft',
   baseWidth = null,
   baseHeight = null,
@@ -437,6 +445,7 @@ export const VideoComposition = ({
               captionStyle={captionStyle}
               captionMode={captionMode}
               colorGrade={colorGrade}
+              cardTheme={cardTheme}
               transition={transition}
               transFrames={transFrames}
               audioDurFrames={sc.audioDurFrames}

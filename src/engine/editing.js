@@ -36,7 +36,7 @@ const VALID_OPERATIONS = [
 
 const PROJECT_UPDATE_FIELDS = [
   'projectTitle', 'title', 'targetDurationSec', 'formats', 'captionStyle', 'captionMode',
-  'colorGrade', 'transition', 'renderEngine', 'pace', 'mediaStrategy', 'multiCut',
+  'colorGrade', 'cardTheme', 'transition', 'renderEngine', 'pace', 'mediaStrategy', 'multiCut',
   'visionCuration', 'directorNotes'
 ];
 

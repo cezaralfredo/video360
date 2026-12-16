@@ -1,11 +1,13 @@
 import React from 'react';
 import { Img, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
 import { BalancedHeadline } from '../components/BalancedHeadline';
+import { buildCardSurfaceStyle } from '../components/cardThemeStyle';
 
 export const CtaEndcard = ({
   ld,
   brand,
   theme,
+  cardThemeSpec,
   brandPrimary,
   brandAccent,
   safeTop,
@@ -42,10 +44,7 @@ export const CtaEndcard = ({
           width: '100%',
           maxWidth: isLandscape ? 1020 : 920,
           padding: isLandscape ? '38px 50px' : '48px 36px',
-          borderRadius: 32,
-          background: `radial-gradient(circle at 50% 0%, ${brandAccent}28, rgba(8, 13, 28, 0.86) 70%)`,
-          border: `2px solid ${theme.accent}77`,
-          boxShadow: `0 24px 70px rgba(0, 0, 0, 0.78), 0 0 60px ${brandAccent}24`,
+          ...buildCardSurfaceStyle(cardThemeSpec, theme.accent),
           transform: `scale(${interpolate(cardSp, [0, 1], [0.9, 1])})`,
           opacity: cardSp,
           display: 'flex',

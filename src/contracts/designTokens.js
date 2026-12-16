@@ -435,14 +435,143 @@ function resolveColorGradeSpec(colorGrade = 'auto', captionStyle = 'hormozi-bold
 
 const SCENE_LAYOUTS = [
   { id: 'hero-broll', name: 'Hero B-Roll Cinemático', icon: '🎬', desc: 'Vídeo/Imagem full-bleed com tipografia cinética' },
-  { id: 'big-stat', name: 'KPI / Número Gigante', icon: '📊', desc: 'Cartão glassmorphism com contador animado e barra de destaque' },
+  { id: 'big-stat', name: 'KPI / Número Gigante', icon: '📊', desc: 'Cartão de impacto com contador animado e barra de destaque' },
+  { id: 'stat-duo', name: 'Duplo KPI Comparativo', icon: '⚖️', desc: 'Dois números gigantes lado a lado com divisor VS animado' },
   { id: 'bullet-checklist', name: 'Checklist Passo a Passo', icon: '✅', desc: 'Tópicos entrando sincronizados com checkmarks spring' },
   { id: 'split-compare', name: 'Antes × Depois (Split)', icon: '⚡', desc: 'Comparação visual de alto contraste (Dor vs Solução)' },
+  { id: 'myth-vs-fact', name: 'Mito × Verdade', icon: '💥', desc: 'Mito riscado em alerta vermelho superado por card de Verdade' },
+  { id: 'metric-bars', name: 'Gráfico de Barras Animado', icon: '📶', desc: '3 barras horizontais comparativas com preenchimento animado' },
+  { id: 'numbered-pillars', name: '3 Pilares em Grade', icon: '🏛️', desc: 'Grade modular de 3 pilares numerados quebrando o fluxo vertical' },
   { id: 'quote-spotlight', name: 'Citação Editorial', icon: '💬', desc: 'Pausa visual elegante focada em frase de autoridade' },
   { id: 'timeline-steps', name: 'Linha do Tempo (Roadmap)', icon: '🧭', desc: 'Etapas numeradas 01 → 02 → 03 conectadas por trilha luminosa' },
   { id: 'feature-spotlight', name: 'Card Produto / Oferta', icon: '💎', desc: 'Vitrine premium com selo de benefício, destaque e subtexto' },
   { id: 'cta-endcard', name: 'End-Card de Marca (CTA)', icon: '🚀', desc: 'Tela final comercial com logo, botão pulsante e @handle' }
 ];
+
+const CARD_THEMES = [
+  { id: 'auto', name: 'Automático (pelo Estilo)', icon: '✨', desc: 'Combina automaticamente o sistema visual dos cards com o estilo de legenda' },
+  { id: 'glass-dark', name: 'Glass Dark Clássico', icon: '🪟', desc: 'Vidro escuro translúcido com borda luminosa suave e brilho radial' },
+  { id: 'neo-brutal', name: 'Neo-Brutalista Impacto', icon: '🧱', desc: 'Cartões sólidos de alto contraste, borda marcada 3px e sombra deslocada rígida' },
+  { id: 'minimal-borderless', name: 'Editorial Sem Caixa', icon: '〰️', desc: 'Layout limpo sem paredes de caixa, com barra vertical de acento à esquerda' },
+  { id: 'apple-frosted', name: 'Keynote Frosted', icon: '🤍', desc: 'Superfície translúcida clara estilo Apple Keynote com cantos generosos e brilho sutil' },
+  { id: 'cyber-hud', name: 'Cyber HUD / Tech', icon: '💠', desc: 'Painel futurista angular com moldura neon dupla e detalhe de scanner no topo' },
+  { id: 'warm-editorial', name: 'Revista / Luxo Editorial', icon: '📜', desc: 'Superfície espresso/champanhe com fio dourado refinado estilo editorial de luxo' }
+];
+
+const CARD_THEME_SPECS = {
+  'glass-dark': {
+    id: 'glass-dark',
+    bg: 'rgba(8, 13, 28, 0.80)',
+    subtleBg: 'rgba(10, 15, 30, 0.78)',
+    borderColor: null, // usa theme.accent + '66'
+    borderWidth: 2,
+    radius: 26,
+    itemRadius: 18,
+    shadowMode: 'soft-glow',
+    isBorderless: false,
+    isBrutal: false,
+    isCyber: false,
+    isFrosted: false,
+    topBar: false
+  },
+  'neo-brutal': {
+    id: 'neo-brutal',
+    bg: '#0B1020',
+    subtleBg: '#0E1428',
+    borderColor: null, // usa theme.accent sólido
+    borderWidth: 3,
+    radius: 10,
+    itemRadius: 8,
+    shadowMode: 'hard-offset',
+    isBorderless: false,
+    isBrutal: true,
+    isCyber: false,
+    isFrosted: false,
+    topBar: false
+  },
+  'minimal-borderless': {
+    id: 'minimal-borderless',
+    bg: 'rgba(5, 8, 20, 0.34)',
+    subtleBg: 'transparent',
+    borderColor: 'transparent',
+    borderWidth: 0,
+    radius: 6,
+    itemRadius: 6,
+    shadowMode: 'none',
+    isBorderless: true,
+    isBrutal: false,
+    isCyber: false,
+    isFrosted: false,
+    topBar: false
+  },
+  'apple-frosted': {
+    id: 'apple-frosted',
+    bg: 'rgba(255, 255, 255, 0.13)',
+    subtleBg: 'rgba(255, 255, 255, 0.10)',
+    borderColor: 'rgba(255, 255, 255, 0.30)',
+    borderWidth: 1.5,
+    radius: 32,
+    itemRadius: 22,
+    shadowMode: 'frosted',
+    isBorderless: false,
+    isBrutal: false,
+    isCyber: false,
+    isFrosted: true,
+    topBar: false
+  },
+  'cyber-hud': {
+    id: 'cyber-hud',
+    bg: 'rgba(4, 7, 20, 0.88)',
+    subtleBg: 'rgba(6, 10, 26, 0.86)',
+    borderColor: null,
+    borderWidth: 2,
+    radius: 6,
+    itemRadius: 6,
+    shadowMode: 'neon',
+    isBorderless: false,
+    isBrutal: false,
+    isCyber: true,
+    isFrosted: false,
+    topBar: true
+  },
+  'warm-editorial': {
+    id: 'warm-editorial',
+    bg: 'rgba(18, 14, 10, 0.86)',
+    subtleBg: 'rgba(22, 17, 12, 0.82)',
+    borderColor: 'rgba(243, 226, 155, 0.45)',
+    borderWidth: 1.5,
+    radius: 16,
+    itemRadius: 12,
+    shadowMode: 'warm',
+    isBorderless: false,
+    isBrutal: false,
+    isCyber: false,
+    isFrosted: false,
+    topBar: false
+  }
+};
+
+function resolveCardThemeSpec(cardTheme = 'auto', captionStyle = 'hormozi-bold') {
+  const autoByStyle = {
+    'hormozi-bold': 'neo-brutal',
+    'news-alert': 'neo-brutal',
+    'neon-cyber': 'cyber-hud',
+    'neon-glow': 'cyber-hud',
+    'minimal-apple': 'apple-frosted',
+    'pop-color': 'apple-frosted',
+    'luxury-gold': 'warm-editorial',
+    'serif-float': 'warm-editorial',
+    'cinema-sub': 'warm-editorial',
+    'cinema-clean': 'warm-editorial',
+    'clean-outline': 'minimal-borderless',
+    'editorial-clean': 'glass-dark',
+    'viral-hook': 'glass-dark'
+  };
+  const key = (!cardTheme || cardTheme === 'auto')
+    ? (autoByStyle[captionStyle] || 'glass-dark')
+    : cardTheme;
+  return CARD_THEME_SPECS[key] || CARD_THEME_SPECS['glass-dark'];
+}
 
 const CAMERA_MOTIONS = ['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'static'];
 
@@ -575,6 +704,9 @@ module.exports = {
   COLOR_GRADES,
   resolveColorGradeSpec,
   SCENE_LAYOUTS,
+  CARD_THEMES,
+  CARD_THEME_SPECS,
+  resolveCardThemeSpec,
   CAMERA_MOTIONS,
   TRANSITION_STYLES,
   MEDIA_STRATEGIES,

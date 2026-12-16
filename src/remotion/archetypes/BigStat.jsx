@@ -1,5 +1,6 @@
 import React from 'react';
 import { Easing, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
+import { buildCardSurfaceStyle } from '../components/cardThemeStyle';
 
 function formatAnimatedStat(rawStat = '+3×', progress = 1) {
   const str = String(rawStat || '+3×').trim();
@@ -20,6 +21,7 @@ export const BigStat = ({
   scene,
   ld,
   theme,
+  cardThemeSpec,
   brandPrimary,
   safeTop,
   contentBottom,
@@ -39,6 +41,7 @@ export const BigStat = ({
   const displayStat = formatAnimatedStat(ld.statValue || '+3×', countProgress);
   const barPct = Math.max(15, Math.min(100, Number(ld.statProgress) || 82)) * countProgress;
   const showBadge = scene.badge !== '';
+  const surface = buildCardSurfaceStyle(cardThemeSpec, theme.accent);
 
   return (
     <div
@@ -59,10 +62,7 @@ export const BigStat = ({
           width: '100%',
           maxWidth: isLandscape ? 980 : 920,
           padding: isLandscape ? '38px 52px' : '46px 40px',
-          borderRadius: 30,
-          backgroundColor: 'rgba(8, 13, 28, 0.80)',
-          border: `2px solid ${theme.accent}66`,
-          boxShadow: `0 24px 64px rgba(0, 0, 0, 0.72), 0 0 50px ${theme.accent}22`,
+          ...surface,
           transform: `scale(${interpolate(cardSpring, [0, 1], [0.88, 1])}) translateY(${interpolate(cardSpring, [0, 1], [36, 0])}px)`,
           opacity: cardSpring,
           display: 'flex',

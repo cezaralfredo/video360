@@ -16,13 +16,38 @@ const FALLBACK_THEMES = {
   'cinema-clean': { accent: '#FEF08A', badgeBg: 'rgba(254,240,138,0.18)', badgeText: '#FEF08A', captionBoxBg: 'transparent', noBox: true, captionTextColor: '#FEF08A', uppercase: false, centered: true }
 };
 
-function renderArchetypeMiniHtml(scene, theme, brandPrimary) {
+function resolveLiveCardCss(cardTheme = 'auto', captionStyle = 'hormozi-bold', accent = '#FACC15') {
+  const autoMap = {
+    'hormozi-bold': 'neo-brutal',
+    'news-alert': 'neo-brutal',
+    'neon-cyber': 'cyber-hud',
+    'neon-glow': 'cyber-hud',
+    'minimal-apple': 'apple-frosted',
+    'pop-color': 'apple-frosted',
+    'luxury-gold': 'warm-editorial',
+    'serif-float': 'warm-editorial',
+    'cinema-sub': 'warm-editorial',
+    'cinema-clean': 'warm-editorial',
+    'clean-outline': 'minimal-borderless',
+    'editorial-clean': 'glass-dark',
+    'viral-hook': 'glass-dark'
+  };
+  const ct = (!cardTheme || cardTheme === 'auto') ? (autoMap[captionStyle] || 'glass-dark') : cardTheme;
+  if (ct === 'neo-brutal') return `background:#0B1020; border:2px solid ${accent}; border-radius:6px; box-shadow:4px 4px 0 ${accent};`;
+  if (ct === 'minimal-borderless') return `background:rgba(5,8,20,0.34); border:none; border-left:4px solid ${accent}; border-radius:4px; box-shadow:none;`;
+  if (ct === 'apple-frosted') return `background:rgba(255,255,255,0.14); border:1px solid rgba(255,255,255,0.32); border-radius:16px;`;
+  if (ct === 'cyber-hud') return `background:rgba(4,7,20,0.9); border:1.5px solid ${accent}; border-top:3px solid ${accent}; border-radius:4px; box-shadow:0 0 14px ${accent}44;`;
+  if (ct === 'warm-editorial') return `background:rgba(18,14,10,0.88); border:1px solid rgba(243,226,155,0.48); border-radius:10px;`;
+  return `border-color:${accent}66;`;
+}
+
+function renderArchetypeMiniHtml(scene, theme, brandPrimary, cardCss = '') {
   const ly = scene.layout || 'hero-broll';
   const ld = scene.layoutData || {};
   const accent = theme.accent;
 
   if (ly === 'big-stat') {
-    return `<div class="live-card-box" style="text-align:center; border-color:${accent}66;">
+    return `<div class="live-card-box" style="text-align:center; ${cardCss}">
       <div style="font-size:1.75rem; font-weight:900; color:${accent}; line-height:1;">${escapeHtml(ld.statValue || '+3×')}</div>
       <div style="height:5px; width:80%; margin:8px auto; border-radius:99px; background:rgba(255,255,255,0.14); overflow:hidden;">
         <div style="width:82%; height:100%; background:linear-gradient(90deg,${brandPrimary},${accent});"></div>
@@ -31,12 +56,68 @@ function renderArchetypeMiniHtml(scene, theme, brandPrimary) {
     </div>`;
   }
 
+  if (ly === 'stat-duo') {
+    return `<div style="display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:5px;">
+      <div class="live-card-box" style="text-align:center; padding:8px 6px; ${cardCss}">
+        <div style="font-size:1.3rem; font-weight:900; color:${accent};">${escapeHtml(ld.leftValue || '93%')}</div>
+        <div style="font-size:0.65rem; color:#f8fafc;">${escapeHtml(ld.leftLabel || 'Lado A')}</div>
+      </div>
+      <span style="padding:3px 7px; border-radius:99px; background:${accent}; color:#050814; font-weight:900; font-size:0.62rem;">${escapeHtml(ld.dividerText || 'VS')}</span>
+      <div class="live-card-box" style="text-align:center; padding:8px 6px; ${cardCss}">
+        <div style="font-size:1.3rem; font-weight:900; color:#fff;">${escapeHtml(ld.rightValue || '7%')}</div>
+        <div style="font-size:0.65rem; color:#cbd5e1;">${escapeHtml(ld.rightLabel || 'Lado B')}</div>
+      </div>
+    </div>`;
+  }
+
+  if (ly === 'myth-vs-fact') {
+    return `<div style="display:flex; flex-direction:column; gap:6px;">
+      <div class="live-card-box" style="background:rgba(69,10,18,0.8); border-color:rgba(251,113,133,0.55); padding:7px 10px;">
+        <div style="font-size:0.6rem; font-weight:900; color:#fda4af;">✕ ${escapeHtml(ld.mythLabel || 'MITO')}</div>
+        <div style="font-size:0.7rem; color:#ffe4e6; text-decoration:line-through; text-decoration-color:#f43f5e;">${escapeHtml((ld.mythText || 'Crença sem prova').slice(0, 56))}</div>
+      </div>
+      <div class="live-card-box" style="background:rgba(6,78,59,0.82); border-color:rgba(52,211,153,0.7); padding:7px 10px;">
+        <div style="font-size:0.6rem; font-weight:900; color:#6ee7b7;">✓ ${escapeHtml(ld.factLabel || 'VERDADE')}</div>
+        <div style="font-size:0.72rem; font-weight:700; color:#ecfdf5;">${escapeHtml((ld.factText || scene.headline || 'Evidência real').slice(0, 62))}</div>
+      </div>
+    </div>`;
+  }
+
+  if (ly === 'metric-bars') {
+    const bars = Array.isArray(ld.bars) && ld.bars.length >= 2
+      ? ld.bars.slice(0, 3)
+      : [{ label: 'Método A', value: '94%', pct: 94 }, { label: 'Método B', value: '68%', pct: 68 }, { label: 'Comum', value: '22%', pct: 22 }];
+    return `<div class="live-card-box" style="display:flex; flex-direction:column; gap:6px; ${cardCss}">
+      ${bars.map((b, bi) => `<div>
+        <div style="display:flex; justify-content:space-between; font-size:0.66rem; font-weight:700; margin-bottom:2px;">
+          <span>${escapeHtml(b.label)}</span><span style="color:${bi === 0 ? accent : '#e2e8f0'};">${escapeHtml(b.value || `${b.pct || 70}%`)}</span>
+        </div>
+        <div style="height:5px; border-radius:99px; background:rgba(255,255,255,0.14); overflow:hidden;">
+          <div style="width:${Math.max(10, Math.min(100, Number(b.pct) || 70))}%; height:100%; background:${bi === 0 ? `linear-gradient(90deg,${brandPrimary},${accent})` : '#94a3b8'};"></div>
+        </div>
+      </div>`).join('')}
+    </div>`;
+  }
+
+  if (ly === 'numbered-pillars') {
+    const pillars = Array.isArray(ld.pillars) && ld.pillars.length >= 2
+      ? ld.pillars.slice(0, 3)
+      : [{ num: '01', title: 'Pilar 1', desc: 'Base sólida' }, { num: '02', title: 'Pilar 2', desc: 'Execução' }, { num: '03', title: 'Pilar 3', desc: 'Resultado' }];
+    return `<div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
+      ${pillars.map((p, pi) => `<div class="live-card-box" style="padding:6px 8px; ${pi === 2 ? 'grid-column:1 / -1;' : ''} ${cardCss}">
+        <span style="padding:1px 5px; border-radius:4px; background:${accent}; color:#050814; font-weight:900; font-size:0.6rem;">${escapeHtml(p.num || `0${pi + 1}`)}</span>
+        <div style="font-weight:800; font-size:0.72rem; color:#fff; margin-top:3px;">${escapeHtml(p.title)}</div>
+        ${p.desc ? `<div style="font-size:0.63rem; color:#cbd5e1;">${escapeHtml(p.desc.slice(0, 42))}</div>` : ''}
+      </div>`).join('')}
+    </div>`;
+  }
+
   if (ly === 'bullet-checklist') {
     const bullets = Array.isArray(ld.bullets) && ld.bullets.length > 0
       ? ld.bullets.slice(0, 3)
       : ['Estratégia validada', 'Execução com IA', 'Escala previsível'];
     return `<div style="display:flex; flex-direction:column; gap:5px;">
-      ${bullets.map(b => `<div class="live-card-box" style="padding:6px 10px; display:flex; align-items:center; gap:7px; border-color:${accent}55;">
+      ${bullets.map(b => `<div class="live-card-box" style="padding:6px 10px; display:flex; align-items:center; gap:7px; ${cardCss}">
         <span style="width:18px; height:18px; border-radius:99px; background:${accent}; color:#090D16; font-weight:900; font-size:0.68rem; display:inline-flex; align-items:center; justify-content:center;">✓</span>
         <span>${escapeHtml(b)}</span>
       </div>`).join('')}
@@ -48,7 +129,7 @@ function renderArchetypeMiniHtml(scene, theme, brandPrimary) {
       ? ld.steps.slice(0, 3)
       : ['Diagnóstico rápido', 'Automação com IA', 'Escala contínua'];
     return `<div style="display:flex; flex-direction:column; gap:5px;">
-      ${steps.map((st, i) => `<div class="live-card-box" style="padding:6px 10px; display:flex; align-items:center; gap:8px; border-color:${accent}55;">
+      ${steps.map((st, i) => `<div class="live-card-box" style="padding:6px 10px; display:flex; align-items:center; gap:8px; ${cardCss}">
         <span style="padding:2px 6px; border-radius:6px; background:linear-gradient(135deg,${brandPrimary},${accent}); color:#050814; font-weight:900; font-size:0.66rem;">0${i + 1}</span>
         <span>${escapeHtml(st)}</span>
       </div>`).join('')}
@@ -56,7 +137,7 @@ function renderArchetypeMiniHtml(scene, theme, brandPrimary) {
   }
 
   if (ly === 'feature-spotlight') {
-    return `<div class="live-card-box" style="border-color:${accent}77;">
+    return `<div class="live-card-box" style="${cardCss}">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
         <span style="font-size:0.62rem; font-weight:800; color:${accent};">💎 ${escapeHtml(ld.featureTag || 'DESTAQUE')}</span>
         <span style="font-size:0.64rem; font-weight:900; padding:2px 8px; border-radius:99px; background:${accent}; color:#050814;">${escapeHtml(ld.featureHighlight || '100% PRO')}</span>
@@ -188,7 +269,7 @@ export function renderLiveStoryboardStage({
         <div class="live-canvas-body" style="align-items:${theme.centered ? 'center' : 'stretch'}; text-align:${theme.centered ? 'center' : 'left'};">
           ${showBadge && sc.layout !== 'cta-endcard' ? `<span class="live-badge-pill" style="background:${theme.badgeBg}; color:${theme.badgeText}; ${theme.centered ? 'align-self:center;' : ''}">${escapeHtml(badgeText)}</span>` : ''}
           ${displayHead && !['quote-spotlight', 'cta-endcard', 'feature-spotlight'].includes(sc.layout) ? `<div class="live-headline">${escapeHtml(displayHead)}</div>` : ''}
-          ${renderArchetypeMiniHtml(sc, theme, brandPrimary)}
+          ${renderArchetypeMiniHtml(sc, theme, brandPrimary, resolveLiveCardCss(blueprint.cardTheme, styleId, theme.accent))}
         </div>
 
         <div class="live-canvas-bottom">

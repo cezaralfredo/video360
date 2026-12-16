@@ -13,6 +13,56 @@ export function renderLayoutFieldsHtml(layout, ld = {}) {
       </div>
     </div>`;
   }
+  if (layout === 'stat-duo') {
+    return `<div class="scene-layout-fields">
+      <div>
+        <span class="scene-field-label">⚖️ Valor Esquerdo</span>
+        <input type="text" class="sc-ld-left-val" value="${escapeHtml(ld.leftValue || '93%')}" placeholder="Ex: 93%">
+      </div>
+      <div>
+        <span class="scene-field-label">Rótulo Esquerdo</span>
+        <input type="text" class="sc-ld-left-label" value="${escapeHtml(ld.leftLabel || '')}" placeholder="Ex: Método Científico">
+      </div>
+      <div>
+        <span class="scene-field-label">⚖️ Valor Direito</span>
+        <input type="text" class="sc-ld-right-val" value="${escapeHtml(ld.rightValue || '7%')}" placeholder="Ex: 7%">
+      </div>
+      <div>
+        <span class="scene-field-label">Rótulo Direito</span>
+        <input type="text" class="sc-ld-right-label" value="${escapeHtml(ld.rightLabel || '')}" placeholder="Ex: Sem Comprovação">
+      </div>
+    </div>`;
+  }
+  if (layout === 'myth-vs-fact') {
+    return `<div class="scene-layout-fields">
+      <div>
+        <span class="scene-field-label">✕ Texto do MITO (riscado)</span>
+        <input type="text" class="sc-ld-myth" value="${escapeHtml(ld.mythText || '')}" placeholder="Crença falsa comum">
+      </div>
+      <div>
+        <span class="scene-field-label">✓ Texto da VERDADE</span>
+        <input type="text" class="sc-ld-fact" value="${escapeHtml(ld.factText || '')}" placeholder="Realidade comprovada">
+      </div>
+    </div>`;
+  }
+  if (layout === 'metric-bars') {
+    const barsText = Array.isArray(ld.bars)
+      ? ld.bars.map(b => `${b.label} | ${b.value || `${b.pct || 70}%`} | ${b.pct || 70}`).join('\n')
+      : 'Método Validado | 94% | 94\nPrática Clínica | 80% | 80\nAbordagem Comum | 24% | 24';
+    return `<div class="scene-layout-fields single-col">
+      <span class="scene-field-label">📶 Barras Animadas (1 por linha: Rótulo | Valor | Porcentagem 10..100)</span>
+      <textarea class="sc-ld-bars" rows="3">${escapeHtml(barsText)}</textarea>
+    </div>`;
+  }
+  if (layout === 'numbered-pillars') {
+    const pillarsText = Array.isArray(ld.pillars)
+      ? ld.pillars.map((p, i) => `${p.title || `Pilar ${i + 1}`} | ${p.desc || ''}`).join('\n')
+      : 'Base Científica | Estudos replicáveis\nPrática Clínica | Saúde mental real\nResultado | Evolução mensurável';
+    return `<div class="scene-layout-fields single-col">
+      <span class="scene-field-label">🏛️ 3 Pilares em Grade (1 por linha: Título | Descrição curta)</span>
+      <textarea class="sc-ld-pillars" rows="3">${escapeHtml(pillarsText)}</textarea>
+    </div>`;
+  }
   if (layout === 'bullet-checklist') {
     const bulletsText = Array.isArray(ld.bullets) ? ld.bullets.join('\n') : '';
     return `<div class="scene-layout-fields single-col">
@@ -116,6 +166,37 @@ export function collectScenesFromDom(existingScenes = []) {
         const sl = card.querySelector('.sc-ld-stat-label');
         if (sv) ld.statValue = sv.value.trim();
         if (sl) ld.statLabel = sl.value.trim();
+      } else if (ly === 'stat-duo') {
+        const lv = card.querySelector('.sc-ld-left-val');
+        const ll = card.querySelector('.sc-ld-left-label');
+        const rv = card.querySelector('.sc-ld-right-val');
+        const rl = card.querySelector('.sc-ld-right-label');
+        if (lv) ld.leftValue = lv.value.trim();
+        if (ll) ld.leftLabel = ll.value.trim();
+        if (rv) ld.rightValue = rv.value.trim();
+        if (rl) ld.rightLabel = rl.value.trim();
+      } else if (ly === 'myth-vs-fact') {
+        const mt = card.querySelector('.sc-ld-myth');
+        const ft = card.querySelector('.sc-ld-fact');
+        if (mt) ld.mythText = mt.value.trim();
+        if (ft) ld.factText = ft.value.trim();
+      } else if (ly === 'metric-bars') {
+        const bt = card.querySelector('.sc-ld-bars');
+        if (bt) {
+          ld.bars = bt.value.split('\n').map(line => line.trim()).filter(Boolean).slice(0, 4).map(line => {
+            const [lbl, val, pct] = line.split('|').map(x => x.trim());
+            const numPct = Math.max(10, Math.min(100, parseInt(pct || val, 10) || 70));
+            return { label: lbl || 'Item', value: val || `${numPct}%`, pct: numPct };
+          });
+        }
+      } else if (ly === 'numbered-pillars') {
+        const pt = card.querySelector('.sc-ld-pillars');
+        if (pt) {
+          ld.pillars = pt.value.split('\n').map(line => line.trim()).filter(Boolean).slice(0, 3).map((line, pi) => {
+            const [title, desc] = line.split('|').map(x => x.trim());
+            return { num: `0${pi + 1}`, title: title || `Pilar ${pi + 1}`, desc: desc || '' };
+          });
+        }
       } else if (ly === 'bullet-checklist') {
         const bl = card.querySelector('.sc-ld-bullets');
         if (bl) ld.bullets = bl.value.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 4);
@@ -189,6 +270,10 @@ export function renderScenesEditor({
             <select class="sc-layout scene-layout-select" title="Arquétipo Visual desta cena no Remotion Pro">
               <option value="hero-broll" ${ly === 'hero-broll' ? 'selected' : ''}>🎬 Hero B-Roll</option>
               <option value="big-stat" ${ly === 'big-stat' ? 'selected' : ''}>📊 KPI / Número Gigante</option>
+              <option value="stat-duo" ${ly === 'stat-duo' ? 'selected' : ''}>⚖️ Duplo KPI (VS)</option>
+              <option value="myth-vs-fact" ${ly === 'myth-vs-fact' ? 'selected' : ''}>💥 Mito × Verdade</option>
+              <option value="metric-bars" ${ly === 'metric-bars' ? 'selected' : ''}>📶 Gráfico de Barras</option>
+              <option value="numbered-pillars" ${ly === 'numbered-pillars' ? 'selected' : ''}>🏛️ 3 Pilares em Grade</option>
               <option value="bullet-checklist" ${ly === 'bullet-checklist' ? 'selected' : ''}>✅ Checklist Animado</option>
               <option value="timeline-steps" ${ly === 'timeline-steps' ? 'selected' : ''}>🧭 Linha do Tempo (01→03)</option>
               <option value="feature-spotlight" ${ly === 'feature-spotlight' ? 'selected' : ''}>💎 Card Produto / Oferta</option>

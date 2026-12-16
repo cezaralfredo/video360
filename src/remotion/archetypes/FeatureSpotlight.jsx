@@ -1,6 +1,7 @@
 import React from 'react';
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
 import { BalancedHeadline } from '../components/BalancedHeadline';
+import { buildCardSurfaceStyle } from '../components/cardThemeStyle';
 
 /**
  * NOVO ARQUÉTIPO VISUAL 8: FeatureSpotlight (Vitrine Premium de Produto / Diferencial / Oferta)
@@ -9,6 +10,7 @@ export const FeatureSpotlight = ({
   scene,
   ld,
   theme,
+  cardThemeSpec,
   brandPrimary,
   brandAccent,
   safeTop,
@@ -49,10 +51,7 @@ export const FeatureSpotlight = ({
           width: '100%',
           maxWidth: isLandscape ? 1020 : 920,
           padding: isLandscape ? '38px 48px' : '46px 38px',
-          borderRadius: 32,
-          background: `linear-gradient(145deg, rgba(10, 16, 36, 0.88), rgba(6, 10, 22, 0.92))`,
-          border: `2px solid ${theme.accent}70`,
-          boxShadow: `0 26px 70px rgba(0,0,0,0.75), 0 0 ${Math.round(44 * glowPulse)}px ${brandAccent}28`,
+          ...buildCardSurfaceStyle(cardThemeSpec, theme.accent),
           transform: `scale(${interpolate(cardSp, [0, 1], [0.9, 1])}) translateY(${interpolate(cardSp, [0, 1], [32, 0])}px)`,
           opacity: cardSp,
           display: 'flex',
@@ -75,7 +74,7 @@ export const FeatureSpotlight = ({
                 textTransform: 'uppercase'
               }}
             >
-              💎 {tag}
+              ◆ {tag}
             </span>
           ) : <span />}
 

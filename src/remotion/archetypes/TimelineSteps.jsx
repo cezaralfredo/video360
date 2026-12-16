@@ -1,6 +1,7 @@
 import React from 'react';
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
 import { BalancedHeadline } from '../components/BalancedHeadline';
+import { buildCardSurfaceStyle } from '../components/cardThemeStyle';
 
 /**
  * NOVO ARQUÉTIPO VISUAL 7: TimelineSteps (Linha do Tempo / Roadmap Numerado 01 -> 02 -> 03)
@@ -10,6 +11,7 @@ export const TimelineSteps = ({
   scene,
   ld,
   theme,
+  cardThemeSpec,
   brandPrimary,
   safeTop,
   contentBottom,
@@ -152,10 +154,7 @@ export const TimelineSteps = ({
                 style={{
                   flex: 1,
                   padding: isLandscape ? '16px 24px' : '20px 24px',
-                  borderRadius: 20,
-                  backgroundColor: 'rgba(8, 13, 28, 0.82)',
-                  border: `1.5px solid ${theme.accent}4D`,
-                  boxShadow: '0 12px 30px rgba(0,0,0,0.52)',
+                  ...buildCardSurfaceStyle(cardThemeSpec, theme.accent, { isItem: true }),
                   fontFamily: "'Montserrat', sans-serif",
                   fontWeight: 700,
                   fontSize: isLandscape ? 27 : 31,

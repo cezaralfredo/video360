@@ -132,6 +132,27 @@ function applyDeterministicCommands(currentBlueprint = {}, rawInstruction = '') 
     changes.push('Color Grading Natural (sem LUT)');
   }
 
+  // 4B. DESIGN DOS CARDS CENTRAIS (cardTheme: 6 sistemas)
+  if (/\b(neo[\s-]?brutal|brutalista|sombra\s+r[íi]gida)\b/i.test(lower)) {
+    bp.cardTheme = 'neo-brutal';
+    changes.push('design dos cards Neo-Brutalista');
+  } else if (/\b(cards?\s+sem\s+caixa|editorial\s+sem\s+caixa|minimal[\s-]?borderless|borderless)\b/i.test(lower)) {
+    bp.cardTheme = 'minimal-borderless';
+    changes.push('design dos cards Editorial Sem Caixa');
+  } else if (/\b(apple[\s-]?frosted|keynote\s+frosted|vidro\s+claro|frosted)\b/i.test(lower)) {
+    bp.cardTheme = 'apple-frosted';
+    changes.push('design dos cards Keynote Frosted');
+  } else if (/\b(cyber[\s-]?hud|hud\s+tech|painel\s+neon)\b/i.test(lower)) {
+    bp.cardTheme = 'cyber-hud';
+    changes.push('design dos cards Cyber HUD');
+  } else if (/\b(warm[\s-]?editorial|cards?\s+luxo|revista\s+editorial)\b/i.test(lower)) {
+    bp.cardTheme = 'warm-editorial';
+    changes.push('design dos cards Revista Editorial');
+  } else if (/\b(glass[\s-]?dark|vidro\s+escuro)\b/i.test(lower)) {
+    bp.cardTheme = 'glass-dark';
+    changes.push('design dos cards Glass Dark');
+  }
+
   // 5. TRANSIÇÕES (todas as 8)
   if (/\b(corte\s+seco|sem\s+transi[çc][ãa]o)\b/i.test(lower)) {
     bp.transition = 'cut';
@@ -278,6 +299,10 @@ function applyDeterministicCommands(currentBlueprint = {}, rawInstruction = '') 
 
   // 9. OPERAÇÕES DIRETAS EM CENAS (suporta múltiplas cenas no mesmo comando! Ex: "KPI na cena 2 e oculte a manchete da cena 1")
   const layoutAliases = [
+    { rx: /\b(duplo\s+kpi|stat[-\s]?duo|dois\s+n[úu]meros)\b/i, id: 'stat-duo', label: 'Duplo KPI (VS)' },
+    { rx: /\b(mito\s*(?:e|x|×|vs\.?)\s*verdade|myth[-\s]?vs[-\s]?fact)\b/i, id: 'myth-vs-fact', label: 'Mito × Verdade' },
+    { rx: /\b(gr[áa]fico\s+de\s+barras?|barras?\s+animadas?|metric[-\s]?bars)\b/i, id: 'metric-bars', label: 'Gráfico de Barras' },
+    { rx: /\b(3\s+pilares|tr[êe]s\s+pilares|pilares\s+em\s+grade|numbered[-\s]?pillars)\b/i, id: 'numbered-pillars', label: '3 Pilares em Grade' },
     { rx: /\b(kpi|n[úu]mero\s+gigante|estat[íi]stica|big[-\s]?stat)\b/i, id: 'big-stat', label: 'KPI / Número Gigante' },
     { rx: /\b(checklist|lista\s+de\s+itens|bullet)\b/i, id: 'bullet-checklist', label: 'Checklist Animado' },
     { rx: /\b(antes\s*(?:e|x|×|vs\.?)\s*depois|comparac[ãa]o|split)\b/i, id: 'split-compare', label: 'Antes × Depois' },

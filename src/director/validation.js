@@ -33,6 +33,10 @@ const VALID_ROLES = ['hook', 'insight', 'cta'];
 
 const LAYOUT_DATA_REQUIREMENTS = {
   'big-stat': ['statValue', 'statLabel'],
+  'stat-duo': ['leftValue', 'rightValue'],
+  'myth-vs-fact': ['mythText', 'factText'],
+  'metric-bars': ['bars'],
+  'numbered-pillars': ['pillars'],
   'bullet-checklist': ['bullets'],
   'timeline-steps': ['steps'],
   'feature-spotlight': ['featureTitle'],
@@ -52,6 +56,10 @@ const MAX_HEADLINE_LINES_BY_LAYOUT = {
   'hero-broll': 4,
   'quote-spotlight': 4,
   'big-stat': 3,
+  'stat-duo': 3,
+  'myth-vs-fact': 3,
+  'metric-bars': 3,
+  'numbered-pillars': 3,
   'bullet-checklist': 3,
   'split-compare': 3,
   'timeline-steps': 3,

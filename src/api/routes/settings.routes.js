@@ -6,6 +6,8 @@ const {
   STYLE_THEMES,
   COLOR_GRADES,
   SCENE_LAYOUTS,
+  CARD_THEMES,
+  CARD_THEME_SPECS,
   CAMERA_MOTIONS,
   TRANSITION_STYLES,
   MEDIA_STRATEGIES,
@@ -63,6 +65,7 @@ function buildHealthPayload() {
       premiumTts: Boolean(saved.tts?.elevenLabsApiKey || saved.tts?.openaiApiKey || process.env.ELEVENLABS_API_KEY || process.env.OPENAI_API_KEY),
       captionStylesCount: CAPTION_STYLES.length,
       archetypesCount: SCENE_LAYOUTS.length,
+      cardThemesCount: CARD_THEMES.filter(c => c.id !== 'auto').length,
       colorGradesCount: COLOR_GRADES.length,
       mcpEndpoint: '/mcp'
     }
@@ -78,6 +81,8 @@ function buildConfigOptions() {
     styleThemes: STYLE_THEMES,
     colorGrades: COLOR_GRADES.map(({ id, name, icon, cssFilter, cssTint }) => ({ id, name, icon, cssFilter, cssTint })),
     sceneLayouts: SCENE_LAYOUTS,
+    cardThemes: CARD_THEMES,
+    cardThemeSpecs: CARD_THEME_SPECS,
     cameraMotions: CAMERA_MOTIONS,
     transitionStyles: TRANSITION_STYLES,
     mediaStrategies: MEDIA_STRATEGIES,

@@ -1,11 +1,13 @@
 import React from 'react';
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
 import { BalancedHeadline } from '../components/BalancedHeadline';
+import { buildCardSurfaceStyle } from '../components/cardThemeStyle';
 
 export const BulletChecklist = ({
   scene,
   ld,
   theme,
+  cardThemeSpec,
   safeTop,
   contentBottom,
   padX,
@@ -87,6 +89,7 @@ export const BulletChecklist = ({
         {bullets.map((item, bIdx) => {
           const startF = 8 + bIdx * stepFrames;
           const sp = spring({ frame: Math.max(0, frame - startF), fps, config: { damping: 14, stiffness: 170 } });
+          const itemSurface = buildCardSurfaceStyle(cardThemeSpec, theme.accent, { isItem: true });
           return (
             <div
               key={bIdx}
@@ -97,10 +100,7 @@ export const BulletChecklist = ({
                 alignItems: 'center',
                 gap: 20,
                 padding: isLandscape ? '18px 24px' : '22px 26px',
-                borderRadius: 20,
-                backgroundColor: 'rgba(10, 16, 34, 0.80)',
-                border: `1.5px solid ${theme.accent}55`,
-                boxShadow: '0 12px 32px rgba(0, 0, 0, 0.55)'
+                ...itemSurface
               }}
             >
               <div

@@ -1,11 +1,13 @@
 import React from 'react';
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
 import { BalancedHeadline } from '../components/BalancedHeadline';
+import { buildCardSurfaceStyle } from '../components/cardThemeStyle';
 
 export const SplitCompare = ({
   scene,
   ld,
   theme,
+  cardThemeSpec,
   safeTop,
   contentBottom,
   padX,
@@ -66,10 +68,7 @@ export const SplitCompare = ({
           style={{
             flex: 1,
             padding: isLandscape ? '30px 32px' : '32px 30px',
-            borderRadius: 24,
-            backgroundColor: 'rgba(69, 10, 18, 0.78)',
-            border: '2px solid rgba(251, 113, 133, 0.55)',
-            boxShadow: '0 16px 40px rgba(0, 0, 0, 0.55)',
+            ...buildCardSurfaceStyle(cardThemeSpec, '#FB7185', { tone: 'danger' }),
             transform: `translateX(${interpolate(beforeSp, [0, 1], [-60, 0])}px)`,
             opacity: beforeSp,
             display: 'flex',
@@ -109,10 +108,7 @@ export const SplitCompare = ({
           style={{
             flex: 1,
             padding: isLandscape ? '30px 32px' : '32px 30px',
-            borderRadius: 24,
-            backgroundColor: 'rgba(6, 78, 59, 0.78)',
-            border: '2px solid rgba(52, 211, 153, 0.72)',
-            boxShadow: '0 16px 46px rgba(16, 185, 129, 0.25)',
+            ...buildCardSurfaceStyle(cardThemeSpec, '#34D399', { tone: 'success' }),
             transform: `translateX(${interpolate(afterSp, [0, 1], [60, 0])}px)`,
             opacity: afterSp,
             display: 'flex',

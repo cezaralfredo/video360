@@ -618,6 +618,7 @@ import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.
     if ($('st-caption-style')) $('st-caption-style').value = bp.captionStyle || 'hormozi-bold';
     if ($('st-transition')) $('st-transition').value = bp.transition || 'smoothleft';
     if ($('st-color-grade')) $('st-color-grade').value = bp.colorGrade || 'auto';
+    if ($('st-card-theme')) $('st-card-theme').value = bp.cardTheme || 'auto';
     if ($('st-music-mood')) $('st-music-mood').value = bp.audio?.musicMood || 'corporate-modern';
     if ($('st-caption-mode')) $('st-caption-mode').value = bp.captionMode || 'karaoke';
     if ($('st-media-strategy')) $('st-media-strategy').value = bp.mediaStrategy || 'smart';
@@ -764,6 +765,7 @@ import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.
     if ($('st-caption-style')) bp.captionStyle = $('st-caption-style').value;
     if ($('st-transition')) bp.transition = $('st-transition').value;
     if ($('st-color-grade')) bp.colorGrade = $('st-color-grade').value;
+    if ($('st-card-theme')) bp.cardTheme = $('st-card-theme').value;
     if ($('st-caption-mode')) bp.captionMode = $('st-caption-mode').value;
     if ($('st-media-strategy')) bp.mediaStrategy = $('st-media-strategy').value;
     if ($('st-render-engine')) bp.renderEngine = $('st-render-engine').value;
@@ -1508,6 +1510,7 @@ import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.
           mediaStrategy: $('in-media-strategy')?.value || 'smart',
           transition: $('in-transition')?.value || 'smoothleft',
           colorGrade: $('in-color-grade')?.value || 'auto',
+          cardTheme: $('in-card-theme')?.value || 'auto',
           voice: $('in-voice')?.value || 'auto',
           speed: Number($('in-voice-speed')?.value) || 1.05,
           musicMood: $('in-music-mood')?.value || 'corporate-modern',
@@ -1591,6 +1594,7 @@ import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.
     'st-caption-style',
     'st-transition',
     'st-color-grade',
+    'st-card-theme',
     'st-music-mood',
     'st-caption-mode',
     'st-voice',

@@ -10,6 +10,7 @@ const {
   CAPTION_STYLES,
   COLOR_GRADES,
   SCENE_LAYOUTS,
+  CARD_THEMES,
   CAMERA_MOTIONS,
   TRANSITION_STYLES,
   MEDIA_STRATEGIES,
@@ -91,6 +92,52 @@ function normalizeSceneLayout(rawScene, idx, totalScenes, role, headline, narrat
     layoutData.statValue = cleanText(rawLd.statValue || autoMetric?.statValue || '+3×').slice(0, 16);
     layoutData.statLabel = cleanText(rawLd.statLabel !== undefined ? rawLd.statLabel : (headline || 'Impacto Comprovado')).slice(0, 68);
     layoutData.statProgress = Math.max(15, Math.min(100, Number(rawLd.statProgress) || autoMetric?.statProgress || 82));
+  } else if (layout === 'stat-duo') {
+    layoutData.leftValue = cleanText(rawLd.leftValue || '93%').slice(0, 14);
+    layoutData.leftLabel = cleanText(rawLd.leftLabel || 'Evidência Científica').slice(0, 42);
+    layoutData.rightValue = cleanText(rawLd.rightValue || '7%').slice(0, 14);
+    layoutData.rightLabel = cleanText(rawLd.rightLabel || 'Sem Comprovação').slice(0, 42);
+    layoutData.dividerText = cleanText(rawLd.dividerText || 'VS').toUpperCase().slice(0, 8);
+  } else if (layout === 'myth-vs-fact') {
+    layoutData.mythLabel = cleanText(rawLd.mythLabel || 'MITO').toUpperCase().slice(0, 18);
+    layoutData.mythText = cleanText(rawLd.mythText || 'Crença popular sem base comprovada').slice(0, 76);
+    layoutData.factLabel = cleanText(rawLd.factLabel || 'VERDADE').toUpperCase().slice(0, 18);
+    layoutData.factText = cleanText(rawLd.factText || headline || 'Fato validado na prática e em evidências').slice(0, 82);
+  } else if (layout === 'metric-bars') {
+    const rawBars = Array.isArray(rawLd.bars) ? rawLd.bars : [];
+    const cleanedBars = rawBars
+      .filter(b => b && typeof b === 'object')
+      .map(b => ({
+        label: cleanText(b.label || 'Indicador').slice(0, 34),
+        value: cleanText(b.value || `${Math.max(10, Math.min(100, Number(b.pct) || 75))}%`).slice(0, 16),
+        pct: Math.max(12, Math.min(100, Number(b.pct) || 75))
+      }))
+      .slice(0, 4);
+    layoutData.bars = cleanedBars.length >= 2 ? cleanedBars : [
+      { label: 'Método Validado', value: '92%', pct: 92 },
+      { label: 'Aplicação Prática', value: '78%', pct: 78 },
+      { label: 'Abordagem Comum', value: '34%', pct: 34 }
+    ];
+  } else if (layout === 'numbered-pillars') {
+    const rawPillars = Array.isArray(rawLd.pillars) ? rawLd.pillars : [];
+    const cleanedPillars = rawPillars
+      .filter(p => p && typeof p === 'object')
+      .map((p, pi) => ({
+        num: cleanText(p.num || `0${pi + 1}`).slice(0, 4),
+        title: cleanText(p.title || `Pilar ${pi + 1}`).slice(0, 28),
+        desc: cleanText(p.desc || '').slice(0, 58)
+      }))
+      .slice(0, 3);
+    if (cleanedPillars.length >= 2) {
+      layoutData.pillars = cleanedPillars;
+    } else {
+      const derived = deriveBulletsFromText(headline, narration).slice(0, 3);
+      layoutData.pillars = derived.map((txt, pi) => ({
+        num: `0${pi + 1}`,
+        title: txt.split(/[:–-]/)[0].trim().slice(0, 26) || `Pilar ${pi + 1}`,
+        desc: txt.slice(0, 56)
+      }));
+    }
   } else if (layout === 'bullet-checklist') {
     const rawBullets = Array.isArray(rawLd.bullets) ? rawLd.bullets.map(cleanText).filter(Boolean).slice(0, 4) : [];
     layoutData.bullets = rawBullets.length >= 2 ? rawBullets : deriveBulletsFromText(headline, narration);
@@ -186,6 +233,11 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}, savedSettings = {}) {
   const colorGrade = validGrades.includes(raw.colorGrade)
     ? raw.colorGrade
     : (validGrades.includes(fallbackMeta.colorGrade) ? fallbackMeta.colorGrade : 'auto');
+
+  const validCardThemes = CARD_THEMES.map(c => c.id);
+  const cardTheme = validCardThemes.includes(raw.cardTheme)
+    ? raw.cardTheme
+    : (validCardThemes.includes(fallbackMeta.cardTheme) ? fallbackMeta.cardTheme : 'auto');
 
   const validMediaStrategies = MEDIA_STRATEGIES.map(m => m.id);
   const mediaStrategy = validMediaStrategies.includes(raw.mediaStrategy)
@@ -309,6 +361,7 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}, savedSettings = {}) {
     captionStyle,
     captionMode,
     colorGrade,
+    cardTheme,
     mediaStrategy,
     multiCut: raw.multiCut !== undefined ? Boolean(raw.multiCut) : (fallbackMeta.multiCut !== false),
     visionCuration: raw.visionCuration !== undefined ? Boolean(raw.visionCuration) : (fallbackMeta.visionCuration !== false),
