@@ -116,7 +116,7 @@ export const KineticKaraokeCaption = ({
               flexWrap: 'nowrap',
               justifyContent: 'center',
               alignItems: 'center',
-              gap: '6px 12px'
+              gap: isNoBox ? '6px 18px' : '6px 12px'
             }}
           >
             {row.map((item, idx) => {
@@ -144,7 +144,7 @@ export const KineticKaraokeCaption = ({
                     fontWeight: captionStyle === 'minimal-apple' || captionStyle === 'cinema-clean' ? 800 : 900,
                     fontSize: isNoBox ? (captionStyle === 'cinema-clean' ? fontSize - 2 : fontSize + 2) : fontSize,
                     lineHeight: 1.18,
-                    padding: isNoBox ? '2px 4px' : (isSpeaking ? '3px 13px' : '3px 4px'),
+                    padding: isNoBox ? '2px 6px' : (isSpeaking ? '3px 13px' : '3px 4px'),
                     borderRadius: isNoBox ? 0 : 12,
                     backgroundColor: (!isNoBox && isSpeaking) ? activeBg : 'transparent',
                     color: isSpeaking
