@@ -222,6 +222,18 @@ import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.
     }
   }
 
+  function formatProjectStatus(status) {
+    const labels = {
+      completed: '✓ Renderizado',
+      preview_ready: '⚡ Preview pronto',
+      rendering: '⏳ Renderizando',
+      queued: 'Na fila',
+      error: '✕ Erro',
+      draft: 'Rascunho'
+    };
+    return labels[status] || status || 'Rascunho';
+  }
+
   function renderProjectsList() {
     const list = $('projects-list');
     if (state.projects.length === 0) {
@@ -237,7 +249,7 @@ import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.
           <div class="project-item-title">${escapeHtml(p.title)}</div>
           <div class="project-item-meta">
             <span>${escapeHtml(fmts)}</span>
-            <span>${escapeHtml(p.status)}</span>
+            <span>${escapeHtml(formatProjectStatus(p.status))}</span>
           </div>
         </div>
       `;
@@ -517,9 +529,7 @@ import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.
 
     const badge = $('st-status-badge');
     badge.className = `status-badge ${p.status}`;
-    badge.textContent = p.status === 'completed'
-      ? '✓ Renderizado'
-      : (p.status === 'rendering' ? '⏳ Renderizando' : (p.status === 'queued' ? 'Na fila' : (p.status === 'error' ? '✕ Erro' : 'Rascunho')));
+    badge.textContent = formatProjectStatus(p.status);
 
     const nsBanner = $('studio-next-steps');
     if (nsBanner) {
@@ -835,7 +845,7 @@ import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.
     if (outputs.length === 0) {
       tabsEl.classList.add('hidden');
       dlBar.classList.add('hidden');
-      stageEl.innerHTML = `<div class="player-placeholder"><span>🎬</span><p>Nenhum MP4 renderizado ainda. Use a aba <strong>👁️ Storyboard Ao Vivo</strong> para pré-visualizar ou clique em <strong>⚡ Preview 480p / 720p / 1080p</strong> acima!</p></div>`;
+      stageEl.innerHTML = `<div class="player-placeholder"><span>🎬</span><p>Nenhum MP4 renderizado ainda. Use a aba <strong>👁️ Storyboard Ao Vivo</strong> para pré-visualizar ou clique em <strong>⚡ Preview Rápido / 720p / 1080p</strong> acima!</p></div>`;
       return;
     }
 
@@ -847,7 +857,7 @@ import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.
     tabsEl.innerHTML = outputs.map(o => {
       const is720 = o.quality === 'hd720';
       const label = o.isDraft
-        ? `⚡ 480p Draft ${o.format}`
+        ? `⚡ Preview Rápido ${o.format}`
         : (o.abVariant ? `🎯 Hook ${o.abVariant} (${o.abAngle})` : (is720 ? `⚡ 720p HD ${o.format}` : `🎬 1080p HD ${o.format}`));
       const qualCls = o.isDraft ? 'draft-tab' : (is720 ? 'hd720-tab' : '');
       return `<button type="button" class="output-tab ${qualCls} ${o.fileName === state.activeOutputFormat ? 'active' : ''}" data-file="${escapeHtml(o.fileName)}">${escapeHtml(label)} (${o.sizeMb} MB)</button>`;
@@ -876,7 +886,7 @@ import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.
       zipBtn.textContent = `📦 Baixar Todos (${outputs.length} · .zip)`;
     }
     const tagQual = chosen.isDraft
-      ? '⚡ Preview 480p'
+      ? '⚡ Preview Rápido'
       : (chosen.clipNumber
         ? `✂️ Corte #${chosen.clipNumber} (★ ${chosen.viralScore}/10)`
         : (chosen.quality === 'hd720'
@@ -991,7 +1001,9 @@ import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.
       renderStudio();
       await loadProjects();
       const msg = quality === 'draft'
-        ? '⚡ Preview Rápido 480p pronto!'
+        ? (project?.status === 'preview_ready'
+          ? '⚡ Preview Rápido pronto! Renderize em HD (720p/1080p) para finalizar.'
+          : '⚡ Preview Rápido pronto!')
         : (quality === 'hd720'
           ? '⚡ Vídeo(s) MP4 720p HD renderizado(s) com sucesso!'
           : '✨ Vídeo(s) MP4 Full HD 1080p renderizado(s) com sucesso!');
@@ -1044,7 +1056,7 @@ import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.
         const proj = data.project;
         if (!proj) return;
         if (proj.progress) updateBar(proj.progress);
-        if (proj.status === 'completed') {
+        if (proj.status === 'completed' || proj.status === 'preview_ready') {
           const outQ = proj.outputs?.[0]?.quality || (proj.outputs?.[0]?.isDraft ? 'draft' : 'final');
           await finishSuccess(proj, outQ);
         } else if (proj.status === 'error') {
@@ -1599,7 +1611,7 @@ import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.
     }
   });
 
-  // Renderização (480p / 720p / 1080p)
+  // Renderização (Preview Rápido / 720p / 1080p)
   async function triggerRender(quality = 'final') {
     if (!state.activeProject) return;
     stopVoicePreview();

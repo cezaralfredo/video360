@@ -1,5 +1,6 @@
 import React from 'react';
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
+import { BalancedHeadline } from '../components/BalancedHeadline';
 
 /**
  * NOVO ARQUÉTIPO VISUAL 7: TimelineSteps (Linha do Tempo / Roadmap Numerado 01 -> 02 -> 03)
@@ -14,6 +15,7 @@ export const TimelineSteps = ({
   contentBottom,
   padX,
   headText,
+  headlineMaxChars,
   compactHeadSize,
   audioDurFrames,
   isLandscape
@@ -83,7 +85,7 @@ export const TimelineSteps = ({
               textShadow: '0 4px 18px rgba(0,0,0,0.85)'
             }}
           >
-            {headText}
+            <BalancedHeadline text={headText} maxChars={headlineMaxChars} />
           </div>
         ) : null}
       </div>

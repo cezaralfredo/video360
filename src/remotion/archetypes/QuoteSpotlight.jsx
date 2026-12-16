@@ -1,5 +1,6 @@
 import React from 'react';
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
+import { BalancedHeadline } from '../components/BalancedHeadline';
 
 export const QuoteSpotlight = ({
   scene,
@@ -10,6 +11,7 @@ export const QuoteSpotlight = ({
   contentBottom,
   padX,
   headText,
+  headlineMaxChars,
   isLandscape
 }) => {
   const frame = useCurrentFrame();
@@ -58,7 +60,7 @@ export const QuoteSpotlight = ({
           maxWidth: '94%'
         }}
       >
-        {quoteBody}
+        <BalancedHeadline text={quoteBody} maxChars={headlineMaxChars || 28} />
       </div>
       <div
         style={{

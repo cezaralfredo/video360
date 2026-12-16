@@ -216,6 +216,7 @@ button:disabled { opacity: 0.55; cursor: wait; }
 
 .status-badge { font-size: 0.74rem; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: rgba(148,163,184,0.16); color: var(--text-muted); }
 .status-badge.completed { background: rgba(16,185,129,0.16); color: #34d399; }
+.status-badge.preview_ready { background: rgba(56,189,248,0.16); color: #38bdf8; }
 .status-badge.rendering, .status-badge.queued { background: rgba(245,158,11,0.16); color: #fbbf24; }
 .status-badge.error { background: rgba(239,68,68,0.16); color: #f87171; }
 

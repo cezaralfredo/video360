@@ -1,8 +1,8 @@
-# 🎬 Video360 Studio v2.6 — Editor de Vídeo Gerenciado por IA
+# 🎬 Video360 Studio v2.7 — Editor de Vídeo Gerenciado por IA
 
 Plataforma modular de produção e edição de vídeo comandada por um **Agente Diretor de IA**, construída com **Node.js (Express) + SQLite WAL + Remotion Pro 2.5D + FFmpeg** para operar de forma independente ou integrada ao **Social360** via **API REST + Webhook** e **Servidor MCP (Model Context Protocol)**.
 
-## ✨ Recursos Principais (v2.6)
+## ✨ Recursos Principais (v2.7)
 - **Arquitetura Modular com Fonte Única de Verdade (`src/contracts/`):** Tokens visuais, timeline de Karaokê e schemas compartilhados entre API, IA Diretora, MCP, FFmpeg/SVG e Remotion Pro.
 - **Persistência Transacional & Fila Resiliente (`src/db/` · SQLite WAL):** Zero bloqueio de I/O durante o progresso de renderização, histórico de versões Undo/Redo deduplicado e migração automática de projetos legados.
 - **Agente Diretor de Vídeo (LLM Multi-Provider + Diretor Nativo Inteligente):** Lê fielmente briefings, roteiros e URLs, escalando cenas para durações de `10s` a `300s`.
@@ -27,7 +27,16 @@ npm start
 # Acesse: http://localhost:3002
 ```
 
+## 🤖 Operação 100% Agent-First (API REST + MCP)
+- **Contrato único de erros:** toda falha HTTP/MCP retorna `{ ok:false, error, message, code, retryable, hint, details?, requestId? }` e o header `X-Request-Id` (propagável via `X-Request-Id`).
+- **Idempotência:** header `Idempotency-Key` em rotas mutantes (replay com `Idempotency-Replayed: true` e conflito `409 IDEMPOTENCY_KEY_REUSED`).
+- **Edição estruturada transacional:** `POST /api/projects/:id/edit` (14 operações tipadas, `dryRun`, `expectedChecksum`/`expectedUpdatedAt`, diff estruturado, `409 VERSION_CONFLICT`) e `POST /api/projects/:id/validate`; equivalente MCP `edit_video_blueprint` / `validate_video_blueprint`.
+- **Control plane de jobs:** `GET /api/jobs`, `/api/jobs/active`, `/api/jobs/:id`, `/api/jobs/:id/events`, `POST /api/jobs/:id/cancel`, `POST /api/jobs/:id/retry`, `GET /api/projects/:id/jobs`; prioridade, timeout, retry com histórico, cancelamento cooperativo de FFmpeg/Remotion, watchdog e recuperação no startup.
+- **Closed-loop QA:** `POST /api/projects/:id/qa`, `GET /api/projects/:id/qa`, `POST /api/projects/:id/contact-sheet`, `POST /api/projects/:id/auto-heal` (dry-run/apply), `POST /api/projects/:id/visual-qa`.
+- **Artefatos legíveis por máquina:** `manifest.json` com SHA-256 de MP4/thumbnails/legendas, versões (app/Node/FFmpeg/Remotion), QA e custos; `project.json`, `subtitles.srt/.vtt`, exportação/importação (`GET /api/projects/:id/export`, `GET /api/projects/:id/artifacts`, `POST /api/projects/import`).
+- **MCP com 44 ferramentas** (`structuredContent` + `content` + `isError`), cobrindo projetos, edição, jobs, QA, mídia, artefatos, A/B hooks, Auto-Clip, Talking Head, configurações e Social360.
+
 ## 🔌 Integração com Social360 & MCP
 - **HTTP JSON-RPC MCP:** `POST /mcp` (header `X-API-Key` opcional)
 - **STDIO Local MCP:** `npm run mcp` (`node src/mcp/stdio.js`)
-- **Ferramentas MCP:** `create_video_blueprint`, `revise_video_blueprint`, `render_video_project`, `get_video_project`, `list_video_projects`.
+- **Ferramentas MCP:** `tools/list` lista as 44 ferramentas disponíveis com schemas e descrições; inclui `create_video_blueprint`, `edit_video_blueprint`, `validate_video_blueprint`, `render_video_project`, `get_job`, `list_jobs`, `cancel_job`, `retry_job`, `run_project_qa`, `get_project_manifest`, `export_project`, `import_project`, `list_social360_clients` e `send_project_to_social360`.

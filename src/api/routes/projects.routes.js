@@ -9,6 +9,9 @@ const {
 const { resolveJevConfig, evaluateBlueprintWithJev } = require('../../director/jevDecider');
 const { loadSettings } = require('../../config/settingsStore');
 const { buildZipFromFiles } = require('../../engine/zipBuilder');
+const { sendError } = require('../../contracts/errors');
+const { applyRevisedBlueprint } = require('../../engine/editing');
+const { ensureProjectArtifacts } = require('../../engine/artifacts');
 const { resolveSceneVisual, extractVisualPreviewJpeg } = require('../../media/broll');
 const {
   OUTPUT_DIR,
@@ -53,21 +56,28 @@ router.post('/projects/direct', requireApiKeyIfExternal, async (req, res) => {
       clientId: brief.clientId || null
     });
 
+    let queued = null;
     if (brief.autoRender) {
       const q = ['draft', 'hd720', 'final'].includes(brief.quality) ? brief.quality : 'hd720';
-      enqueueRenderJob(project.id, {
+      queued = enqueueRenderJob(project.id, {
         useAiVisuals: brief.useAiVisuals !== false,
         quality: q,
-        autoHeal: Boolean(brief.autoHeal)
+        autoHeal: Boolean(brief.autoHeal),
+        runPostQa: Boolean(brief.runPostQa),
+        priority: Number(brief.priority) || 0,
+        timeoutSec: Number(brief.timeoutSec) || undefined,
+        idempotencyKey: req.idempotencyKey || null
       });
     }
 
     res.status(201).json({
       ok: true,
-      project: getProjectById(project.id)
+      project: getProjectById(project.id),
+      jobId: queued?.jobId || null,
+      deduplicated: Boolean(queued?.deduplicated)
     });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    sendError(res, err, { requestId: req.id });
   }
 });
 
@@ -115,32 +125,54 @@ router.post('/projects/:id/revise', requireApiKeyIfExternal, async (req, res) =>
     const project = getProjectById(req.params.id);
     if (!project) return res.status(404).json({ ok: false, error: 'Projeto não encontrado.' });
 
-    const { instruction, llm } = req.body || {};
+    const { instruction, llm, dryRun, expectedChecksum, expectedUpdatedAt } = req.body || {};
     if (!instruction || !String(instruction).trim()) {
       return res.status(400).json({ ok: false, error: 'Informe a instrução para o Agente Diretor.' });
     }
 
     const rev = await reviseVideoBlueprint(project.blueprint, instruction, llm || {});
-    const now = new Date().toISOString();
-
-    const updated = updateProject(project.id, p => {
-      const hist = appendBlueprintHistory(p, rev.blueprint, `Chat: ${String(instruction).trim().slice(0, 40)}`);
-      return {
-        ...p,
-        title: rev.blueprint.projectTitle || p.title,
-        blueprint: rev.blueprint,
-        ...hist,
-        chatHistory: [
-          ...(p.chatHistory || []),
-          { role: 'user', text: String(instruction).trim(), at: now },
-          { role: 'director', text: rev.reply, at: now }
-        ]
-      };
+    const applied = applyRevisedBlueprint({
+      project,
+      blueprint: rev.blueprint,
+      instruction: String(instruction).trim(),
+      reply: rev.reply,
+      engine: rev.engine,
+      dryRun: Boolean(dryRun),
+      expectedChecksum: expectedChecksum || null,
+      expectedUpdatedAt: expectedUpdatedAt || null,
+      label: `Chat: ${String(instruction).trim().slice(0, 40)}`,
+      includeBlueprint: Boolean(dryRun)
     });
 
-    res.json({ ok: true, reply: rev.reply, engine: rev.engine, project: updated });
+    if (applied.dryRun) {
+      return res.json({
+        ok: true,
+        dryRun: true,
+        reply: rev.reply,
+        engine: rev.engine,
+        valid: applied.valid,
+        changed: applied.changed,
+        checksumBefore: applied.checksumBefore,
+        checksumAfter: applied.checksumAfter,
+        changes: applied.changes,
+        validation: applied.validation,
+        proposedBlueprint: applied.proposedBlueprint
+      });
+    }
+
+    res.json({
+      ok: true,
+      reply: rev.reply,
+      engine: rev.engine,
+      changed: applied.changed,
+      checksumBefore: applied.checksumBefore,
+      checksumAfter: applied.checksumAfter,
+      changes: applied.changes,
+      validation: applied.validation,
+      project: applied.project
+    });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    sendError(res, err, { requestId: req.id });
   }
 });
 
@@ -462,8 +494,10 @@ router.get('/projects/:id/events', requireApiKeyIfExternal, (req, res) => {
   const current = getProjectById(projectId);
   if (current) {
     res.write(`event: progress\ndata: ${JSON.stringify(current.progress)}\n\n`);
-    if (current.status === 'completed') {
-      res.write(`event: done\ndata: ${JSON.stringify({ project: current })}\n\n`);
+    if (current.status === 'completed' || current.status === 'preview_ready') {
+      const currentOut = (current.outputs || [])[0];
+      const currentQuality = currentOut?.quality || (currentOut?.isDraft ? 'draft' : 'final');
+      res.write(`event: done\ndata: ${JSON.stringify({ project: current, quality: currentQuality })}\n\n`);
     } else if (current.status === 'error') {
       res.write(`event: render_failed\ndata: ${JSON.stringify({ error: current.error || 'Erro desconhecido no render.', project: current })}\n\n`);
     }
@@ -513,6 +547,20 @@ router.get('/projects/:id/download-all.zip', requireApiKeyIfExternal, (req, res)
     const c16 = path.join(projDir, path.basename(project.ctrThumbnails.cover16x9.fileName));
     if (fs.existsSync(c16)) entries.push({ name: path.basename(c16), filePath: c16 });
   }
+  // Artefatos legíveis por máquina (legendas, manifest com checksums, export do projeto)
+  try {
+    ensureProjectArtifacts(project, { write: true });
+  } catch (artifactErr) {
+    console.warn('[ZIP] Falha ao gerar artefatos do projeto:', artifactErr.message);
+  }
+  for (const artifactName of ['subtitles.srt', 'subtitles.vtt', 'manifest.json', 'project.json']) {
+    const artifactPath = path.join(projDir, artifactName);
+    if (fs.existsSync(artifactPath)) entries.push({ name: artifactName, filePath: artifactPath });
+  }
+  if (project.renderQa?.contactSheet?.fileName) {
+    const cs = path.join(projDir, path.basename(project.renderQa.contactSheet.fileName));
+    if (fs.existsSync(cs)) entries.push({ name: path.basename(cs), filePath: cs });
+  }
   if (entries.length === 0) {
     return res.status(404).json({ error: 'Arquivos MP4 não encontrados em disco.' });
   }
@@ -545,7 +593,7 @@ router.get('/projects/:id/files/:filename', (req, res) => {
   }
 
   const ext = path.extname(safeFile).toLowerCase();
-  const allowedMediaExts = new Set(['.mp4', '.mov', '.webm', '.jpg', '.jpeg', '.png', '.webp', '.gif', '.mp3', '.wav', '.zip']);
+  const allowedMediaExts = new Set(['.mp4', '.mov', '.webm', '.jpg', '.jpeg', '.png', '.webp', '.gif', '.mp3', '.wav', '.zip', '.srt', '.vtt', '.json']);
   if (!allowedMediaExts.has(ext)) {
     return res.status(403).json({ error: 'Tipo de arquivo não permitido.' });
   }

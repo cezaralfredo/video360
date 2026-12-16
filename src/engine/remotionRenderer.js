@@ -2,11 +2,15 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
+const { AppError } = require('../contracts/errors');
+const { getJobContext, throwIfCancelled, cancellationError } = require('./runContext');
 
 /**
- * Motor de Renderização Cinematográfica Remotion Pro (Video360 Studio v2.0)
- * Renderiza o Video Blueprint em Motion Graphics React 30fps usando Chromium Headless
- * com cache persistente de bundle Webpack e micro-servidor HTTP local para assets.
+ * Motor de Renderização Cinematográfica Remotion Pro (Video360 Studio v2.6)
+ * Renderiza o Video Blueprint em Motion Graphics React (24fps cinema / 20fps draft)
+ * usando Chromium Headless com cache persistente de bundle Webpack e micro-servidor HTTP local para assets.
+ * É a fonte única de verdade também para o Preview Rápido (draft), garantindo arquétipos,
+ * 2.5D, legendas e transições idênticos ao render final.
  */
 
 const REMOTION_ENTRY = path.join(__dirname, '..', 'remotion', 'index.js');
@@ -149,7 +153,8 @@ function startTempAssetServer(assetMap) {
 }
 
 /**
- * Renderiza um formato completo (9:16, 16:9, 4:5 ou 1:1) usando Remotion Motion Graphics 30fps.
+ * Renderiza um formato completo (9:16, 16:9, 4:5 ou 1:1) usando Remotion Motion Graphics.
+ * Aceita quality 'draft' (540x960 @20fps), 'hd720' (720x1280 @24fps) ou 'final' (1080x1920 @24fps).
  */
 async function renderFormatWithRemotion({
   preparedScenes,
@@ -161,8 +166,10 @@ async function renderFormatWithRemotion({
   outputMp4Path,
   onProgress = () => {}
 }) {
-  const { selectComposition, renderMedia } = require('@remotion/renderer');
+  const { selectComposition, renderMedia, makeCancelSignal, isUserCancelledRender } = require('@remotion/renderer');
+  throwIfCancelled();
   const bundleLocation = await getOrBuildRemotionBundle();
+  throwIfCancelled();
 
   // Mapeia todos os arquivos locais das cenas para o micro-servidor HTTP efêmero
   const assetMap = new Map();
@@ -174,6 +181,10 @@ async function renderFormatWithRemotion({
 
   const logoAlias = registerAsset('brand_logo.png', brandLogoPath);
   const { server, baseUrl } = await startTempAssetServer(assetMap);
+  const jobCtx = getJobContext();
+  let cancelSignal;
+  let cancelRemotion = null;
+  let onJobAbort = null;
 
   try {
     const scenesProps = preparedScenes.map((ps, idx) => {
@@ -204,10 +215,11 @@ async function renderFormatWithRemotion({
       };
     });
 
+    const isDraft = quality === 'draft';
     const is720 = quality === 'hd720';
     const inputProps = {
       title: blueprint.projectTitle || 'Video360 Studio',
-      fps: 24, // Padrão cinema: fluidez cinematográfica com ótima velocidade
+      fps: formatSpec.fps || (isDraft ? 20 : 24),
       width: formatSpec.width,
       height: formatSpec.height,
       baseWidth: formatSpec.baseWidth || formatSpec.width,
@@ -235,6 +247,18 @@ async function renderFormatWithRemotion({
     };
     const concurrency = Math.max(2, Math.min(4, os.cpus().length - 1));
 
+    if (jobCtx?.signal) {
+      const c = makeCancelSignal();
+      cancelSignal = c.cancelSignal;
+      cancelRemotion = c.cancel;
+      if (jobCtx.signal.aborted) {
+        cancelRemotion();
+        throwIfCancelled();
+      }
+      onJobAbort = () => { try { cancelRemotion(); } catch {} };
+      jobCtx.signal.addEventListener('abort', onJobAbort, { once: true });
+    }
+
     const composition = await selectComposition({
       serveUrl: bundleLocation,
       id: 'Video360Main',
@@ -242,27 +266,43 @@ async function renderFormatWithRemotion({
       browserExecutable: browserExecutable || undefined,
       chromiumOptions
     });
+    throwIfCancelled();
 
-    await renderMedia({
-      composition,
-      serveUrl: bundleLocation,
-      codec: 'h264',
-      imageFormat: 'jpeg',
-      jpegQuality: is720 ? 84 : 88,
-      pixelFormat: 'yuv420p',
-      crf: is720 ? 23 : 21,
-      concurrency,
-      outputLocation: outputMp4Path,
-      inputProps,
-      browserExecutable: browserExecutable || undefined,
-      chromiumOptions,
-      onProgress: ({ progress }) => {
-        onProgress(Math.max(0, Math.min(1, progress)));
+    try {
+      await renderMedia({
+        composition,
+        serveUrl: bundleLocation,
+        codec: 'h264',
+        imageFormat: 'jpeg',
+        jpegQuality: isDraft ? 78 : (is720 ? 84 : 88),
+        pixelFormat: 'yuv420p',
+        crf: isDraft ? 26 : (is720 ? 23 : 21),
+        concurrency,
+        outputLocation: outputMp4Path,
+        inputProps,
+        browserExecutable: browserExecutable || undefined,
+        chromiumOptions,
+        cancelSignal,
+        onProgress: ({ progress }) => {
+          onProgress(Math.max(0, Math.min(1, progress)));
+        }
+      });
+    } catch (renderErr) {
+      if (jobCtx?.signal?.aborted || isUserCancelledRender?.(renderErr)) {
+        throw cancellationError(jobCtx?.signal?.reason);
       }
-    });
+      if (renderErr?.name === 'AppError') throw renderErr;
+      throw new AppError('RENDER_FAILED', `Remotion Pro falhou: ${renderErr?.message || renderErr}`, {
+        status: 500,
+        retryable: true
+      });
+    }
 
     return outputMp4Path;
   } finally {
+    if (onJobAbort && jobCtx?.signal) {
+      try { jobCtx.signal.removeEventListener('abort', onJobAbort); } catch {}
+    }
     try { server.close(); } catch {}
   }
 }

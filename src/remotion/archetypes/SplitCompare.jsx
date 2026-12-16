@@ -1,5 +1,6 @@
 import React from 'react';
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
+import { BalancedHeadline } from '../components/BalancedHeadline';
 
 export const SplitCompare = ({
   scene,
@@ -9,6 +10,7 @@ export const SplitCompare = ({
   contentBottom,
   padX,
   headText,
+  headlineMaxChars,
   compactHeadSize,
   isLandscape
 }) => {
@@ -48,7 +50,7 @@ export const SplitCompare = ({
             textShadow: '0 4px 18px rgba(0,0,0,0.85)'
           }}
         >
-          {headText}
+          <BalancedHeadline text={headText} maxChars={headlineMaxChars} />
         </div>
       ) : null}
 

@@ -26,18 +26,18 @@ const { synthesizeVoicePreviewBuffer } = require('../../media/tts');
 const { testAiImageGeneration } = require('../../media/broll');
 const { requireApiKeyIfExternal } = require('../middlewares/security');
 const { uploadLogo } = require('../middlewares/uploads');
+const { APP_VERSION } = require('../../contracts/version');
 
-const APP_VERSION = '2.6.3';
 const router = express.Router();
 
-router.get('/health', (req, res) => {
+function buildHealthPayload() {
   const ffmpeg = checkFfmpegAvailable();
   const remotion = checkRemotionAvailable();
   const activeLlm = resolveLlmCredentials();
   const saved = loadSettings();
   const jevCfg = resolveJevConfig();
 
-  res.json({
+  return {
     ok: ffmpeg.available,
     service: 'video360-studio',
     version: APP_VERSION,
@@ -66,11 +66,11 @@ router.get('/health', (req, res) => {
       colorGradesCount: COLOR_GRADES.length,
       mcpEndpoint: '/mcp'
     }
-  });
-});
+  };
+}
 
-router.get('/config/options', (req, res) => {
-  res.json({
+function buildConfigOptions() {
+  return {
     ok: true,
     version: APP_VERSION,
     formats: Object.values(VIDEO_FORMATS),
@@ -85,7 +85,15 @@ router.get('/config/options', (req, res) => {
     captionModes: CAPTION_MODES,
     voices: VOICE_CATALOG,
     briefingPresets: BRIEFING_PRESETS
-  });
+  };
+}
+
+router.get('/health', (req, res) => {
+  res.json(buildHealthPayload());
+});
+
+router.get('/config/options', (req, res) => {
+  res.json(buildConfigOptions());
 });
 
 router.get('/settings', requireApiKeyIfExternal, (req, res) => {
@@ -281,5 +289,7 @@ router.post('/system/cleanup', requireApiKeyIfExternal, (req, res) => {
 
 module.exports = {
   APP_VERSION,
-  settingsRouter: router
+  settingsRouter: router,
+  buildHealthPayload,
+  buildConfigOptions
 };

@@ -1,5 +1,6 @@
 import React from 'react';
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
+import { BalancedHeadline } from '../components/BalancedHeadline';
 
 /**
  * NOVO ARQUÉTIPO VISUAL 8: FeatureSpotlight (Vitrine Premium de Produto / Diferencial / Oferta)
@@ -13,6 +14,8 @@ export const FeatureSpotlight = ({
   safeTop,
   contentBottom,
   padX,
+  headText,
+  headlineMaxChars,
   isLandscape
 }) => {
   const frame = useCurrentFrame();
@@ -103,7 +106,7 @@ export const FeatureSpotlight = ({
             color: '#FFFFFF'
           }}
         >
-          {title}
+          <BalancedHeadline text={title} maxChars={headlineMaxChars || 30} />
         </div>
 
         <div

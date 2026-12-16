@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { getDb } = require('../index');
 const { areBlueprintsEqual } = require('../../contracts/blueprint.schema');
+const { computeBlueprintChecksum } = require('../../contracts/checksum');
 
 // Cache leve em memória para progresso em tempo real sem martelar disco a cada 1%
 const liveProgressMap = new Map();
@@ -53,12 +54,17 @@ function hydrateProjectRow(db, row, { includeHistory = true } = {}) {
     autoClipMeta: meta.autoClipMeta || null,
     talkingHeadMeta: meta.talkingHeadMeta || null,
     sceneMediaMeta: meta.sceneMediaMeta || null,
+    sceneTimings: meta.sceneTimings || null,
+    renderQa: meta.renderQa || null,
+    costs: meta.costs || null,
+    lastJobId: meta.lastJobId || null,
     totalDurationSec: meta.totalDurationSec || null,
     chatHistory: safeJsonParse(row.chat_json, []),
     outputs: safeJsonParse(row.outputs_json, []),
     error: row.error || null,
     createdAt: row.created_at,
-    updatedAt: row.updated_at
+    updatedAt: row.updated_at,
+    blueprintChecksum: computeBlueprintChecksum(safeJsonParse(row.blueprint_json, {}))
   };
 
   if (includeHistory) {
@@ -80,6 +86,10 @@ function extractMetaFromProject(p = {}) {
     autoClipMeta: p.autoClipMeta || null,
     talkingHeadMeta: p.talkingHeadMeta || null,
     sceneMediaMeta: p.sceneMediaMeta || null,
+    sceneTimings: p.sceneTimings || null,
+    renderQa: p.renderQa || null,
+    costs: p.costs || null,
+    lastJobId: p.lastJobId || null,
     totalDurationSec: p.totalDurationSec || null
   };
 }
@@ -191,7 +201,7 @@ function updateProject(id, updater) {
   const now = new Date().toISOString();
   updated.updatedAt = now;
 
-  if (updated.status === 'completed' || updated.status === 'error' || updated.status === 'draft') {
+  if (updated.status === 'completed' || updated.status === 'preview_ready' || updated.status === 'error' || updated.status === 'draft' || updated.status === 'cancelled') {
     liveProgressMap.delete(id);
   } else if (updated.progress) {
     liveProgressMap.set(id, { progress: updated.progress, flushedAt: Date.now() });

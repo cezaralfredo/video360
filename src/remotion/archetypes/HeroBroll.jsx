@@ -1,5 +1,6 @@
 import React from 'react';
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
+import { BalancedHeadline } from '../components/BalancedHeadline';
 
 export const HeroBroll = ({
   scene,
@@ -10,6 +11,7 @@ export const HeroBroll = ({
   safeTop,
   padX,
   headText,
+  headlineMaxChars,
   heroHeadSize,
   isLandscape,
   isHookPunch
@@ -86,7 +88,7 @@ export const HeroBroll = ({
               : 0
           }}
         >
-          {headText}
+          <BalancedHeadline text={headText} maxChars={headlineMaxChars} />
         </div>
       ) : null}
 

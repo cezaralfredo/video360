@@ -17,10 +17,28 @@ const {
 const {
   enqueuePersistentJob,
   claimNextQueuedJob,
+  updatePersistentJobProgress,
   completePersistentJob,
   failPersistentJob,
+  markPersistentJobCancelled,
+  setPersistentJobCancelRequested,
+  cancelQueuedPersistentJob,
+  retryPersistentJob,
+  getPersistentJob,
+  listPersistentJobs,
+  getRunningPersistentJobs,
+  getActiveJobForProject,
+  getJobCounts,
   recoverJobsOnStartup
 } = require('../db/repositories/jobRepo');
+const { AppError } = require('../contracts/errors');
+const {
+  createJobContext,
+  runWithJobContext,
+  throwIfCancelled,
+  cancellationError,
+  killContextChildren
+} = require('./runContext');
 const { renderVideoProject } = require('./renderer');
 const { runAutoClipPipeline } = require('../media/autoClipper');
 const { runTalkingHeadPipeline } = require('../media/talkingHead');
@@ -36,6 +54,22 @@ const progressBus = new EventEmitter();
 progressBus.setMaxListeners(120);
 
 let isWorkerRunning = false;
+let activeRuntime = null;
+
+const DEFAULT_TIMEOUT_SEC_BY_TYPE = {
+  render: 1800,
+  ab_hooks: 3600,
+  autoclip: 2700,
+  talking_head: 2700
+};
+
+function resolveJobTimeoutSec(type, options = {}) {
+  const fromOptions = Number(options?.timeoutSec);
+  if (Number.isFinite(fromOptions) && fromOptions > 0) return Math.round(fromOptions);
+  const fromEnv = Number(process.env.VIDEO360_JOB_TIMEOUT_SEC);
+  if (Number.isFinite(fromEnv) && fromEnv > 0) return Math.round(fromEnv);
+  return DEFAULT_TIMEOUT_SEC_BY_TYPE[type] || 1800;
+}
 
 function cloneJson(obj) {
   return JSON.parse(JSON.stringify(obj));
@@ -50,11 +84,35 @@ function emitAndStoreProgress(projectId, prog) {
   emitProjectEvent(projectId, 'progress', prog);
 }
 
+/**
+ * Status final de um job de render:
+ * - Preview Rápido (draft) sem nenhum render final/HD existente => "preview_ready" (não "completed");
+ * - Qualquer render final/HD (ou draft com finais já existentes) => "completed".
+ */
+function resolveRenderCompletionStatus(quality, outputs = []) {
+  const hasFinalOutput = (outputs || []).some(o => o && !o.isDraft);
+  if (quality === 'draft' && !hasFinalOutput) {
+    return {
+      status: 'preview_ready',
+      message: '⚡ Preview Rápido pronto! Renderize em HD (720p/1080p) para finalizar.'
+    };
+  }
+  if (quality === 'draft') {
+    return { status: 'completed', message: '⚡ Preview Rápido pronto!' };
+  }
+  return {
+    status: 'completed',
+    message: quality === 'hd720'
+      ? '⚡ Render Rápido 720p HD concluído!'
+      : '🚀 Renderização Full HD 1080p concluída!'
+  };
+}
+
 function recoverStaleJobsOnStartup() {
   try {
     const rec = recoverJobsOnStartup();
-    if (rec.requeued > 0 || rec.failed > 0) {
-      console.log(`♻️ [JobQueue SQLite] Recuperação concluída: ${rec.requeued} re-enfileirado(s), ${rec.failed} encerrado(s).`);
+    if (rec.requeued > 0 || rec.failed > 0 || rec.cancelled > 0) {
+      console.log(`♻️ [JobQueue SQLite] Recuperação concluída: ${rec.requeued} re-enfileirado(s), ${rec.failed} encerrado(s), ${rec.cancelled} cancelado(s).`);
     }
     if (rec.pendingCount > 0) {
       setImmediate(processNextJob);
@@ -98,7 +156,40 @@ async function downloadSourceImageIfNeeded(sourceImageUrl, projDir) {
   }
 }
 
-async function notifyCompletionWebhook(project) {
+function buildWebhookHeaders() {
+  const headers = { 'Content-Type': 'application/json' };
+  if (process.env.SOCIAL360_API_TOKEN) {
+    headers['Authorization'] = `Bearer ${process.env.SOCIAL360_API_TOKEN}`;
+  }
+  if (process.env.VIDEO360_API_KEY) {
+    headers['X-Video360-Key'] = process.env.VIDEO360_API_KEY;
+  }
+  return headers;
+}
+
+async function postWebhookWithRetry(url, payload, { attempts = 2 } = {}) {
+  let lastErr = null;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        signal: AbortSignal.timeout(15000),
+        headers: buildWebhookHeaders(),
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) return true;
+      lastErr = new Error(`HTTP ${res.status}`);
+    } catch (err) {
+      lastErr = err;
+    }
+    if (i < attempts - 1) {
+      await new Promise(r => setTimeout(r, 400 * (i + 1)));
+    }
+  }
+  throw lastErr || new Error('Falha desconhecida no webhook');
+}
+
+async function notifyCompletionWebhook(project, meta = {}) {
   if (!project.webhookUrl || !project.webhookUrl.startsWith('http')) return;
   const baseUrl = (process.env.BASE_URL || `http://localhost:${process.env.PORT || 3002}`).replace(/\/+$/, '');
   const fullOutputs = (project.outputs || []).map(o => ({
@@ -109,28 +200,20 @@ async function notifyCompletionWebhook(project) {
   const primary = fullOutputs.find(o => o.format === '9:16') || fullOutputs[0] || null;
 
   try {
-    const headers = { 'Content-Type': 'application/json' };
-    if (process.env.SOCIAL360_API_TOKEN) {
-      headers['Authorization'] = `Bearer ${process.env.SOCIAL360_API_TOKEN}`;
-    }
-    if (process.env.VIDEO360_API_KEY) {
-      headers['X-Video360-Key'] = process.env.VIDEO360_API_KEY;
-    }
-
-    await fetch(project.webhookUrl, {
-      method: 'POST',
-      signal: AbortSignal.timeout(30000),
-      headers,
-      body: JSON.stringify({
-        event: 'video.rendered',
-        projectId: project.id,
-        social360PackageId: project.social360PackageId,
-        clientId: project.clientId,
-        title: project.title,
-        primaryVideoUrl: primary?.absoluteUrl || null,
-        outputs: fullOutputs,
-        renderedAt: new Date().toISOString()
-      })
+    await postWebhookWithRetry(project.webhookUrl, {
+      event: 'video.rendered',
+      projectId: project.id,
+      jobId: meta.jobId || null,
+      quality: meta.quality || null,
+      status: project.status,
+      social360PackageId: project.social360PackageId,
+      clientId: project.clientId,
+      title: project.title,
+      primaryVideoUrl: primary?.absoluteUrl || null,
+      outputs: fullOutputs,
+      manifestUrl: `${baseUrl}/api/projects/${project.id}/manifest`,
+      artifactsUrl: `${baseUrl}/api/projects/${project.id}/artifacts`,
+      renderedAt: new Date().toISOString()
     });
     console.log(`📡 [Webhook] Notificação enviada para ${project.webhookUrl}`);
   } catch (err) {
@@ -138,57 +221,322 @@ async function notifyCompletionWebhook(project) {
   }
 }
 
-function enqueueRenderJob(projectId, options = {}) {
+async function notifyFailureWebhook(project, meta = {}) {
+  if (!project?.webhookUrl || !project.webhookUrl.startsWith('http')) return;
+  const baseUrl = (process.env.BASE_URL || `http://localhost:${process.env.PORT || 3002}`).replace(/\/+$/, '');
+  try {
+    await postWebhookWithRetry(project.webhookUrl, {
+      event: 'video.render_failed',
+      projectId: project.id,
+      jobId: meta.jobId || null,
+      quality: meta.quality || null,
+      error: meta.error || project.error,
+      errorCode: meta.errorCode || 'RENDER_FAILED',
+      retryable: meta.retryable !== false,
+      retryUrl: meta.jobId ? `${baseUrl}/api/jobs/${meta.jobId}/retry` : null,
+      failedAt: new Date().toISOString()
+    });
+    console.log(`📡 [Webhook] Notificação de falha enviada para ${project.webhookUrl}`);
+  } catch (err) {
+    console.warn(`⚠️ [Webhook] Falha ao notificar erro para ${project.webhookUrl}: ${err.message}`);
+  }
+}
+
+function enqueueTypedJob(projectId, type, options = {}, queuedProgress) {
   const project = getProjectById(projectId);
-  if (!project) throw new Error('Projeto não encontrado.');
+  if (!project) {
+    throw new AppError('PROJECT_NOT_FOUND', `Projeto "${projectId}" não encontrado.`, { status: 404 });
+  }
+  const {
+    idempotencyKey,
+    priority,
+    maxAttempts,
+    timeoutSec,
+    ...jobOptions
+  } = options || {};
 
-  const prog = { percent: 3, stage: 'queued', message: 'Na fila de renderização...' };
-  updateProject(projectId, p => ({ ...p, status: 'queued', error: null, progress: prog }));
-  emitProjectEvent(projectId, 'progress', prog);
+  const meta = {
+    idempotencyKey: idempotencyKey || null,
+    priority: Number(priority) || 0,
+    maxAttempts: maxAttempts || 3,
+    timeoutSec: Number(timeoutSec) > 0 ? Math.round(Number(timeoutSec)) : resolveJobTimeoutSec(type, options)
+  };
+  const rec = enqueuePersistentJob(projectId, type, jobOptions, meta);
+  const activeJob = rec.job;
+  const runningDedupe = rec.deduplicated && activeJob && activeJob.status === 'running';
 
-  enqueuePersistentJob(projectId, 'render', options);
+  if (!runningDedupe) {
+    const prog = queuedProgress || {
+      percent: 3,
+      stage: 'queued',
+      message: 'Na fila de renderização...'
+    };
+    updateProject(projectId, p => ({
+      ...p,
+      status: 'queued',
+      error: null,
+      lastJobId: rec.id,
+      progress: prog
+    }));
+    emitProjectEvent(projectId, 'progress', prog);
+  }
+
   setImmediate(processNextJob);
-  return getProjectById(projectId);
+  return {
+    project: getProjectById(projectId),
+    jobId: rec.id,
+    job: activeJob,
+    deduplicated: rec.deduplicated,
+    dedupeReason: rec.reason
+  };
+}
+
+function enqueueRenderJob(projectId, options = {}) {
+  return enqueueTypedJob(projectId, 'render', options, {
+    percent: 3,
+    stage: 'queued',
+    message: 'Na fila de renderização...'
+  });
 }
 
 function enqueueAutoClipJob(projectId, options = {}) {
-  const project = getProjectById(projectId);
-  if (!project) throw new Error('Projeto não encontrado.');
-
-  const prog = { percent: 4, stage: 'queued', message: '✂️ Vídeo na fila do Auto-Clipper (Whisper + Jev)...' };
-  updateProject(projectId, p => ({ ...p, status: 'queued', error: null, progress: prog }));
-  emitProjectEvent(projectId, 'progress', prog);
-
-  enqueuePersistentJob(projectId, 'autoclip', options);
-  setImmediate(processNextJob);
-  return getProjectById(projectId);
+  return enqueueTypedJob(projectId, 'autoclip', options, {
+    percent: 4,
+    stage: 'queued',
+    message: '✂️ Vídeo na fila do Auto-Clipper (Whisper + Jev)...'
+  });
 }
 
 function enqueueTalkingHeadJob(projectId, options = {}) {
-  const project = getProjectById(projectId);
-  if (!project) throw new Error('Projeto não encontrado.');
-
-  const prog = { percent: 4, stage: 'queued', message: '🎙️ Talking Head na fila (Jump Cuts + B-Roll IA + Karaokê)...' };
-  updateProject(projectId, p => ({ ...p, status: 'queued', error: null, progress: prog }));
-  emitProjectEvent(projectId, 'progress', prog);
-
-  enqueuePersistentJob(projectId, 'talking_head', options);
-  setImmediate(processNextJob);
-  return getProjectById(projectId);
+  return enqueueTypedJob(projectId, 'talking_head', options, {
+    percent: 4,
+    stage: 'queued',
+    message: '🎙️ Talking Head na fila (Jump Cuts + B-Roll IA + Karaokê)...'
+  });
 }
 
 function enqueueAbHooksRenderJob(projectId, options = {}) {
-  const project = getProjectById(projectId);
-  if (!project) throw new Error('Projeto não encontrado.');
-
-  const prog = { percent: 3, stage: 'queued', message: '🎯 Fábrica A/B na fila (3 variações de Gancho)...' };
-  updateProject(projectId, p => ({ ...p, status: 'queued', error: null, progress: prog }));
-  emitProjectEvent(projectId, 'progress', prog);
-
-  enqueuePersistentJob(projectId, 'ab_hooks', options);
-  setImmediate(processNextJob);
-  return getProjectById(projectId);
+  return enqueueTypedJob(projectId, 'ab_hooks', options, {
+    percent: 3,
+    stage: 'queued',
+    message: '🎯 Fábrica A/B na fila (3 variações de Gancho)...'
+  });
 }
+
+function getJob(jobId) {
+  return getPersistentJob(jobId, { includeEvents: true });
+}
+
+function getJobWithProject(jobId) {
+  const job = getPersistentJob(jobId, { includeEvents: true });
+  if (!job) return null;
+  const project = getProjectById(job.projectId);
+  return {
+    job,
+    project: project ? {
+      id: project.id,
+      title: project.title,
+      status: project.status,
+      progress: project.progress,
+      lastJobId: project.lastJobId || null,
+      error: project.error,
+      updatedAt: project.updatedAt
+    } : null
+  };
+}
+
+function listJobs(filters = {}) {
+  return listPersistentJobs(filters);
+}
+
+function getActiveJob() {
+  if (activeRuntime) {
+    const job = getPersistentJob(activeRuntime.jobId, { includeEvents: false });
+    if (job) return job;
+  }
+  const running = getRunningPersistentJobs();
+  return running[0] || null;
+}
+
+function cancelJob(jobId) {
+  const job = getPersistentJob(jobId, { includeEvents: false });
+  if (!job) {
+    throw new AppError('JOB_NOT_FOUND', `Job "${jobId}" não encontrado.`, { status: 404 });
+  }
+
+  if (job.status === 'queued') {
+    const ok = cancelQueuedPersistentJob(jobId);
+    if (ok) {
+      const prog = { percent: 0, stage: 'cancelled', message: 'Render cancelado antes do início.' };
+      const project = updateProject(job.projectId, p => {
+        if (!['queued', 'rendering'].includes(p.status)) return p;
+        return { ...p, status: 'cancelled', error: null, progress: prog };
+      });
+      if (project) {
+        emitProjectEvent(job.projectId, 'progress', prog);
+        emitProjectEvent(job.projectId, 'cancelled', { jobId, reason: 'queued', project });
+      }
+      return {
+        cancelled: true,
+        cancelRequested: true,
+        job: getPersistentJob(jobId),
+        project
+      };
+    }
+  }
+
+  if (job.status === 'running') {
+    setPersistentJobCancelRequested(jobId);
+    if (activeRuntime && activeRuntime.jobId === jobId) {
+      if (!activeRuntime.controller.signal.aborted) {
+        activeRuntime.controller.abort(new AppError('JOB_CANCELLED', 'Job cancelado por solicitação.', {
+          status: 409,
+          retryable: true,
+          hint: 'Use retry_job para reexecutar este job.'
+        }));
+      }
+      killContextChildren(activeRuntime.context);
+    }
+    return {
+      cancelled: true,
+      cancelRequested: true,
+      job: getPersistentJob(jobId),
+      project: getProjectById(job.projectId)
+    };
+  }
+
+  return {
+    cancelled: false,
+    cancelRequested: false,
+    reason: `Job já está em estado final "${job.status}" e não pode ser cancelado.`,
+    job: getPersistentJob(jobId),
+    project: getProjectById(job.projectId)
+  };
+}
+
+function retryJob(jobId, overrides = {}) {
+  const original = getPersistentJob(jobId, { includeEvents: false });
+  if (!original) {
+    throw new AppError('JOB_NOT_FOUND', `Job "${jobId}" não encontrado.`, { status: 404 });
+  }
+  if (!['error', 'cancelled'].includes(original.status)) {
+    throw new AppError('JOB_NOT_RETRYABLE', `Job "${jobId}" está com status "${original.status}" e não pode ser reexecutado.`, {
+      status: 409,
+      details: { status: original.status, jobId }
+    });
+  }
+  const project = getProjectById(original.projectId);
+  if (!project) {
+    throw new AppError('PROJECT_NOT_FOUND', `Projeto "${original.projectId}" não encontrado.`, { status: 404 });
+  }
+  const active = getActiveJobForProject(original.projectId);
+  if (active) {
+    throw new AppError('JOB_ALREADY_ACTIVE', `Projeto já possui um job ativo (${active.id}). Aguarde ou cancele antes de reexecutar.`, {
+      status: 409,
+      details: { activeJobId: active.id }
+    });
+  }
+
+  const rec = retryPersistentJob(jobId, {
+    idempotencyKey: overrides.idempotencyKey || null,
+    priority: overrides.priority,
+    timeoutSec: overrides.timeoutSec
+  });
+  if (!rec) {
+    throw new AppError('JOB_NOT_FOUND', `Job "${jobId}" não encontrado.`, { status: 404 });
+  }
+
+  const prog = {
+    percent: 3,
+    stage: 'queued',
+    message: `Job reenfileirado (retry de ${jobId})...`
+  };
+  if (!rec.deduplicated) {
+    updateProject(project.id, p => ({
+      ...p,
+      status: 'queued',
+      error: null,
+      lastJobId: rec.id,
+      progress: prog
+    }));
+    emitProjectEvent(project.id, 'progress', prog);
+    setImmediate(processNextJob);
+  }
+
+  return {
+    project: getProjectById(project.id),
+    jobId: rec.id,
+    job: rec.job,
+    retriedFrom: jobId,
+    deduplicated: rec.deduplicated
+  };
+}
+
+function summarizeOutputs(outputs = []) {
+  return (outputs || []).map(o => ({
+    format: o.format,
+    quality: o.quality || (o.isDraft ? 'draft' : 'final'),
+    isDraft: Boolean(o.isDraft),
+    fileName: o.fileName || null,
+    durationSec: o.durationSec ?? null,
+    sizeBytes: o.sizeBytes ?? null,
+    renderEngine: o.renderEngine || null
+  }));
+}
+
+function runWatchdogOnce() {
+  try {
+    const running = getRunningPersistentJobs();
+    const now = Date.now();
+    for (const job of running) {
+      const timeoutSec = Number(job.timeoutSec || 0) > 0
+        ? Number(job.timeoutSec)
+        : resolveJobTimeoutSec(job.type, job.options || {});
+      const startedMs = Date.parse(job.startedAt || job.updatedAt || job.createdAt || '');
+      if (!Number.isFinite(startedMs)) continue;
+      if (now - startedMs <= timeoutSec * 1000) continue;
+
+      const message = `Job excedeu o tempo limite de ${timeoutSec}s (watchdog).`;
+      if (activeRuntime && activeRuntime.jobId === job.id) {
+        if (!activeRuntime.controller.signal.aborted) {
+          activeRuntime.controller.abort(new AppError('JOB_TIMEOUT', message, {
+            status: 504,
+            retryable: true,
+            hint: 'Aumente timeoutSec nas opções do job ou reduza a complexidade do render.'
+          }));
+        }
+        killContextChildren(activeRuntime.context);
+      } else {
+        failPersistentJob(job.id, message, {
+          code: 'JOB_TIMEOUT',
+          retryable: true,
+          hint: 'Use retry_job para reexecutar com timeout maior.'
+        });
+        const prog = { percent: 0, stage: 'error', message };
+        const failed = updateProject(job.projectId, p => ({
+          ...p,
+          status: 'error',
+          error: message,
+          progress: prog
+        }));
+        if (failed) {
+          emitProjectEvent(job.projectId, 'render_failed', { jobId: job.id, error: message, code: 'JOB_TIMEOUT', project: failed });
+          emitProjectEvent(job.projectId, 'error', { error: message, project: failed });
+        }
+      }
+    }
+    return { checked: running.length };
+  } catch (err) {
+    console.warn('[JobQueue] Watchdog falhou:', err.message);
+    return { checked: 0, error: err.message };
+  }
+}
+
+const watchdogTimer = setInterval(() => {
+  if (process.env.VIDEO360_DISABLE_WATCHDOG === '1') return;
+  runWatchdogOnce();
+}, 15000);
+if (watchdogTimer.unref) watchdogTimer.unref();
 
 async function processNextJob() {
   if (isWorkerRunning) return;
@@ -196,391 +544,565 @@ async function processNextJob() {
   if (!job) return;
 
   isWorkerRunning = true;
+  const controller = new AbortController();
+  const jobContext = createJobContext({ jobId: job.id, signal: controller.signal });
+  activeRuntime = {
+    jobId: job.id,
+    controller,
+    context: jobContext,
+    startedAt: Date.now(),
+    type: job.type
+  };
+
   const { id: jobId, type = 'render', projectId, options = {} } = job;
+  let lastProgressAt = 0;
+  let lastProgressStage = '';
+  const storeProgress = (prog) => {
+    emitAndStoreProgress(projectId, prog);
+    const now = Date.now();
+    if (prog?.stage !== lastProgressStage || now - lastProgressAt >= 700) {
+      lastProgressAt = now;
+      lastProgressStage = prog?.stage || '';
+      try { updatePersistentJobProgress(jobId, prog); } catch {}
+    }
+  };
 
   try {
-    const project = getProjectById(projectId);
-    if (!project) {
-      completePersistentJob(jobId);
-      return;
-    }
+    await runWithJobContext(jobContext, async () => {
+      throwIfCancelled();
+      const project = getProjectById(projectId);
+      if (!project) {
+        completePersistentJob(jobId, { skipped: true, reason: 'project_not_found' });
+        return;
+      }
 
-    const projDir = path.join(OUTPUT_DIR, projectId);
-    fs.mkdirSync(projDir, { recursive: true });
+      const projDir = path.join(OUTPUT_DIR, projectId);
+      fs.mkdirSync(projDir, { recursive: true });
 
-    if (type === 'autoclip') {
-      updateProject(projectId, p => ({
-        ...p,
-        status: 'rendering',
-        progress: { percent: 6, stage: 'starting', message: '✂️ Iniciando motor de Auto-Clipping (OpusClip)...' }
-      }));
+      if (type === 'autoclip') {
+        updateProject(projectId, p => ({
+          ...p,
+          status: 'rendering',
+          progress: { percent: 6, stage: 'starting', message: '✂️ Iniciando motor de Auto-Clipping (OpusClip)...' }
+        }));
 
-      const result = await runAutoClipPipeline({
-        projectId,
-        sourceVideoPath: options.sourceVideoPath,
-        outputDir: projDir,
-        maxClips: options.maxClips || 3,
-        targetDurationSec: options.targetDurationSec || 35,
-        formatId: options.formatId || '9:16',
-        captionStyle: options.captionStyle || 'hormozi-bold',
-        removeSilences: options.removeSilences !== false,
-        brandName: options.brandName || project.blueprint?.brand?.name,
-        brandHandle: options.brandHandle || project.blueprint?.brand?.handle,
-        brandColors: options.brandColors || project.blueprint?.brand?.colors,
-        onProgress: (prog) => emitAndStoreProgress(projectId, prog)
-      });
-
-      const finished = updateProject(projectId, p => ({
-        ...p,
-        status: 'completed',
-        outputs: result.outputs,
-        autoClipMeta: {
-          transcriptProvider: result.transcriptProvider,
-          clipsCount: result.clipsCount,
-          clips: result.clipsMeta
-        },
-        progress: { percent: 100, stage: 'completed', message: `✂️ ${result.clipsCount} corte(s) viral(is) gerado(s)!` },
-        error: null
-      }));
-
-      completePersistentJob(jobId);
-      emitProjectEvent(projectId, 'done', { project: finished, quality: 'autoclip' });
-      return;
-    }
-
-    if (type === 'talking_head') {
-      updateProject(projectId, p => ({
-        ...p,
-        status: 'rendering',
-        progress: { percent: 6, stage: 'starting', message: '🎙️ Iniciando pós-produção Talking Head + B-Roll IA...' }
-      }));
-
-      const result = await runTalkingHeadPipeline({
-        projectId,
-        sourceVideoPath: options.sourceVideoPath,
-        outputDir: projDir,
-        title: options.title || project.title,
-        formatId: options.formatId || '9:16',
-        captionStyle: options.captionStyle || 'hormozi-bold',
-        captionMode: options.captionMode || 'karaoke',
-        colorGrade: options.colorGrade || 'clean-corporate',
-        musicMood: options.musicMood || 'corporate-modern',
-        removeSilences: options.removeSilences !== false,
-        injectBroll: options.injectBroll !== false,
-        brandName: options.brandName || project.blueprint?.brand?.name,
-        brandHandle: options.brandHandle || project.blueprint?.brand?.handle,
-        brandColors: options.brandColors || project.blueprint?.brand?.colors,
-        onProgress: (prog) => emitAndStoreProgress(projectId, prog)
-      });
-
-      let ctrThumbnails = null;
-      try {
-        const tmpProj = { ...project, outputs: result.outputs };
-        ctrThumbnails = await generateCtrThumbnailsForProject(tmpProj, projDir);
-      } catch {}
-
-      const finished = updateProject(projectId, p => ({
-        ...p,
-        status: 'completed',
-        outputs: result.outputs,
-        ctrThumbnails: ctrThumbnails || p.ctrThumbnails,
-        totalDurationSec: result.totalDurationSec,
-        talkingHeadMeta: {
-          savedSeconds: result.savedSeconds,
-          cutawaysCount: result.cutawaysCount,
-          transcriptProvider: result.transcriptProvider
-        },
-        progress: {
-          percent: 100,
-          stage: 'completed',
-          message: `🎙️ Talking Head pronto! (${result.cutawaysCount} cutaway(s) B-Roll${result.savedSeconds > 0 ? ` · ${result.savedSeconds}s de silêncio removidos` : ''})`
-        },
-        error: null
-      }));
-
-      completePersistentJob(jobId);
-      emitProjectEvent(projectId, 'done', { project: finished, quality: 'talking_head' });
-      await notifyCompletionWebhook(finished);
-      return;
-    }
-
-    if (type === 'ab_hooks') {
-      const hooks = Array.isArray(project.abHooks) ? project.abHooks.slice(0, 3) : [];
-      if (hooks.length === 0) throw new Error('Gere os 3 ganchos A/B antes de renderizar o lote.');
-
-      const quality = options.quality === 'final' ? 'final' : 'hd720';
-      const primaryFmt = (project.blueprint?.formats || ['9:16'])[0] || '9:16';
-      const fmtSlug = primaryFmt.replace(':', 'x');
-      const sourceImagePath = options.sourceImagePath || await downloadSourceImageIfNeeded(project.sourceImageUrl, projDir);
-      const abOutputs = [];
-
-      updateProject(projectId, p => ({
-        ...p,
-        status: 'rendering',
-        progress: { percent: 5, stage: 'ab_hooks', message: `🎯 Fábrica A/B: preparando 3 variações (${primaryFmt} · ${quality === 'final' ? '1080p' : '720p'})...` }
-      }));
-
-      for (let hIdx = 0; hIdx < hooks.length; hIdx++) {
-        const hk = hooks[hIdx];
-        const variantBp = cloneJson(project.blueprint);
-        variantBp.formats = [primaryFmt];
-        if (variantBp.scenes?.[0]) {
-          variantBp.scenes[0] = {
-            ...variantBp.scenes[0],
-            badge: hk.badge || `GANCHO ${hk.id}`,
-            headline: hk.headline,
-            narration: hk.narration,
-            visualQuery: hk.visualQuery || variantBp.scenes[0].visualQuery,
-            cameraMotion: hk.cameraMotion || 'zoom-in'
-          };
-        }
-
-        const subDir = path.join(projDir, `ab_tmp_${hk.id}`);
-        fs.mkdirSync(subDir, { recursive: true });
-
-        const resV = await renderVideoProject({
+        const result = await runAutoClipPipeline({
           projectId,
-          blueprint: variantBp,
-          outputDir: subDir,
-          sourceImagePath,
-          useAiVisuals: true,
-          quality,
-          onProgress: (prog) => {
-            const overall = Math.min(98, Math.round(((hIdx + (prog.percent || 0) / 100) / hooks.length) * 95));
-            emitAndStoreProgress(projectId, {
-              percent: overall,
-              stage: 'ab_hooks',
-              message: `🎯 Gancho ${hk.id} (${hIdx + 1}/${hooks.length} · ${hk.angle}): ${prog.message}`
+          sourceVideoPath: options.sourceVideoPath,
+          outputDir: projDir,
+          maxClips: options.maxClips || 3,
+          targetDurationSec: options.targetDurationSec || 35,
+          formatId: options.formatId || '9:16',
+          captionStyle: options.captionStyle || 'hormozi-bold',
+          removeSilences: options.removeSilences !== false,
+          brandName: options.brandName || project.blueprint?.brand?.name,
+          brandHandle: options.brandHandle || project.blueprint?.brand?.handle,
+          brandColors: options.brandColors || project.blueprint?.brand?.colors,
+          onProgress: (prog) => storeProgress(prog)
+        });
+        throwIfCancelled();
+
+        const finished = updateProject(projectId, p => ({
+          ...p,
+          status: 'completed',
+          outputs: result.outputs,
+          lastJobId: jobId,
+          autoClipMeta: {
+            transcriptProvider: result.transcriptProvider,
+            clipsCount: result.clipsCount,
+            clips: result.clipsMeta
+          },
+          progress: { percent: 100, stage: 'completed', message: `✂️ ${result.clipsCount} corte(s) viral(is) gerado(s)!` },
+          error: null
+        }));
+
+        let autoclipFinal = finished;
+        try {
+          const { ensureProjectArtifacts } = require('./artifacts');
+          ensureProjectArtifacts(finished, { write: true });
+          autoclipFinal = getProjectById(projectId) || finished;
+        } catch (artErr) {
+          console.warn(`⚠️ [Artefatos] Falha ao gerar manifest/legendas do autoclip (${artErr.message}).`);
+        }
+        completePersistentJob(jobId, {
+          type,
+          status: 'completed',
+          outputs: summarizeOutputs(result.outputs),
+          manifestUrl: `/api/projects/${projectId}/manifest`,
+          artifactsUrl: `/api/projects/${projectId}/artifacts`
+        });
+        emitProjectEvent(projectId, 'done', { project: autoclipFinal, quality: 'autoclip', jobId });
+        return;
+      }
+
+      if (type === 'talking_head') {
+        updateProject(projectId, p => ({
+          ...p,
+          status: 'rendering',
+          progress: { percent: 6, stage: 'starting', message: '🎙️ Iniciando pós-produção Talking Head + B-Roll IA...' }
+        }));
+
+        const result = await runTalkingHeadPipeline({
+          projectId,
+          sourceVideoPath: options.sourceVideoPath,
+          outputDir: projDir,
+          title: options.title || project.title,
+          formatId: options.formatId || '9:16',
+          captionStyle: options.captionStyle || 'hormozi-bold',
+          captionMode: options.captionMode || 'karaoke',
+          colorGrade: options.colorGrade || 'clean-corporate',
+          musicMood: options.musicMood || 'corporate-modern',
+          removeSilences: options.removeSilences !== false,
+          injectBroll: options.injectBroll !== false,
+          brandName: options.brandName || project.blueprint?.brand?.name,
+          brandHandle: options.brandHandle || project.blueprint?.brand?.handle,
+          brandColors: options.brandColors || project.blueprint?.brand?.colors,
+          onProgress: (prog) => storeProgress(prog)
+        });
+        throwIfCancelled();
+
+        let ctrThumbnails = null;
+        try {
+          const tmpProj = { ...project, outputs: result.outputs };
+          ctrThumbnails = await generateCtrThumbnailsForProject(tmpProj, projDir);
+        } catch {}
+        throwIfCancelled();
+
+        const finished = updateProject(projectId, p => ({
+          ...p,
+          status: 'completed',
+          outputs: result.outputs,
+          lastJobId: jobId,
+          ctrThumbnails: ctrThumbnails || p.ctrThumbnails,
+          totalDurationSec: result.totalDurationSec,
+          talkingHeadMeta: {
+            savedSeconds: result.savedSeconds,
+            cutawaysCount: result.cutawaysCount,
+            transcriptProvider: result.transcriptProvider
+          },
+          progress: {
+            percent: 100,
+            stage: 'completed',
+            message: `🎙️ Talking Head pronto! (${result.cutawaysCount} cutaway(s) B-Roll${result.savedSeconds > 0 ? ` · ${result.savedSeconds}s de silêncio removidos` : ''})`
+          },
+          error: null
+        }));
+
+        let thFinal = finished;
+        try {
+          const { ensureProjectArtifacts } = require('./artifacts');
+          ensureProjectArtifacts(finished, { write: true });
+          thFinal = getProjectById(projectId) || finished;
+        } catch (artErr) {
+          console.warn(`⚠️ [Artefatos] Falha ao gerar manifest/legendas do talking head (${artErr.message}).`);
+        }
+        completePersistentJob(jobId, {
+          type,
+          status: 'completed',
+          outputs: summarizeOutputs(result.outputs),
+          manifestUrl: `/api/projects/${projectId}/manifest`,
+          artifactsUrl: `/api/projects/${projectId}/artifacts`
+        });
+        emitProjectEvent(projectId, 'done', { project: thFinal, quality: 'talking_head', jobId });
+        await notifyCompletionWebhook(thFinal, { jobId, quality: 'talking_head' });
+        return;
+      }
+
+      if (type === 'ab_hooks') {
+        const hooks = Array.isArray(project.abHooks) ? project.abHooks.slice(0, 3) : [];
+        if (hooks.length === 0) throw new AppError('PROJECT_NOT_READY', 'Gere os 3 ganchos A/B antes de renderizar o lote.', { status: 400 });
+
+        const quality = options.quality === 'final' ? 'final' : 'hd720';
+        const primaryFmt = (project.blueprint?.formats || ['9:16'])[0] || '9:16';
+        const fmtSlug = primaryFmt.replace(':', 'x');
+        const sourceImagePath = options.sourceImagePath || await downloadSourceImageIfNeeded(project.sourceImageUrl, projDir);
+        throwIfCancelled();
+        const abOutputs = [];
+
+        updateProject(projectId, p => ({
+          ...p,
+          status: 'rendering',
+          progress: { percent: 5, stage: 'ab_hooks', message: `🎯 Fábrica A/B: preparando 3 variações (${primaryFmt} · ${quality === 'final' ? '1080p' : '720p'})...` }
+        }));
+
+        for (let hIdx = 0; hIdx < hooks.length; hIdx++) {
+          throwIfCancelled();
+          const hk = hooks[hIdx];
+          const variantBp = cloneJson(project.blueprint);
+          variantBp.formats = [primaryFmt];
+          if (variantBp.scenes?.[0]) {
+            variantBp.scenes[0] = {
+              ...variantBp.scenes[0],
+              badge: hk.badge || `GANCHO ${hk.id}`,
+              headline: hk.headline,
+              narration: hk.narration,
+              visualQuery: hk.visualQuery || variantBp.scenes[0].visualQuery,
+              cameraMotion: hk.cameraMotion || 'zoom-in'
+            };
+          }
+
+          const subDir = path.join(projDir, `ab_tmp_${hk.id}`);
+          fs.mkdirSync(subDir, { recursive: true });
+
+          const resV = await renderVideoProject({
+            projectId,
+            blueprint: variantBp,
+            outputDir: subDir,
+            sourceImagePath,
+            useAiVisuals: true,
+            quality,
+            onProgress: (prog) => {
+              const overall = Math.min(98, Math.round(((hIdx + (prog.percent || 0) / 100) / hooks.length) * 95));
+              storeProgress({
+                percent: overall,
+                stage: 'ab_hooks',
+                message: `🎯 Gancho ${hk.id} (${hIdx + 1}/${hooks.length} · ${hk.angle}): ${prog.message}`
+              });
+            }
+          });
+          throwIfCancelled();
+
+          const vOut = resV.outputs?.[0];
+          if (vOut) {
+            const finalName = `ab_hook_${hk.id}_${fmtSlug}.mp4`;
+            const finalDest = path.join(projDir, finalName);
+            fs.renameSync(path.join(subDir, vOut.fileName), finalDest);
+
+            let finalThumbName = null;
+            if (vOut.thumbName && fs.existsSync(path.join(subDir, vOut.thumbName))) {
+              finalThumbName = `thumb_ab_${hk.id}_${fmtSlug}.jpg`;
+              fs.renameSync(path.join(subDir, vOut.thumbName), path.join(projDir, finalThumbName));
+            }
+
+            abOutputs.push({
+              ...vOut,
+              format: `Hook ${hk.id} (${primaryFmt})`,
+              abVariant: hk.id,
+              abAngle: hk.angle,
+              name: `🎯 Gancho ${hk.id} — ${hk.angle}`,
+              fileName: finalName,
+              url: `/api/projects/${projectId}/files/${finalName}`,
+              thumbName: finalThumbName,
+              thumbUrl: finalThumbName ? `/api/projects/${projectId}/files/${finalThumbName}` : null
             });
           }
-        });
-
-        const vOut = resV.outputs?.[0];
-        if (vOut) {
-          const finalName = `ab_hook_${hk.id}_${fmtSlug}.mp4`;
-          const finalDest = path.join(projDir, finalName);
-          fs.renameSync(path.join(subDir, vOut.fileName), finalDest);
-
-          let finalThumbName = null;
-          if (vOut.thumbName && fs.existsSync(path.join(subDir, vOut.thumbName))) {
-            finalThumbName = `thumb_ab_${hk.id}_${fmtSlug}.jpg`;
-            fs.renameSync(path.join(subDir, vOut.thumbName), path.join(projDir, finalThumbName));
-          }
-
-          abOutputs.push({
-            ...vOut,
-            format: `Hook ${hk.id} (${primaryFmt})`,
-            abVariant: hk.id,
-            abAngle: hk.angle,
-            name: `🎯 Gancho ${hk.id} — ${hk.angle}`,
-            fileName: finalName,
-            url: `/api/projects/${projectId}/files/${finalName}`,
-            thumbName: finalThumbName,
-            thumbUrl: finalThumbName ? `/api/projects/${projectId}/files/${finalThumbName}` : null
-          });
+          try { fs.rmSync(subDir, { recursive: true, force: true }); } catch {}
         }
-        try { fs.rmSync(subDir, { recursive: true, force: true }); } catch {}
+
+        const finished = updateProject(projectId, p => ({
+          ...p,
+          status: 'completed',
+          lastJobId: jobId,
+          outputs: [...abOutputs, ...(p.outputs || []).filter(o => !o.abVariant && !o.isDraft)],
+          progress: { percent: 100, stage: 'completed', message: `🎯 ${abOutputs.length} vídeos A/B (Ganchos A, B e C) renderizados!` },
+          error: null
+        }));
+
+        let abFinal = finished;
+        try {
+          const { ensureProjectArtifacts } = require('./artifacts');
+          ensureProjectArtifacts(finished, { write: true });
+          abFinal = getProjectById(projectId) || finished;
+        } catch (artErr) {
+          console.warn(`⚠️ [Artefatos] Falha ao gerar manifest/legendas do lote A/B (${artErr.message}).`);
+        }
+        completePersistentJob(jobId, {
+          type,
+          status: 'completed',
+          outputs: summarizeOutputs(abOutputs),
+          manifestUrl: `/api/projects/${projectId}/manifest`,
+          artifactsUrl: `/api/projects/${projectId}/artifacts`
+        });
+        emitProjectEvent(projectId, 'done', { project: abFinal, quality: 'ab_hooks', jobId });
+        return;
       }
 
-      const finished = updateProject(projectId, p => ({
+      // Job padrão: 'render'
+      updateProject(projectId, p => ({
         ...p,
-        status: 'completed',
-        outputs: [...abOutputs, ...(p.outputs || []).filter(o => !o.abVariant && !o.isDraft)],
-        progress: { percent: 100, stage: 'completed', message: `🎯 ${abOutputs.length} vídeos A/B (Ganchos A, B e C) renderizados!` },
-        error: null
+        status: 'rendering',
+        progress: { percent: 5, stage: 'starting', message: 'Iniciando motor de renderização...' }
       }));
 
-      completePersistentJob(jobId);
-      emitProjectEvent(projectId, 'done', { project: finished, quality: 'ab_hooks' });
-      return;
-    }
+      const sourceImagePath = options.sourceImagePath || await downloadSourceImageIfNeeded(project.sourceImageUrl, projDir);
+      throwIfCancelled();
+      const quality = ['draft', 'hd720', 'final'].includes(options.quality) ? options.quality : 'final';
+      const wantAutoHeal = quality !== 'draft' && Boolean(options.autoHeal);
+      const wantPostQa = quality !== 'draft' && (wantAutoHeal || Boolean(options.runPostQa));
+      const minQaScore = Math.max(5, Math.min(9.5, Number(options.minQaScore) || 8.0));
 
-    // Job padrão: 'render'
-    updateProject(projectId, p => ({
-      ...p,
-      status: 'rendering',
-      progress: { percent: 5, stage: 'starting', message: 'Iniciando motor de renderização...' }
-    }));
+      let activeBlueprint = project.blueprint;
+      let result = await renderVideoProject({
+        projectId,
+        blueprint: activeBlueprint,
+        outputDir: projDir,
+        sourceImagePath,
+        useAiVisuals: options.useAiVisuals !== false,
+        quality,
+        onProgress: (prog) => {
+          const scaledPct = wantPostQa ? Math.min(86, Math.round((prog.percent || 0) * 0.86)) : prog.percent;
+          storeProgress({ ...prog, percent: scaledPct });
+        }
+      });
+      throwIfCancelled();
 
-    const sourceImagePath = options.sourceImagePath || await downloadSourceImageIfNeeded(project.sourceImageUrl, projDir);
-    const quality = ['draft', 'hd720', 'final'].includes(options.quality) ? options.quality : 'final';
-    const wantAutoHeal = quality !== 'draft' && Boolean(options.autoHeal);
-    const wantPostQa = quality !== 'draft' && (wantAutoHeal || Boolean(options.runPostQa));
-    const minQaScore = Math.max(5, Math.min(9.5, Number(options.minQaScore) || 8.0));
+      let visualQaResult = null;
+      if (wantPostQa && Array.isArray(result.outputs) && result.outputs.length > 0) {
+        const primaryOut = result.outputs.find(o => o.format === '9:16') || result.outputs[0];
+        const primaryMp4Path = path.join(projDir, primaryOut.fileName);
 
-    let activeBlueprint = project.blueprint;
-    let result = await renderVideoProject({
-      projectId,
-      blueprint: activeBlueprint,
-      outputDir: projDir,
-      sourceImagePath,
-      useAiVisuals: options.useAiVisuals !== false,
-      quality,
-      onProgress: (prog) => {
-        const scaledPct = wantPostQa ? Math.min(86, Math.round((prog.percent || 0) * 0.86)) : prog.percent;
-        emitAndStoreProgress(projectId, { ...prog, percent: scaledPct });
-      }
-    });
+        if (fs.existsSync(primaryMp4Path)) {
+          storeProgress({
+            percent: 89,
+            stage: 'visual_qa',
+            message: wantAutoHeal
+              ? `🤖 Piloto Automático: auditando qualidade visual (meta ★ ${minQaScore}/10)...`
+              : '👁️ Atualizando Auto-QA Visual pós-correção...'
+          });
 
-    let visualQaResult = null;
-    if (wantPostQa && Array.isArray(result.outputs) && result.outputs.length > 0) {
-      const primaryOut = result.outputs.find(o => o.format === '9:16') || result.outputs[0];
-      const primaryMp4Path = path.join(projDir, primaryOut.fileName);
+          const sbName = `storyboard_qa_${Date.now()}.jpg`;
+          const sbPath = path.join(projDir, sbName);
+          const qa = await runVisualQaAudit({
+            videoPath: primaryMp4Path,
+            storyboardOutPath: sbPath,
+            projectTitle: project.title
+          });
+          throwIfCancelled();
 
-      if (fs.existsSync(primaryMp4Path)) {
-        emitAndStoreProgress(projectId, {
-          percent: 89,
-          stage: 'visual_qa',
-          message: wantAutoHeal
-            ? `🤖 Piloto Automático: auditando qualidade visual (meta ★ ${minQaScore}/10)...`
-            : '👁️ Atualizando Auto-QA Visual pós-correção...'
-        });
-
-        const sbName = `storyboard_qa_${Date.now()}.jpg`;
-        const sbPath = path.join(projDir, sbName);
-        const qa = await runVisualQaAudit({
-          videoPath: primaryMp4Path,
-          storyboardOutPath: sbPath,
-          projectTitle: project.title
-        });
-
-        visualQaResult = {
-          ...qa,
-          fileName: primaryOut.fileName,
-          storyboardUrl: `/api/projects/${projectId}/files/${sbName}`,
-          autoHeal: options.initialQaScore
-            ? { status: 'healed', initialScore: options.initialQaScore, finalScore: qa.overallScore }
-            : { status: 'approved_first_pass', initialScore: qa.overallScore, finalScore: qa.overallScore }
-        };
-
-        const isRealVision = !String(qa.engine || '').startsWith('storyboard-');
-        const needsHeal = wantAutoHeal && isRealVision && (qa.overallScore < minQaScore || qa.approved === false);
-
-        if (needsHeal) {
-          const initialScore = qa.overallScore;
-          const issuesText = (qa.issues || []).filter(Boolean).join('; ');
-          const fixInstruction = [
-            qa.recommendedFixPrompt || '',
-            issuesText ? `Corrija os seguintes pontos do QA Visual: ${issuesText}` : ''
-          ].filter(Boolean).join('. ') || 'Melhore contraste, encurte manchetes longas para evitar corte nas bordas e melhore a aderência visual das cenas.';
-
-          const healProg = {
-            percent: 91,
-            stage: 'auto_healing',
-            message: `🤖 Auto-QA deu ★ ${initialScore}/10 — Agente Diretor corrigindo Blueprint e re-renderizando...`
+          visualQaResult = {
+            ...qa,
+            fileName: primaryOut.fileName,
+            storyboardUrl: `/api/projects/${projectId}/files/${sbName}`,
+            autoHeal: options.initialQaScore
+              ? { status: 'healed', initialScore: options.initialQaScore, finalScore: qa.overallScore }
+              : { status: 'approved_first_pass', initialScore: qa.overallScore, finalScore: qa.overallScore }
           };
-          updateProject(projectId, p => ({ ...p, visualQa: visualQaResult, progress: healProg }));
-          emitProjectEvent(projectId, 'progress', healProg);
 
-          try {
-            const rev = await reviseVideoBlueprint(activeBlueprint, fixInstruction);
-            if (rev?.blueprint) {
-              activeBlueprint = rev.blueprint;
-              const nowIso = new Date().toISOString();
-              updateProject(projectId, p => {
-                const hist = appendBlueprintHistory(p, activeBlueprint, `🤖 Auto-Correção QA (★${initialScore})`);
-                return {
-                  ...p,
-                  title: activeBlueprint.projectTitle || p.title,
-                  blueprint: activeBlueprint,
-                  ...hist,
-                  chatHistory: [
-                    ...(p.chatHistory || []),
-                    { role: 'director', text: `🤖 [Piloto Automático · Auto-QA ★${initialScore}/10] Detectei pontos de melhoria e apliquei correção automática: ${rev.reply}`, at: nowIso }
-                  ]
-                };
-              });
+          const isRealVision = !String(qa.engine || '').startsWith('storyboard-');
+          const needsHeal = wantAutoHeal && isRealVision && (qa.overallScore < minQaScore || qa.approved === false);
 
-              result = await renderVideoProject({
-                projectId,
-                blueprint: activeBlueprint,
-                outputDir: projDir,
-                sourceImagePath,
-                useAiVisuals: options.useAiVisuals !== false,
-                quality,
-                onProgress: (prog) => {
-                  const pct2 = Math.min(95, 50 + Math.round((prog.percent || 0) * 0.45));
-                  emitAndStoreProgress(projectId, { ...prog, percent: pct2, message: `🤖 [Auto-Correção] ${prog.message}` });
-                }
-              });
+          if (needsHeal) {
+            const initialScore = qa.overallScore;
+            const issuesText = (qa.issues || []).filter(Boolean).join('; ');
+            const fixInstruction = [
+              qa.recommendedFixPrompt || '',
+              issuesText ? `Corrija os seguintes pontos do QA Visual: ${issuesText}` : ''
+            ].filter(Boolean).join('. ') || 'Melhore contraste, encurte manchetes longas para evitar corte nas bordas e melhore a aderência visual das cenas.';
 
-              const healedOut = result.outputs.find(o => o.format === '9:16') || result.outputs[0];
-              const healedMp4 = healedOut ? path.join(projDir, healedOut.fileName) : null;
-              if (healedMp4 && fs.existsSync(healedMp4)) {
-                const sb2Name = `storyboard_qa_healed_${Date.now()}.jpg`;
-                const sb2Path = path.join(projDir, sb2Name);
-                const qa2 = await runVisualQaAudit({
-                  videoPath: healedMp4,
-                  storyboardOutPath: sb2Path,
-                  projectTitle: activeBlueprint.projectTitle || project.title
+            const healProg = {
+              percent: 91,
+              stage: 'auto_healing',
+              message: `🤖 Auto-QA deu ★ ${initialScore}/10 — Agente Diretor corrigindo Blueprint e re-renderizando...`
+            };
+            updateProject(projectId, p => ({ ...p, visualQa: visualQaResult, progress: healProg }));
+            emitProjectEvent(projectId, 'progress', healProg);
+
+            try {
+              const rev = await reviseVideoBlueprint(activeBlueprint, fixInstruction);
+              throwIfCancelled();
+              if (rev?.blueprint) {
+                activeBlueprint = rev.blueprint;
+                const nowIso = new Date().toISOString();
+                updateProject(projectId, p => {
+                  const hist = appendBlueprintHistory(p, activeBlueprint, `🤖 Auto-Correção QA (★${initialScore})`);
+                  return {
+                    ...p,
+                    title: activeBlueprint.projectTitle || p.title,
+                    blueprint: activeBlueprint,
+                    ...hist,
+                    chatHistory: [
+                      ...(p.chatHistory || []),
+                      { role: 'director', text: `🤖 [Piloto Automático · Auto-QA ★${initialScore}/10] Detectei pontos de melhoria e apliquei correção automática: ${rev.reply}`, at: nowIso }
+                    ]
+                  };
                 });
-                visualQaResult = {
-                  ...qa2,
-                  fileName: healedOut.fileName,
-                  storyboardUrl: `/api/projects/${projectId}/files/${sb2Name}`,
-                  autoHeal: {
-                    status: 'healed',
-                    initialScore,
-                    finalScore: qa2.overallScore,
-                    fixApplied: rev.reply
+
+                result = await renderVideoProject({
+                  projectId,
+                  blueprint: activeBlueprint,
+                  outputDir: projDir,
+                  sourceImagePath,
+                  useAiVisuals: options.useAiVisuals !== false,
+                  quality,
+                  onProgress: (prog) => {
+                    const pct2 = Math.min(95, 50 + Math.round((prog.percent || 0) * 0.45));
+                    storeProgress({ ...prog, percent: pct2, message: `🤖 [Auto-Correção] ${prog.message}` });
                   }
-                };
+                });
+                throwIfCancelled();
+
+                const healedOut = result.outputs.find(o => o.format === '9:16') || result.outputs[0];
+                const healedMp4 = healedOut ? path.join(projDir, healedOut.fileName) : null;
+                if (healedMp4 && fs.existsSync(healedMp4)) {
+                  const sb2Name = `storyboard_qa_healed_${Date.now()}.jpg`;
+                  const sb2Path = path.join(projDir, sb2Name);
+                  const qa2 = await runVisualQaAudit({
+                    videoPath: healedMp4,
+                    storyboardOutPath: sb2Path,
+                    projectTitle: activeBlueprint.projectTitle || project.title
+                  });
+                  throwIfCancelled();
+                  visualQaResult = {
+                    ...qa2,
+                    fileName: healedOut.fileName,
+                    storyboardUrl: `/api/projects/${projectId}/files/${sb2Name}`,
+                    autoHeal: {
+                      status: 'healed',
+                      initialScore,
+                      finalScore: qa2.overallScore,
+                      fixApplied: rev.reply
+                    }
+                  };
+                }
               }
+            } catch (healErr) {
+              if (healErr?.code === 'JOB_CANCELLED' || healErr?.code === 'JOB_TIMEOUT') throw healErr;
+              console.warn(`⚠️ [Self-Healing QA] Falha na auto-correção (${healErr.message}), mantendo 1º render.`);
+              visualQaResult.autoHeal = { status: 'heal_skipped', initialScore, finalScore: initialScore, error: healErr.message };
             }
-          } catch (healErr) {
-            console.warn(`⚠️ [Self-Healing QA] Falha na auto-correção (${healErr.message}), mantendo 1º render.`);
-            visualQaResult.autoHeal = { status: 'heal_skipped', initialScore, finalScore: initialScore, error: healErr.message };
           }
         }
       }
-    }
 
-    const finished = updateProject(projectId, p => {
-      let nextOutputs;
-      if (quality === 'draft') {
-        const finals = (p.outputs || []).filter(o => !o.isDraft);
-        nextOutputs = [...result.outputs, ...finals];
-      } else {
-        nextOutputs = result.outputs;
+      throwIfCancelled();
+      const finished = updateProject(projectId, p => {
+        let nextOutputs;
+        if (quality === 'draft') {
+          const finals = (p.outputs || []).filter(o => !o.isDraft);
+          nextOutputs = [...result.outputs, ...finals];
+        } else {
+          nextOutputs = result.outputs;
+        }
+        const ah = visualQaResult?.autoHeal;
+        const completion = resolveRenderCompletionStatus(quality, nextOutputs);
+        let doneMsg = completion.message;
+        if (ah?.status === 'healed') {
+          doneMsg = `🤖 Auto-Correção concluída! QA Visual: ★${ah.initialScore} → ★${ah.finalScore}/10`;
+        } else if (wantAutoHeal && visualQaResult) {
+          doneMsg = `🤖 Piloto Automático aprovou (★${visualQaResult.overallScore}/10)!`;
+        }
+        return {
+          ...p,
+          status: completion.status,
+          lastJobId: jobId,
+          outputs: nextOutputs,
+          sceneMediaMeta: result.sceneMediaMeta || p.sceneMediaMeta || null,
+          sceneTimings: result.sceneTimings || p.sceneTimings || null,
+          visualQa: visualQaResult || p.visualQa,
+          totalDurationSec: result.totalDurationSec,
+          progress: { percent: 100, stage: 'completed', message: doneMsg },
+          error: null
+        };
+      });
+
+      // Pós-QA determinístico (FFprobe, loudness, silence, blackdetect, contact sheet) + artefatos legíveis por máquina
+      let finalProject = finished;
+      let postQa = null;
+      try {
+        const { runProjectQa } = require('./qa');
+        postQa = await runProjectQa({ projectId, save: true, runVisualQa: false });
+        throwIfCancelled();
+      } catch (qaErr) {
+        if (qaErr?.code === 'JOB_CANCELLED' || qaErr?.code === 'JOB_TIMEOUT') throw qaErr;
+        console.warn(`⚠️ [Pós-QA] Falha ao executar QA determinístico (${qaErr.message}), mantendo o render.`);
       }
-      const ah = visualQaResult?.autoHeal;
-      let doneMsg = quality === 'draft'
-        ? '⚡ Preview Rápido 480p pronto!'
-        : (quality === 'hd720' ? '⚡ Render Rápido 720p HD concluído!' : '🚀 Renderização Full HD 1080p concluída!');
-      if (ah?.status === 'healed') {
-        doneMsg = `🤖 Auto-Correção concluída! QA Visual: ★${ah.initialScore} → ★${ah.finalScore}/10`;
-      } else if (wantAutoHeal && visualQaResult) {
-        doneMsg = `🤖 Piloto Automático aprovou (★${visualQaResult.overallScore}/10)!`;
+      let artifacts = null;
+      try {
+        const { ensureProjectArtifacts } = require('./artifacts');
+        const latest = getProjectById(projectId) || finalProject;
+        artifacts = ensureProjectArtifacts(latest, { write: true });
+        finalProject = getProjectById(projectId) || latest;
+        throwIfCancelled();
+      } catch (artErr) {
+        if (artErr?.code === 'JOB_CANCELLED' || artErr?.code === 'JOB_TIMEOUT') throw artErr;
+        console.warn(`⚠️ [Artefatos] Falha ao gerar manifest/legendas (${artErr.message}).`);
       }
-      return {
-        ...p,
-        status: 'completed',
-        outputs: nextOutputs,
-        sceneMediaMeta: result.sceneMediaMeta || p.sceneMediaMeta || null,
-        visualQa: visualQaResult || p.visualQa,
+
+      completePersistentJob(jobId, {
+        type,
+        status: finished?.status || 'completed',
+        quality,
         totalDurationSec: result.totalDurationSec,
-        progress: { percent: 100, stage: 'completed', message: doneMsg },
-        error: null
-      };
+        scenesCount: result.scenesCount,
+        outputs: summarizeOutputs(result.outputs),
+        autoHealed: visualQaResult?.autoHeal?.status === 'healed',
+        qaScore: postQa?.overallScore ?? postQa?.score ?? null,
+        qaApproved: postQa?.approved ?? null,
+        manifestUrl: artifacts?.manifestUrl || `/api/projects/${projectId}/manifest`,
+        artifactsUrl: `/api/projects/${projectId}/artifacts`
+      });
+      emitProjectEvent(projectId, 'done', { project: finalProject, quality, jobId, autoHealed: visualQaResult?.autoHeal?.status === 'healed' });
+      if (quality === 'final' || quality === 'hd720') {
+        await notifyCompletionWebhook(finalProject, { jobId, quality });
+      }
     });
-
-    completePersistentJob(jobId);
-    emitProjectEvent(projectId, 'done', { project: finished, quality, autoHealed: visualQaResult?.autoHeal?.status === 'healed' });
-    if (quality === 'final' || quality === 'hd720') {
-      await notifyCompletionWebhook(finished);
-    }
   } catch (err) {
-    console.error(`❌ [Render Worker] Erro no projeto ${projectId}:`, err.message);
-    failPersistentJob(jobId, err.message);
-    const failed = updateProject(projectId, p => ({
-      ...p,
-      status: 'error',
-      error: err.message,
-      progress: { percent: 0, stage: 'error', message: err.message }
-    }));
-    emitProjectEvent(projectId, 'render_failed', { error: err.message, project: failed });
-    emitProjectEvent(projectId, 'error', { error: err.message, project: failed });
+    const isTimeout = err?.code === 'JOB_TIMEOUT' || controller.signal.reason?.code === 'JOB_TIMEOUT';
+    const isCancelled = !isTimeout && (err?.code === 'JOB_CANCELLED' || controller.signal.aborted);
+    const failedQuality = options.quality || null;
+
+    if (isCancelled) {
+      const cancelErr = err?.code === 'JOB_CANCELLED' ? err : cancellationError(controller.signal.reason);
+      markPersistentJobCancelled(jobId, cancelErr.message);
+      const prog = { percent: 0, stage: 'cancelled', message: cancelErr.message };
+      const cancelledProject = updateProject(projectId, p => ({
+        ...p,
+        status: 'cancelled',
+        error: null,
+        progress: prog
+      }));
+      emitProjectEvent(projectId, 'progress', prog);
+      emitProjectEvent(projectId, 'cancelled', { jobId, reason: 'user_cancel', message: cancelErr.message, project: cancelledProject });
+    } else if (isTimeout) {
+      const timeoutErr = err?.code === 'JOB_TIMEOUT' ? err : cancellationError(controller.signal.reason);
+      failPersistentJob(jobId, timeoutErr.message, {
+        code: 'JOB_TIMEOUT',
+        retryable: true,
+        hint: 'Use retry_job com timeoutSec maior para reexecutar.'
+      });
+      const prog = { percent: 0, stage: 'error', message: timeoutErr.message };
+      const failed = updateProject(projectId, p => ({
+        ...p,
+        status: 'error',
+        error: timeoutErr.message,
+        progress: prog
+      }));
+      emitProjectEvent(projectId, 'render_failed', { jobId, error: timeoutErr.message, code: 'JOB_TIMEOUT', project: failed });
+      emitProjectEvent(projectId, 'error', { error: timeoutErr.message, project: failed });
+      await notifyFailureWebhook(failed, {
+        jobId,
+        quality: failedQuality,
+        error: timeoutErr.message,
+        errorCode: 'JOB_TIMEOUT',
+        retryable: true
+      });
+    } else {
+      console.error(`❌ [Render Worker] Erro no projeto ${projectId}:`, err.message);
+      const errCode = err?.code || 'RENDER_FAILED';
+      failPersistentJob(jobId, err.message, {
+        code: errCode,
+        retryable: err?.retryable !== false,
+        hint: err?.hint || null,
+        details: err?.details || null
+      });
+      const failed = updateProject(projectId, p => ({
+        ...p,
+        status: 'error',
+        error: err.message,
+        progress: { percent: 0, stage: 'error', message: err.message }
+      }));
+      emitProjectEvent(projectId, 'render_failed', { jobId, error: err.message, code: errCode, project: failed });
+      emitProjectEvent(projectId, 'error', { error: err.message, project: failed });
+      await notifyFailureWebhook(failed, {
+        jobId,
+        quality: failedQuality,
+        error: err.message,
+        errorCode: errCode,
+        retryable: err?.retryable !== false
+      });
+    }
   } finally {
+    activeRuntime = null;
     isWorkerRunning = false;
     setImmediate(processNextJob);
   }
@@ -598,9 +1120,19 @@ module.exports = {
   enqueueAutoClipJob,
   enqueueTalkingHeadJob,
   enqueueAbHooksRenderJob,
+  cancelJob,
+  retryJob,
+  getJob,
+  getJobWithProject,
+  listJobs,
+  getActiveJob,
+  getJobCounts,
+  runWatchdogOnce,
+  resolveJobTimeoutSec,
   appendBlueprintHistory,
   undoProjectBlueprint,
   redoProjectBlueprint,
   restoreProjectVersion,
-  recoverStaleJobsOnStartup
+  recoverStaleJobsOnStartup,
+  resolveRenderCompletionStatus
 };

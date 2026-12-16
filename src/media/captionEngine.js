@@ -5,6 +5,11 @@ const {
   splitNarrationIntoCaptionChunks,
   splitNarrationIntoKaraokeSteps
 } = require('../contracts/captionTimeline');
+const {
+  wrapHeadlineLines,
+  wrapItemsBalanced,
+  estimateTextWidth
+} = require('../contracts/textLayout');
 
 /**
  * Motor de Overlays & Legendas Dinâmicas (SVG + Sharp -> PNG transparente)
@@ -27,19 +32,7 @@ function escapeXml(unsafe) {
 }
 
 function wrapFullText(text, maxChars = 24) {
-  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
-  const lines = [];
-  let cur = '';
-  for (const w of words) {
-    if (!cur) cur = w;
-    else if ((cur + ' ' + w).length <= maxChars) cur += ' ' + w;
-    else {
-      lines.push(cur);
-      cur = w;
-    }
-  }
-  if (cur) lines.push(cur);
-  return lines;
+  return wrapHeadlineLines(text, maxChars);
 }
 
 async function renderSceneChromeOverlay({
@@ -81,9 +74,14 @@ async function renderSceneChromeOverlay({
   const headWeight = isSerif ? '700' : '900';
 
   const cleanHeadlineRaw = String(headline ?? '').trim();
-  const maxChars = isLandscape ? 32 : 20;
   let headSize = s(isLandscape ? 54 : (height / sc >= 1600 ? 64 : 52));
-  const headLines = cleanHeadlineRaw ? wrapFullText(cleanHeadlineRaw, maxChars) : [];
+  const headCharFactor = theme.uppercase ? 0.74 : 0.7;
+  const maxChars = Math.max(
+    14,
+    Math.min(isLandscape ? 46 : 30, Math.floor((width - padX * 2) / (headSize * headCharFactor)))
+  );
+  const displayHeadline = theme.uppercase ? cleanHeadlineRaw.toUpperCase() : cleanHeadlineRaw;
+  const headLines = displayHeadline ? wrapFullText(displayHeadline, maxChars) : [];
   if (headLines.length > 3) headSize = Math.round(headSize * 0.84);
   const headLineH = Math.round(headSize * 1.18);
 
@@ -97,8 +95,7 @@ async function renderSceneChromeOverlay({
     const y = headStartY + i * headLineH;
     const align = theme.centered ? 'middle' : 'start';
     const xPos = align === 'middle' ? width / 2 : padX;
-    const displayLine = theme.uppercase ? line.toUpperCase() : line;
-    return `<text x="${xPos}" y="${y}" text-anchor="${align}" font-family="${headFont}" font-weight="${headWeight}" font-size="${headSize}" fill="${headColor}" letter-spacing="${(-0.8 * sc).toFixed(2)}" filter="url(#vShadow)">${escapeXml(displayLine)}</text>`;
+    return `<text x="${xPos}" y="${y}" text-anchor="${align}" font-family="${headFont}" font-weight="${headWeight}" font-size="${headSize}" fill="${headColor}" letter-spacing="${(-0.8 * sc).toFixed(2)}" filter="url(#vShadow)">${escapeXml(line)}</text>`;
   }).join('');
 
   const badgeW = Math.min(s(380), Math.max(s(140), Math.round(cleanBadge.length * s(14) + s(42))));
@@ -170,26 +167,6 @@ async function renderSceneChromeOverlay({
   return sharp(svg).png().toBuffer();
 }
 
-function wrapWordsWithIndices(words, maxChars = 22) {
-  const lines = [];
-  let curLine = [];
-  let curLen = 0;
-
-  words.forEach((word, idx) => {
-    const addLen = curLine.length === 0 ? word.length : word.length + 1;
-    if (curLine.length > 0 && curLen + addLen > maxChars) {
-      lines.push(curLine);
-      curLine = [{ word, idx }];
-      curLen = word.length;
-    } else {
-      curLine.push({ word, idx });
-      curLen += addLen;
-    }
-  });
-  if (curLine.length > 0) lines.push(curLine);
-  return lines.slice(0, 3);
-}
-
 async function renderCaptionChunkOverlay({
   width,
   height,
@@ -207,16 +184,18 @@ async function renderCaptionChunkOverlay({
 
   const theme = STYLE_THEMES[captionStyle] || STYLE_THEMES['hormozi-bold'];
   const accent = theme.accent || brandColors[2] || brandColors[0] || '#00D2FF';
-  const maxChars = isLandscape ? 36 : 21;
+  const maxChars = isLandscape ? 46 : 26;
   const fontSize = s(isLandscape ? 42 : (height / sc >= 1600 ? 52 : 44));
   const activeFontSize = Math.round(fontSize * 1.09);
   const lineH = Math.round(fontSize * 1.28);
 
-  const pillFill = theme.captionBoxBg || 'rgba(7, 11, 22, 0.80)';
-  const pillStroke = accent;
-  const spokenFill = '#FFFFFF';
-  const upcomingFill = 'rgba(226, 232, 240, 0.56)';
-  const highlightFill = captionStyle === 'news-alert' ? '#FB7185' : accent;
+  const boxFill = theme.captionBoxBg || 'rgba(7, 11, 22, 0.80)';
+  const boxStroke = accent;
+  const spokenFill = captionStyle === 'cinema-sub' ? '#FEF08A' : '#FFFFFF';
+  const upcomingFill = 'rgba(226, 232, 240, 0.64)';
+  const activePillBg = theme.activePillBg || accent;
+  const activePillText = theme.activePillText || '#090D16';
+  const blockFill = captionStyle === 'cinema-sub' ? '#FEF08A' : '#FFFFFF';
   const isSerif = captionStyle === 'luxury-gold';
   const fontFam = isSerif ? FONT_SERIF : FONT_SANS;
 
@@ -225,47 +204,78 @@ async function renderCaptionChunkOverlay({
     : String(text || '').trim().split(/\s+/).filter(Boolean);
 
   const upperMode = Boolean(theme.uppercase);
-  const displayWords = wordList.map(w => (upperMode ? w.toUpperCase() : w));
-  const wrappedLines = wrapWordsWithIndices(displayWords, maxChars);
+  const displayWords = wordList.map(w => (upperMode ? String(w).toUpperCase() : String(w)));
+  const items = displayWords.map((word, idx) => ({ word, idx }));
 
-  const blockH = wrappedLines.length * lineH + s(40);
-  const boxBottom = height - safeBottom;
-  const boxTop = boxBottom - blockH;
-
-  const maxLineLen = Math.max(...wrappedLines.map(l => l.map(x => x.word).join(' ').length), 10);
-  const boxW = Math.min(width - s(64), Math.max(s(400), Math.round(maxLineLen * fontSize * 0.78) + s(96)));
-  const boxX = Math.round((width - boxW) / 2);
+  // Quebra balanceada idêntica à lógica do Remotion (sem palavras órfãs)
+  const wrappedLines = wrapItemsBalanced(items, item => item.word, maxChars, {
+    preferPunctuation: true,
+    penalizeStopwords: true
+  });
 
   const isKaraoke = activeWordIdx !== null && activeWordIdx !== undefined;
   const endActive = activeWordEndIdx !== null && activeWordEndIdx !== undefined ? activeWordEndIdx : activeWordIdx;
+  const isActiveIdx = (idx) => isKaraoke && idx >= activeWordIdx && idx <= endActive;
 
-  const linesSvg = wrappedLines.map((lineItems, lineIdx) => {
+  const gapW = Math.max(3, Math.round(fontSize * 0.36));
+  const pillPadX = Math.max(2, Math.round(fontSize * 0.3));
+  const pillPadY = Math.max(1, Math.round(fontSize * 0.07));
+  const strokeW = Math.max(2, Math.round(s(4)));
+
+  const lineMetrics = wrappedLines.map((lineItems) => {
+    const slots = lineItems.map((item) => {
+      const active = isActiveIdx(item.idx);
+      const fSize = active ? activeFontSize : fontSize;
+      const textW = estimateTextWidth(item.word, fSize, isSerif);
+      const slotW = textW + (active ? pillPadX * 2 : 0);
+      return { item, active, fSize, slotW };
+    });
+    const totalW = slots.reduce((acc, sl) => acc + sl.slotW, 0) + gapW * Math.max(0, slots.length - 1);
+    return { slots, totalW };
+  });
+
+  const maxLineWidth = Math.max(...lineMetrics.map(l => l.totalW), s(120));
+  const blockH = wrappedLines.length * lineH + s(40);
+  const boxBottom = height - safeBottom;
+  const boxTop = boxBottom - blockH;
+  const boxW = Math.min(width - s(64), Math.max(s(360), Math.ceil(maxLineWidth) + s(110)));
+  const boxX = Math.round((width - boxW) / 2);
+
+  const pillRects = [];
+  const textNodes = [];
+
+  lineMetrics.forEach((line, lineIdx) => {
     const y = boxTop + s(20) + Math.round(fontSize * 0.92) + lineIdx * lineH;
-    const strokeW = Math.max(2, Math.round(s(4)));
+    let cursorX = (width - line.totalW) / 2;
 
-    if (isKaraoke) {
-      const tspans = lineItems.map((item, pos) => {
-        const sep = pos < lineItems.length - 1 ? '&#160;' : '';
-        const isActive = item.idx >= activeWordIdx && item.idx <= endActive;
-        const isPast = item.idx < activeWordIdx;
-        const fill = isActive ? highlightFill : (isPast ? spokenFill : upcomingFill);
-        const fSize = isActive ? activeFontSize : fontSize;
-        return `<tspan fill="${fill}" font-size="${fSize}">${escapeXml(item.word)}</tspan>${sep ? `<tspan fill="none" font-size="${fontSize}">${sep}</tspan>` : ''}`;
-      }).join('');
+    for (const slot of line.slots) {
+      const centerX = cursorX + slot.slotW / 2;
 
-      return `<text x="${width / 2}" y="${y}" text-anchor="middle" xml:space="preserve" font-family="${fontFam}" font-weight="900" font-size="${fontSize}" stroke="#000000" stroke-width="${strokeW}" stroke-linejoin="round" paint-order="stroke" filter="url(#capShadow)">${tspans}</text>`;
+      if (isKaraoke && slot.active) {
+        const pillTop = y - slot.fSize * 0.84 - pillPadY;
+        const pillH = slot.fSize * 1.14 + pillPadY * 2;
+        pillRects.push(`<rect x="${cursorX.toFixed(1)}" y="${pillTop.toFixed(1)}" width="${slot.slotW.toFixed(1)}" height="${pillH.toFixed(1)}" rx="${s(12)}" fill="${activePillBg}" />`);
+      }
+
+      let fill = blockFill;
+      if (isKaraoke) {
+        if (slot.active) fill = activePillText;
+        else if (slot.item.idx < activeWordIdx) fill = spokenFill;
+        else fill = upcomingFill;
+      }
+
+      const isPillActive = isKaraoke && slot.active;
+      const strokeAttrs = isPillActive
+        ? ''
+        : `stroke="#000000" stroke-width="${strokeW}" stroke-linejoin="round" paint-order="stroke" filter="url(#capShadow)"`;
+
+      textNodes.push(
+        `<text x="${centerX.toFixed(1)}" y="${y}" text-anchor="middle" xml:space="preserve" font-family="${fontFam}" font-weight="900" font-size="${slot.fSize}" fill="${fill}" ${strokeAttrs}>${escapeXml(slot.item.word)}</text>`
+      );
+
+      cursorX += slot.slotW + gapW;
     }
-
-    const lastPos = lineItems.length - 1;
-    if (lineItems.length >= 2) {
-      const headPart = lineItems.slice(0, lastPos).map(x => x.word).join(' ');
-      const popWord = lineItems[lastPos].word;
-      return `
-        <text x="${width / 2}" y="${y}" text-anchor="middle" xml:space="preserve" font-family="${fontFam}" font-weight="900" font-size="${fontSize}" stroke="#000000" stroke-width="${strokeW}" stroke-linejoin="round" paint-order="stroke" filter="url(#capShadow)"><tspan fill="${spokenFill}">${escapeXml(headPart)}</tspan><tspan fill="none">&#160;</tspan><tspan fill="${highlightFill}">${escapeXml(popWord)}</tspan></text>
-      `;
-    }
-    return `<text x="${width / 2}" y="${y}" text-anchor="middle" font-family="${fontFam}" font-weight="900" font-size="${fontSize}" fill="${highlightFill}" stroke="#000000" stroke-width="${strokeW}" stroke-linejoin="round" paint-order="stroke" filter="url(#capShadow)">${escapeXml(lineItems[0]?.word || '')}</text>`;
-  }).join('');
+  });
 
   const svg = Buffer.from(`
     <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
@@ -274,8 +284,9 @@ async function renderCaptionChunkOverlay({
           <feDropShadow dx="0" dy="${s(4)}" stdDeviation="${s(8)}" flood-color="#000000" flood-opacity="0.92" />
         </filter>
       </defs>
-      <rect x="${boxX}" y="${boxTop}" width="${boxW}" height="${blockH}" rx="${s(24)}" fill="${pillFill}" stroke="${pillStroke}" stroke-opacity="0.45" stroke-width="${s(2)}" />
-      ${linesSvg}
+      <rect x="${boxX}" y="${boxTop}" width="${boxW}" height="${blockH}" rx="${s(24)}" fill="${boxFill}" stroke="${boxStroke}" stroke-opacity="0.45" stroke-width="${s(2)}" />
+      ${pillRects.join('')}
+      ${textNodes.join('')}
     </svg>
   `);
 

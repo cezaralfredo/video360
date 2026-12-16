@@ -1,5 +1,6 @@
 import React from 'react';
 import { Img, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
+import { BalancedHeadline } from '../components/BalancedHeadline';
 
 export const CtaEndcard = ({
   ld,
@@ -11,6 +12,7 @@ export const CtaEndcard = ({
   contentBottom,
   padX,
   headText,
+  headlineMaxChars,
   isLandscape
 }) => {
   const frame = useCurrentFrame();
@@ -92,7 +94,7 @@ export const CtaEndcard = ({
               textShadow: '0 4px 18px rgba(0,0,0,0.75)'
             }}
           >
-            {headText}
+            <BalancedHeadline text={headText} maxChars={headlineMaxChars} />
           </div>
         ) : null}
 

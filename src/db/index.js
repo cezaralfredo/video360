@@ -71,13 +71,74 @@ function initSchema(db) {
       status TEXT NOT NULL DEFAULT 'queued',
       options_json TEXT NOT NULL DEFAULT '{}',
       attempts INTEGER NOT NULL DEFAULT 0,
+      max_attempts INTEGER NOT NULL DEFAULT 3,
       error TEXT,
+      error_code TEXT,
+      error_json TEXT,
+      priority INTEGER NOT NULL DEFAULT 0,
+      cancel_requested INTEGER NOT NULL DEFAULT 0,
+      idempotency_key TEXT,
+      retried_from TEXT,
+      timeout_sec INTEGER,
+      progress_json TEXT NOT NULL DEFAULT '{}',
+      result_json TEXT,
       created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
+      updated_at TEXT NOT NULL,
+      started_at TEXT,
+      finished_at TEXT
     );
 
     CREATE INDEX IF NOT EXISTS idx_jobs_status_created ON jobs(status, created_at ASC);
+    CREATE INDEX IF NOT EXISTS idx_jobs_project_created ON jobs(project_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS job_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_id TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      payload_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_job_events_job ON job_events(job_id, id ASC);
+
+    CREATE TABLE IF NOT EXISTS idempotency_keys (
+      key TEXT PRIMARY KEY,
+      method TEXT NOT NULL,
+      path TEXT NOT NULL,
+      status_code INTEGER NOT NULL,
+      body_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
   `);
+
+  // Migração incremental para bancos existentes (SQLite ALTER TABLE ADD COLUMN)
+  const jobColumns = [
+    ['max_attempts', 'INTEGER NOT NULL DEFAULT 3'],
+    ['error_code', 'TEXT'],
+    ['error_json', 'TEXT'],
+    ['priority', 'INTEGER NOT NULL DEFAULT 0'],
+    ['cancel_requested', 'INTEGER NOT NULL DEFAULT 0'],
+    ['idempotency_key', 'TEXT'],
+    ['retried_from', 'TEXT'],
+    ['timeout_sec', 'INTEGER'],
+    ['progress_json', "TEXT NOT NULL DEFAULT '{}'"],
+    ['result_json', 'TEXT'],
+    ['started_at', 'TEXT'],
+    ['finished_at', 'TEXT']
+  ];
+  try {
+    const existingCols = new Set(db.prepare('PRAGMA table_info(jobs)').all().map(r => r.name));
+    for (const [col, def] of jobColumns) {
+      if (!existingCols.has(col)) {
+        db.exec(`ALTER TABLE jobs ADD COLUMN ${col} ${def}`);
+      }
+    }
+    db.exec('CREATE INDEX IF NOT EXISTS idx_jobs_project_created ON jobs(project_id, created_at DESC)');
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_idempotency ON jobs(idempotency_key) WHERE idempotency_key IS NOT NULL');
+  } catch (err) {
+    console.warn('[SQLite WAL] Aviso ao migrar colunas da tabela jobs:', err.message);
+  }
 }
 
 function migrateLegacyJsonFilesIfNeeded(db) {
@@ -134,6 +195,11 @@ function migrateLegacyJsonFilesIfNeeded(db) {
               ctrThumbnails: p.ctrThumbnails || null,
               autoClipMeta: p.autoClipMeta || null,
               talkingHeadMeta: p.talkingHeadMeta || null,
+              sceneMediaMeta: p.sceneMediaMeta || null,
+              sceneTimings: p.sceneTimings || null,
+              renderQa: p.renderQa || null,
+              costs: p.costs || null,
+              lastJobId: p.lastJobId || null,
               totalDurationSec: p.totalDurationSec || null
             };
             const hist = Array.isArray(p.blueprintHistory) && p.blueprintHistory.length > 0

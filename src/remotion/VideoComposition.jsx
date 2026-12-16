@@ -115,6 +115,29 @@ const SceneSlide = ({
   const compactHeadSize = isLandscape ? 42 : (isSquare ? 40 : 46);
   const heroHeadSize = isLandscape ? 54 : (headText.length > 52 ? 50 : 60);
 
+  // Capacidade de caracteres por linha para quebra balanceada das manchetes
+  // (estimativa conservadora baseada no tamanho da fonte e largura útil do layout)
+  const headCharFactor = theme.uppercase ? 0.74 : 0.7;
+  const calcHeadChars = (fontSize, availablePx) => Math.max(
+    12,
+    Math.min(48, Math.floor(availablePx / (fontSize * headCharFactor)))
+  );
+  const contentWidthPx = logicalWidth - padX * 2;
+  let headlineMaxChars;
+  if (layout === 'hero-broll') {
+    headlineMaxChars = calcHeadChars(heroHeadSize, contentWidthPx);
+  } else if (layout === 'cta-endcard') {
+    const cardInner = Math.min(contentWidthPx, isLandscape ? 1020 : 920) - (isLandscape ? 100 : 72);
+    headlineMaxChars = calcHeadChars(isLandscape ? 46 : 52, cardInner);
+  } else if (layout === 'feature-spotlight') {
+    const cardInner = Math.min(contentWidthPx, isLandscape ? 1020 : 920) - (isLandscape ? 96 : 76);
+    headlineMaxChars = calcHeadChars(isLandscape ? 46 : 50, cardInner);
+  } else if (layout === 'quote-spotlight') {
+    headlineMaxChars = calcHeadChars(isLandscape ? 50 : 56, contentWidthPx * 0.94);
+  } else {
+    headlineMaxChars = calcHeadChars(compactHeadSize, contentWidthPx);
+  }
+
   const lightLeakOpacity = interpolate(frame, [0, 5, 16], [0.28, 0.16, 0], { extrapolateRight: 'clamp' });
   const contentBottom = Math.max(175, safeBottom + (captionMode === 'none' ? 30 : 120));
 
@@ -277,6 +300,7 @@ const SceneSlide = ({
         contentBottom={contentBottom}
         padX={padX}
         headText={headText}
+        headlineMaxChars={headlineMaxChars}
         compactHeadSize={compactHeadSize}
         heroHeadSize={heroHeadSize}
         audioDurFrames={audioDurFrames}
@@ -380,6 +404,7 @@ export const VideoComposition = ({
           position: 'relative',
           width: logicalW,
           height: logicalH,
+          flexShrink: 0,
           transform: scaleFactor !== 1 ? `scale(${scaleFactor})` : 'none',
           transformOrigin: '0 0',
           fontFamily: "'Montserrat', 'Liberation Sans', sans-serif"

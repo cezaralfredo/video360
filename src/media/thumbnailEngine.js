@@ -53,7 +53,8 @@ function wrapWordsIntoLines(text = '', maxCharsPerLine = 14, maxLines = 3) {
 async function resolveBaseBackground(project, projDir) {
   const tmpFrame = path.join(projDir, `_thumb_base_${Date.now()}.jpg`);
 
-  // 1. Tenta extrair frame limpo do MP4 renderizado (em 0.9s)
+  // 1. Tenta extrair frame do MP4 renderizado no instante seguro da thumbnail
+  //    (fim de janela de legenda completa; fallback 0.9s para renders antigos)
   const outputs = project.outputs || [];
   const chosenOut = outputs.find(o => !o.isDraft && o.format === '16:9')
     || outputs.find(o => !o.isDraft)
@@ -62,7 +63,8 @@ async function resolveBaseBackground(project, projDir) {
     const mp4Path = path.join(projDir, chosenOut.fileName);
     if (fs.existsSync(mp4Path)) {
       try {
-        await runFfmpeg(['-y', '-ss', '00:00:00.90', '-i', mp4Path, '-vframes', '1', '-q:v', '2', tmpFrame]);
+        const safeTimeSec = Number(chosenOut.thumbTimeSec) > 0 ? Number(chosenOut.thumbTimeSec) : 0.9;
+        await runFfmpeg(['-y', '-ss', safeTimeSec.toFixed(2), '-i', mp4Path, '-vframes', '1', '-q:v', '2', tmpFrame]);
         if (fs.existsSync(tmpFrame) && fs.statSync(tmpFrame).size > 5000) {
           return { path: tmpFrame, cleanup: true };
         }

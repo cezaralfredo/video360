@@ -1,5 +1,6 @@
 import React from 'react';
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
+import { BalancedHeadline } from '../components/BalancedHeadline';
 
 export const BulletChecklist = ({
   scene,
@@ -9,6 +10,7 @@ export const BulletChecklist = ({
   contentBottom,
   padX,
   headText,
+  headlineMaxChars,
   compactHeadSize,
   audioDurFrames,
   isLandscape
@@ -76,7 +78,7 @@ export const BulletChecklist = ({
               textShadow: '0 4px 18px rgba(0,0,0,0.85)'
             }}
           >
-            {headText}
+            <BalancedHeadline text={headText} maxChars={headlineMaxChars} />
           </div>
         ) : null}
       </div>

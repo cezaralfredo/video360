@@ -18,12 +18,21 @@ const {
   renderSceneChromeOverlay,
   renderCaptionChunkOverlay
 } = require('../media/captionEngine');
+const {
+  buildWordTimeline,
+  groupIntoCaptionWindows
+} = require('../contracts/captionTimeline');
+const { getJobContext, throwIfCancelled } = require('./runContext');
+
+function isCancellationError(err) {
+  return err?.code === 'JOB_CANCELLED' || err?.code === 'JOB_TIMEOUT' || Boolean(getJobContext()?.signal?.aborted);
+}
 
 /**
  * Motor de Renderização Multi-Formato Unificado (Video360 Studio v2.6)
  * - Consome formatos, escalas e filtros de Color Grading diretamente de `src/contracts/designTokens`
  * - Conecta voz escolhida por projeto (`voice` + `voiceProvider` + `speed`) ao TTS neural
- * - Suporta Remotion Pro (24fps Motion Graphics 2.5D) e FFmpeg Clássico / Draft 480p
+ * - Suporta Remotion Pro (24fps Motion Graphics 2.5D) e FFmpeg Clássico / Preview Rápido (540×960)
  */
 
 function buildColorGradeFfmpegFilter(colorGrade = 'auto', captionStyle = 'hormozi-bold') {
@@ -46,6 +55,47 @@ function buildKenBurnsFilter(motion, width, height, fps, totalFrames) {
     return `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=${fps}`;
   }
   return `zoompan=z='min(1.10,1.0+0.0006*on)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${width}x${height}:fps=${fps}`;
+}
+
+/**
+ * Escolhe um instante seguro para a thumbnail do vídeo:
+ * - dentro da 1ª cena, depois da entrada dos elementos e antes da transição para a 2ª cena;
+ * - no fim de uma janela de legenda completa (frase inteira visível, sem legenda "quebrada").
+ */
+function resolveThumbnailTimestampSec(preparedScenes = [], blueprint = {}, quality = 'final') {
+  const first = Array.isArray(preparedScenes) ? preparedScenes[0] : null;
+  const scene = first?.scene || {};
+  const sceneDur = Math.max(0.6, Number(first?.durationSec) || 5);
+  // Entrada dos cards/manchetes leva ~0.6-0.9s; seguro começar após ~0.95s (ou 32% em cenas muito curtas)
+  const minT = Math.min(0.95, Math.max(0.25, sceneDur * 0.32));
+  // Reserva margem antes da transição para a cena 2 (xfade draft 0.30s / final 0.38s)
+  const maxT = Math.max(minT, sceneDur - 0.65);
+  const clampTime = (t) => Number(Math.min(maxT, Math.max(minT, t)).toFixed(2));
+
+  const captionMode = blueprint?.captionMode || 'karaoke';
+  if (captionMode === 'none') {
+    return clampTime(Math.min(1.0, Math.max(minT, sceneDur * 0.4)));
+  }
+
+  if (captionMode === 'block') {
+    const chunks = splitNarrationIntoCaptionChunks(scene.narration || '', sceneDur);
+    for (const ch of chunks) {
+      const t = Number(ch.end) - 0.08;
+      if (t >= minT && t <= maxT) return clampTime(t);
+    }
+    const fallbackEnd = chunks[0]?.end ? Number(chunks[0].end) - 0.08 : sceneDur * 0.45;
+    return clampTime(fallbackEnd);
+  }
+
+  const timedWords = buildWordTimeline(scene.narration || '', sceneDur, first?.wordTimings || []);
+  const windows = groupIntoCaptionWindows(timedWords, 4);
+  for (const win of windows) {
+    // No fim da janela todas as palavras da frase já apareceram e a última está destacada
+    const t = Number(win.end) - 0.08;
+    if (t >= minT && t <= maxT) return clampTime(t);
+  }
+  const firstWindowEnd = windows[0]?.end ? Number(windows[0].end) - 0.08 : sceneDur * 0.45;
+  return clampTime(firstWindowEnd);
 }
 
 async function renderSingleScene({
@@ -197,6 +247,7 @@ async function renderVideoProject({
 }) {
   const isDraft = quality === 'draft';
   const is720 = quality === 'hd720';
+  throwIfCancelled();
   fs.mkdirSync(outputDir, { recursive: true });
   const workDir = path.join(outputDir, isDraft ? 'work_draft' : (is720 ? 'work_720' : 'work'));
   fs.mkdirSync(workDir, { recursive: true });
@@ -214,7 +265,7 @@ async function renderVideoProject({
     percent: 8,
     stage: 'preparing_media',
     message: isDraft
-      ? `⚡ Preview Rápido 480p: preparando narração para ${scenes.length} cenas...`
+      ? `⚡ Preview Rápido: preparando narração para ${scenes.length} cenas...`
       : (is720
         ? `⚡ Rápido 720p (CapCut): preparando narração neural e mídia para ${scenes.length} cenas...`
         : `Preparando narração neural e mídia Full HD para ${scenes.length} cenas...`)
@@ -284,12 +335,42 @@ async function renderVideoProject({
         message: `Cena ${readyCount}/${scenes.length} pronta (${ttsRes.durationSec.toFixed(1)}s · ${visualRes.source}${mcTag})...`
       });
     }));
+    throwIfCancelled();
   }
 
-  const totalDurationSec = Number(preparedScenes.reduce((acc, s) => acc + s.durationSec, 0).toFixed(2));
+  // Soma das durações das cenas (estimativa antes das transições). A duração final real
+  // é medida do arquivo renderizado (xfades/transições reduzem o total).
+  const scenesDurationSec = Number(preparedScenes.reduce((acc, s) => acc + s.durationSec, 0).toFixed(2));
+  const thumbnailTimestampSec = resolveThumbnailTimestampSec(preparedScenes, blueprint, quality);
   const renderedOutputs = [];
 
+  // Timeline por cena (tempos de fala + wordTimings) usada por artefatos SRT/VTT e QA.
+  let sceneCursor = 0;
+  const sceneTimings = preparedScenes.map((ps, idx) => {
+    const dur = Number((Number(ps.durationSec) || 5).toFixed(2));
+    const startSec = Number(sceneCursor.toFixed(2));
+    const endSec = Number((sceneCursor + dur).toFixed(2));
+    sceneCursor += dur;
+    const wordTimings = Array.isArray(ps.wordTimings)
+      ? ps.wordTimings.map(w => ({
+        word: String(w.word || ''),
+        start: Number(Number(w.start || 0).toFixed(2)),
+        end: Number(Number(w.end || 0).toFixed(2))
+      }))
+      : [];
+    return {
+      index: idx,
+      sceneId: ps.scene?.id || idx + 1,
+      startSec,
+      endSec,
+      durationSec: dur,
+      ttsProvider: ps.ttsProvider || null,
+      wordTimings
+    };
+  });
+
   for (let fIdx = 0; fIdx < formats.length; fIdx++) {
+    throwIfCancelled();
     const fmtId = formats[fIdx];
     const formatSpec = resolveScaledFormatSpec(fmtId, quality);
     const fmtSlug = fmtId.replace(':', 'x');
@@ -301,9 +382,11 @@ async function renderVideoProject({
       : (is720 ? `video_720p_${fmtSlug}.mp4` : `video_${fmtSlug}.mp4`);
     const finalMp4Path = path.join(outputDir, finalMp4Name);
 
-    const wantsRemotion = !isDraft && (blueprint.renderEngine || 'remotion') === 'remotion' && checkRemotionAvailable().available;
+    // Fonte única de verdade: o Preview Rápido (draft) também usa Remotion Pro quando disponível.
+    // Se o Remotion falhar, o fallback FFmpeg clássico abaixo mantém o preview funcional.
+    const wantsRemotion = (blueprint.renderEngine || 'remotion') === 'remotion' && checkRemotionAvailable().available;
     const transitionOffsets = [];
-    let mergedDuration = totalDurationSec;
+    let mergedDuration = scenesDurationSec;
     let usedRemotion = false;
 
     if (wantsRemotion) {
@@ -318,7 +401,7 @@ async function renderVideoProject({
           transitionOffsets.push(accOff);
         }
 
-        const qualLabel = is720 ? '720p Rápido' : '1080p Full HD';
+        const qualLabel = isDraft ? 'Preview Rápido' : (is720 ? '720p Rápido' : '1080p Full HD');
         onProgress({
           percent: 44 + Math.round((fIdx / formats.length) * 46),
           stage: 'rendering_remotion',
@@ -344,9 +427,10 @@ async function renderVideoProject({
           }
         });
 
-        mergedDuration = (await getMediaDuration(rawMergedPath)) || totalDurationSec;
+        mergedDuration = (await getMediaDuration(rawMergedPath)) || scenesDurationSec;
         usedRemotion = true;
       } catch (remErr) {
+        if (isCancellationError(remErr)) throw remErr;
         console.warn(`⚠️ [Remotion Pro] Falhou em ${fmtId} (${remErr.message}). Ativando fallback FFmpeg HD...`);
         transitionOffsets.length = 0;
       }
@@ -381,7 +465,7 @@ async function renderVideoProject({
           percent: pct,
           stage: 'rendering',
           message: isDraft
-            ? `⚡ Preview 480p (${fmtId}) — Cena ${sIdx + 1}/${preparedScenes.length}...`
+            ? `⚡ Preview Rápido (${fmtId}) — Cena ${sIdx + 1}/${preparedScenes.length}...`
             : (is720
               ? `⚡ Rápido 720p (${fmtId}) — Cena ${sIdx + 1}/${preparedScenes.length}...`
               : `Renderizando ${fmtId} 1080p HD — Cena ${sIdx + 1}/${preparedScenes.length}...`)
@@ -445,6 +529,7 @@ async function renderVideoProject({
             rawMergedPath
           ]);
         } catch (xfErr) {
+          if (isCancellationError(xfErr)) throw xfErr;
           console.warn(`⚠️ [Renderer] xfade (${transitionStyle}) falhou (${xfErr.message}), usando concat direto.`);
           transitionOffsets.length = 0;
           let acc = 0;
@@ -508,33 +593,42 @@ async function renderVideoProject({
       await runFfmpeg([
         '-y',
         '-i', finalMp4Path,
-        '-ss', '00:00:00.50',
+        '-ss', thumbnailTimestampSec.toFixed(2),
         '-vframes', '1',
         '-q:v', '3',
         thumbPath
       ]);
     } catch {}
 
+    // Mede a duração real do MP4 final (já com transições e mixagem de áudio)
+    const measuredDurationSec = await getMediaDuration(finalMp4Path);
+    const outputDurationSec = Number((measuredDurationSec || mergedDuration).toFixed(2));
+
     const stat = fs.statSync(finalMp4Path);
     renderedOutputs.push({
       format: fmtId,
       name: isDraft
-        ? `⚡ Preview 480p (${fmtId})`
+        ? `⚡ Preview Rápido (${fmtId})`
         : (is720 ? `⚡ HD 720p (${fmtId})` : formatSpec.name),
       isDraft,
       quality: isDraft ? 'draft' : (is720 ? 'hd720' : 'final'),
       renderEngine: usedRemotion ? 'remotion' : 'ffmpeg',
       width: formatSpec.width,
       height: formatSpec.height,
+      fps: formatSpec.fps || (isDraft ? 20 : 24),
       fileName: finalMp4Name,
       url: `/api/projects/${projectId}/files/${finalMp4Name}`,
       thumbName: fs.existsSync(thumbPath) ? thumbName : null,
       thumbUrl: fs.existsSync(thumbPath) ? `/api/projects/${projectId}/files/${thumbName}` : null,
+      thumbTimeSec: thumbnailTimestampSec,
       sizeBytes: stat.size,
       sizeMb: Number((stat.size / (1024 * 1024)).toFixed(2)),
-      durationSec: Number(mergedDuration.toFixed(2))
+      durationSec: outputDurationSec
     });
   }
+
+  const primaryOutput = renderedOutputs.find(o => o.format === formats[0]) || renderedOutputs[0];
+  const totalDurationSec = primaryOutput ? primaryOutput.durationSec : scenesDurationSec;
 
   try { fs.rmSync(workDir, { recursive: true, force: true }); } catch {}
 
@@ -550,8 +644,10 @@ async function renderVideoProject({
   return {
     projectId,
     totalDurationSec,
+    scenesDurationSec,
     scenesCount: preparedScenes.length,
     sceneMediaMeta,
+    sceneTimings,
     outputs: renderedOutputs,
     renderedAt: new Date().toISOString()
   };
@@ -559,5 +655,6 @@ async function renderVideoProject({
 
 module.exports = {
   buildColorGradeFfmpegFilter,
+  resolveThumbnailTimestampSec,
   renderVideoProject
 };

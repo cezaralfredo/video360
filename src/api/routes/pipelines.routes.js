@@ -1,10 +1,12 @@
 const fs = require('fs');
 const path = require('path');
 const express = require('express');
-const { reviseVideoBlueprint, sanitizeBlueprint } = require('../../director');
+const { sanitizeBlueprint } = require('../../director');
 const { generateAbHooks } = require('../../director/hookFactory');
 const { runVisualQaAudit } = require('../../director/visualQa');
 const { loadSettings } = require('../../config/settingsStore');
+const { sendError } = require('../../contracts/errors');
+const { runAutoHealEdit } = require('../../engine/qa');
 const { generateCtrThumbnailsForProject } = require('../../media/thumbnailEngine');
 const {
   OUTPUT_DIR,
@@ -24,17 +26,32 @@ const router = express.Router();
 
 router.post('/projects/:id/render', requireApiKeyIfExternal, (req, res) => {
   try {
-    const q = req.body?.quality;
+    const body = req.body || {};
+    const q = body.quality;
     const quality = ['draft', 'hd720', 'final'].includes(q) ? q : 'final';
-    const project = enqueueRenderJob(req.params.id, {
-      useAiVisuals: req.body?.useAiVisuals !== false,
+    const queued = enqueueRenderJob(req.params.id, {
+      useAiVisuals: body.useAiVisuals !== false,
       quality,
-      autoHeal: Boolean(req.body?.autoHeal),
-      minQaScore: Number(req.body?.minQaScore) || 8.0
+      autoHeal: Boolean(body.autoHeal),
+      runPostQa: Boolean(body.runPostQa),
+      minQaScore: Number(body.minQaScore) || 8.0,
+      priority: Number(body.priority) || 0,
+      maxAttempts: body.maxAttempts,
+      timeoutSec: Number(body.timeoutSec) > 0 ? Number(body.timeoutSec) : undefined,
+      idempotencyKey: req.idempotencyKey || body.idempotencyKey || null
     });
-    res.json({ ok: true, quality, autoHeal: Boolean(req.body?.autoHeal), project });
+    res.json({
+      ok: true,
+      quality,
+      autoHeal: Boolean(body.autoHeal),
+      jobId: queued.jobId,
+      job: queued.job,
+      deduplicated: queued.deduplicated,
+      dedupeReason: queued.dedupeReason,
+      project: queued.project
+    });
   } catch (err) {
-    res.status(400).json({ ok: false, error: err.message });
+    sendError(res, err, { requestId: req.id });
   }
 });
 
@@ -44,48 +61,63 @@ router.post('/projects/:id/auto-heal', requireApiKeyIfExternal, async (req, res)
     if (!project) return res.status(404).json({ ok: false, error: 'Projeto não encontrado.' });
 
     const qa = project.visualQa || {};
-    const customPrompt = String(req.body?.fixPrompt || '').trim();
-    const issuesText = (qa.issues || []).filter(Boolean).join('; ');
-    const fixInstruction = customPrompt
-      || [qa.recommendedFixPrompt || '', issuesText ? `Corrija os seguintes pontos: ${issuesText}` : ''].filter(Boolean).join('. ')
-      || 'Otimize contraste, encurte manchetes longas para evitar corte nas bordas e melhore o visualQuery das cenas.';
-
-    const rev = await reviseVideoBlueprint(project.blueprint, fixInstruction);
-    if (!rev?.blueprint) {
-      return res.status(500).json({ ok: false, error: 'Agente Diretor não conseguiu gerar correção para o Blueprint.' });
-    }
-
-    const now = new Date().toISOString();
-    updateProject(project.id, p => {
-      const hist = appendBlueprintHistory(p, rev.blueprint, '🤖 Auto-Correção QA');
-      return {
-        ...p,
-        title: rev.blueprint.projectTitle || p.title,
-        blueprint: rev.blueprint,
-        ...hist,
-        chatHistory: [
-          ...(p.chatHistory || []),
-          { role: 'director', text: `🤖 [Auto-Correção 1-Clique] ${rev.reply}`, at: now }
-        ]
-      };
+    const body = req.body || {};
+    const heal = await runAutoHealEdit(project.id, {
+      fixPrompt: body.fixPrompt,
+      dryRun: Boolean(body.dryRun),
+      expectedChecksum: body.expectedChecksum || null
     });
 
+    if (heal.dryRun) {
+      return res.json({
+        ok: true,
+        dryRun: true,
+        reply: heal.reply,
+        engine: heal.engine,
+        valid: heal.valid,
+        changes: heal.changes,
+        validation: heal.validation,
+        proposedBlueprint: heal.proposedBlueprint
+      });
+    }
+
     const lastOut = project.outputs?.[0];
-    const requestedQ = req.body?.quality;
+    const requestedQ = body.quality;
     const quality = ['hd720', 'final'].includes(requestedQ)
       ? requestedQ
       : (lastOut?.quality === 'final' ? 'final' : 'hd720');
+
+    if (body.autoRender === false) {
+      return res.json({
+        ok: true,
+        quality: null,
+        reply: heal.reply,
+        engine: heal.engine,
+        changes: heal.changes,
+        project: heal.project
+      });
+    }
 
     const queued = enqueueRenderJob(project.id, {
       useAiVisuals: true,
       quality,
       runPostQa: true,
-      initialQaScore: qa.overallScore || null
+      initialQaScore: qa.overallScore || null,
+      idempotencyKey: req.idempotencyKey || body.idempotencyKey || null
     });
 
-    res.json({ ok: true, quality, reply: rev.reply, project: queued });
+    res.json({
+      ok: true,
+      quality,
+      reply: heal.reply,
+      engine: heal.engine,
+      changes: heal.changes,
+      jobId: queued.jobId,
+      deduplicated: queued.deduplicated,
+      project: queued.project
+    });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    sendError(res, err, { requestId: req.id });
   }
 });
 
@@ -96,7 +128,7 @@ router.post('/projects/:id/visual-qa', requireApiKeyIfExternal, async (req, res)
 
     const outputs = project.outputs || [];
     if (outputs.length === 0) {
-      return res.status(400).json({ ok: false, error: 'Renderize o vídeo (Preview 480p ou Final HD) antes de rodar o Auto-QA Visual.' });
+      return res.status(400).json({ ok: false, error: 'Renderize o vídeo (Preview Rápido ou Final HD) antes de rodar o Auto-QA Visual.' });
     }
 
     const requestedFile = req.body?.fileName;
@@ -124,7 +156,7 @@ router.post('/projects/:id/visual-qa', requireApiKeyIfExternal, async (req, res)
     const updated = updateProject(project.id, p => ({ ...p, visualQa: qaRecord }));
     res.json({ ok: true, visualQa: qaRecord, project: updated });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    sendError(res, err, { requestId: req.id });
   }
 });
 
@@ -142,7 +174,7 @@ router.post('/projects/:id/thumbnail', requireApiKeyIfExternal, async (req, res)
 
     res.json({ ok: true, ctrThumbnails, project: updated, message: '🖼️ Capas CTR 9:16 e 16:9 geradas com sucesso!' });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    sendError(res, err, { requestId: req.id });
   }
 });
 
@@ -200,10 +232,14 @@ router.post('/projects/:id/ab-hooks/render', requireApiKeyIfExternal, (req, res)
       return res.status(400).json({ ok: false, error: 'Gere os 3 Ganchos A/B primeiro.' });
     }
     const quality = req.body?.quality === 'final' ? 'final' : 'hd720';
-    const queued = enqueueAbHooksRenderJob(project.id, { quality });
-    res.json({ ok: true, quality, project: queued });
+    const queued = enqueueAbHooksRenderJob(project.id, {
+      quality,
+      priority: Number(req.body?.priority) || 0,
+      idempotencyKey: req.idempotencyKey || req.body?.idempotencyKey || null
+    });
+    res.json({ ok: true, quality, jobId: queued.jobId, deduplicated: queued.deduplicated, project: queued.project });
   } catch (err) {
-    res.status(400).json({ ok: false, error: err.message });
+    sendError(res, err, { requestId: req.id });
   }
 });
 
@@ -250,12 +286,13 @@ router.post('/autoclip', requireApiKeyIfExternal, uploadLongVideo.single('video'
       removeSilences,
       brandName: blueprint.brand.name,
       brandHandle: blueprint.brand.handle,
-      brandColors: blueprint.brand.colors
+      brandColors: blueprint.brand.colors,
+      idempotencyKey: req.idempotencyKey || null
     });
 
-    res.status(201).json({ ok: true, project: queued });
+    res.status(201).json({ ok: true, project: queued.project, jobId: queued.jobId, deduplicated: queued.deduplicated });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    sendError(res, err, { requestId: req.id });
   }
 });
 
@@ -310,12 +347,13 @@ router.post('/talking-head', requireApiKeyIfExternal, uploadLongVideo.single('vi
       injectBroll,
       brandName: blueprint.brand.name,
       brandHandle: blueprint.brand.handle,
-      brandColors: blueprint.brand.colors
+      brandColors: blueprint.brand.colors,
+      idempotencyKey: req.idempotencyKey || null
     });
 
-    res.status(201).json({ ok: true, project: queued });
+    res.status(201).json({ ok: true, project: queued.project, jobId: queued.jobId, deduplicated: queued.deduplicated });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    sendError(res, err, { requestId: req.id });
   }
 });
 

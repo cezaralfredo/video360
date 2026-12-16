@@ -1,6 +1,7 @@
 import React from 'react';
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
 import { buildWordTimeline, groupIntoCaptionWindows } from '../../contracts/captionTimeline';
+import { wrapItemsBalanced } from '../../contracts/textLayout';
 
 export const KineticKaraokeCaption = ({
   narration,
@@ -30,10 +31,10 @@ export const KineticKaraokeCaption = ({
   if (windows.length === 0) return null;
 
   const currentTimeSec = frame / fps;
-  let activeWin = windows.find(w => currentTimeSec >= w.start && currentTimeSec <= w.end + 0.08);
-  if (!activeWin) {
-    activeWin = currentTimeSec < windows[0].start ? windows[0] : windows[windows.length - 1];
-  }
+  // Janelas são contínuas no tempo: usa sempre a última janela já iniciada.
+  // (Nunca "pula" para a última legenda da cena em pausas nem atrasa a próxima janela.)
+  const startedWindows = windows.filter(w => w.start <= currentTimeSec);
+  const activeWin = startedWindows.length > 0 ? startedWindows[startedWindows.length - 1] : windows[0];
 
   const winStartFrame = Math.round(activeWin.start * fps);
   const entrance = spring({
@@ -46,6 +47,30 @@ export const KineticKaraokeCaption = ({
   const activeBg = theme.activePillBg || brandAccent || '#FACC15';
   const activeTxt = theme.activePillText || '#090D16';
   const isMinimalOrCinema = captionStyle === 'cinema-sub' || captionStyle === 'minimal-apple';
+
+  const displayWords = activeWin.words.map(item => ({
+    ...item,
+    displayWord: theme.uppercase ? item.word.toUpperCase() : item.word
+  }));
+
+  // Quebra balanceada das pílulas em linhas (evita palavras órfãs em janelas longas)
+  const rows = wrapItemsBalanced(
+    displayWords,
+    w => w.displayWord,
+    isLandscape ? 46 : 24,
+    { preferPunctuation: true, penalizeStopwords: true }
+  );
+
+  // Uma única palavra ativa por vez (na fronteira entre palavras, vale a mais recente)
+  let activeWordIdx = -1;
+  if (captionMode === 'karaoke') {
+    for (let i = 0; i < displayWords.length; i++) {
+      const it = displayWords[i];
+      if (currentTimeSec >= it.start - 0.03 && currentTimeSec <= it.end + 0.06) {
+        activeWordIdx = i;
+      }
+    }
+  }
 
   return (
     <div
@@ -65,10 +90,9 @@ export const KineticKaraokeCaption = ({
         style={{
           transform: `scale(${popScale})`,
           display: 'inline-flex',
-          flexWrap: 'wrap',
-          justifyContent: 'center',
+          flexDirection: 'column',
           alignItems: 'center',
-          gap: '8px 12px',
+          gap: 2,
           padding: isMinimalOrCinema ? '14px 24px' : '16px 26px',
           borderRadius: isMinimalOrCinema ? 16 : 20,
           backgroundColor: theme.captionBoxBg || 'rgba(7, 11, 22, 0.82)',
@@ -79,41 +103,56 @@ export const KineticKaraokeCaption = ({
           maxWidth: '100%'
         }}
       >
-        {activeWin.words.map((item, idx) => {
-          const isSpeaking = captionMode === 'karaoke' && currentTimeSec >= item.start - 0.03 && currentTimeSec <= item.end + 0.06;
-          const isPast = captionMode === 'karaoke' && currentTimeSec > item.end + 0.06;
-          const wordFrame = Math.max(0, frame - Math.round(item.start * fps));
-          const pop = isSpeaking
-            ? spring({ frame: wordFrame, fps, config: { damping: 12, stiffness: 280, mass: 0.5 } })
-            : 0;
-          const wScale = isSpeaking ? interpolate(pop, [0, 1], [1.0, 1.1]) : 1;
-          const displayWord = theme.uppercase ? item.word.toUpperCase() : item.word;
+        {rows.map((row, rowIdx) => (
+          <div
+            key={`row-${rowIdx}`}
+            style={{
+              display: 'flex',
+              flexWrap: 'nowrap',
+              justifyContent: 'center',
+              alignItems: 'center',
+              gap: '6px 12px'
+            }}
+          >
+            {row.map((item, idx) => {
+              const globalIdx = displayWords.indexOf(item);
+              const isSpeaking = captionMode === 'karaoke' && activeWordIdx === globalIdx;
+              const isPast = captionMode === 'karaoke' && !isSpeaking
+                && (globalIdx < activeWordIdx || currentTimeSec > item.end + 0.06);
+              const wordFrame = Math.max(0, frame - Math.round(item.start * fps));
+              const pop = isSpeaking
+                ? spring({ frame: wordFrame, fps, config: { damping: 12, stiffness: 280, mass: 0.5 } })
+                : 0;
+              const wScale = isSpeaking ? interpolate(pop, [0, 1], [1.0, 1.1]) : 1;
 
-          return (
-            <span
-              key={`${idx}-${item.word}`}
-              style={{
-                fontFamily: captionStyle === 'cinema-sub' ? "'Montserrat', 'Liberation Sans', sans-serif" : theme.headlineFont,
-                fontWeight: captionStyle === 'minimal-apple' ? 800 : 900,
-                fontSize,
-                lineHeight: 1.18,
-                padding: isSpeaking ? '3px 13px' : '3px 4px',
-                borderRadius: 12,
-                backgroundColor: isSpeaking ? activeBg : 'transparent',
-                color: isSpeaking
-                  ? activeTxt
-                  : (isPast || captionMode === 'block'
-                    ? (captionStyle === 'cinema-sub' ? '#FEF08A' : '#FFFFFF')
-                    : 'rgba(226, 232, 240, 0.64)'),
-                transform: `scale(${wScale})`,
-                textShadow: isSpeaking ? 'none' : '0 3px 10px rgba(0,0,0,0.92)',
-                display: 'inline-block'
-              }}
-            >
-              {displayWord}
-            </span>
-          );
-        })}
+              return (
+                <span
+                  key={`${rowIdx}-${idx}-${item.word}`}
+                  style={{
+                    fontFamily: captionStyle === 'cinema-sub' ? "'Montserrat', 'Liberation Sans', sans-serif" : theme.headlineFont,
+                    fontWeight: captionStyle === 'minimal-apple' ? 800 : 900,
+                    fontSize,
+                    lineHeight: 1.18,
+                    padding: isSpeaking ? '3px 13px' : '3px 4px',
+                    borderRadius: 12,
+                    backgroundColor: isSpeaking ? activeBg : 'transparent',
+                    color: isSpeaking
+                      ? activeTxt
+                      : (isPast || captionMode === 'block'
+                        ? (captionStyle === 'cinema-sub' ? '#FEF08A' : '#FFFFFF')
+                        : 'rgba(226, 232, 240, 0.64)'),
+                    transform: `scale(${wScale})`,
+                    textShadow: isSpeaking ? 'none' : '0 3px 10px rgba(0,0,0,0.92)',
+                    display: 'inline-block',
+                    whiteSpace: 'nowrap'
+                  }}
+                >
+                  {item.displayWord}
+                </span>
+              );
+            })}
+          </div>
+        ))}
       </div>
     </div>
   );
