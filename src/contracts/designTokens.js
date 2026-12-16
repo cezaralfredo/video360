@@ -52,7 +52,7 @@ function resolveScaledFormatSpec(formatId = '9:16', quality = 'final') {
   const isDraft = quality === 'draft';
   const is720 = quality === 'hd720';
   const even = (n) => Math.max(2, Math.floor(n / 2) * 2);
-  const scaleRatio = isDraft ? 0.5 : (is720 ? (2 / 3) : 1.0);
+  const scaleRatio = isDraft ? 0.4 : (is720 ? (2 / 3) : 1.0);
 
   if (scaleRatio === 1.0) {
     return {
@@ -69,7 +69,7 @@ function resolveScaledFormatSpec(formatId = '9:16', quality = 'final') {
     ...baseSpec,
     width: even(Math.round(baseSpec.width * scaleRatio)),
     height: even(Math.round(baseSpec.height * scaleRatio)),
-    fps: isDraft ? 20 : 24,
+    fps: isDraft ? 15 : 24,
     safeTop: Math.round(baseSpec.safeTop * scaleRatio),
     safeBottom: Math.round(baseSpec.safeBottom * scaleRatio),
     baseWidth: baseSpec.width,

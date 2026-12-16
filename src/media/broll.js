@@ -968,8 +968,8 @@ function buildArtDirectorPrompt(query, artContext = {}) {
   if (narration) narrativeContextParts.push(`Spoken narration (pt-BR) that this photo MUST visually illustrate: "${narration}"`);
 
   const safeZoneRule = primaryFormat === '9:16'
-    ? 'Keep the main subject clearly framed in the center band with clean darker breathing room at the top 22% and bottom 24% for text overlays.'
-    : 'Keep the main subject balanced with clean negative space for title and lower-third captions.';
+    ? 'Full-bleed edge-to-edge vertical 9:16 photograph filling 100% of the canvas (NO black bars, NO blurred letterbox borders, NO split panels), with the main subject centered naturally in the middle of the frame.'
+    : 'Full-bleed edge-to-edge photograph filling 100% of the canvas (NO black bars, NO blurred borders), with the main subject cleanly balanced.';
 
   if (narrativeContextParts.length > 0) {
     return [

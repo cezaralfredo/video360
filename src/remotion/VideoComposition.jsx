@@ -69,7 +69,8 @@ const SceneSlide = ({
   safeTop,
   safeBottom,
   logicalWidth,
-  logicalHeight
+  logicalHeight,
+  isDraft = false
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -103,11 +104,21 @@ const SceneSlide = ({
   const bgFilterStr = [
     lutSpec.cssFilter && lutSpec.cssFilter !== 'none' ? lutSpec.cssFilter : '',
     needsSoftBg
-      ? (layout === 'quote-spotlight' || layout === 'cta-endcard'
-        ? 'blur(9px) brightness(0.42)'
-        : 'blur(6px) brightness(0.48)')
+      ? (isDraft
+        ? 'brightness(0.46)'
+        : (layout === 'quote-spotlight' || layout === 'cta-endcard'
+          ? 'blur(8px) brightness(0.42)'
+          : 'blur(5px) brightness(0.48)'))
       : ''
   ].filter(Boolean).join(' ') || 'none';
+
+  // Evita CSS blur() quadro-a-quadro em <OffthreadVideo> (gargalo de ~10x no Chromium swangle em Docker)
+  const videoFilterStr = isDraft
+    ? (needsSoftBg ? 'brightness(0.46)' : 'none')
+    : ([
+        lutSpec.cssFilter && lutSpec.cssFilter !== 'none' ? lutSpec.cssFilter : '',
+        needsSoftBg ? 'brightness(0.46)' : ''
+      ].filter(Boolean).join(' ') || 'none');
 
   const padX = isLandscape ? 88 : 60;
   const rawHeadline = String(scene.headline ?? '');
@@ -180,7 +191,7 @@ const SceneSlide = ({
                   width: '100%',
                   height: '100%',
                   objectFit: 'cover',
-                  filter: bgFilterStr,
+                  filter: videoFilterStr,
                   transform: computeVideoTransform(scene.cameraMotion, frame, splitFrame, hookPunchMult)
                 }}
               />
@@ -206,7 +217,7 @@ const SceneSlide = ({
                   width: '100%',
                   height: '100%',
                   objectFit: 'cover',
-                  filter: bgFilterStr,
+                  filter: videoFilterStr,
                   transform: computeVideoTransform('zoom-out', Math.max(0, frame - splitFrame), audioDurFrames - splitFrame, cutPopMult)
                 }}
               />
@@ -232,7 +243,7 @@ const SceneSlide = ({
             width: '100%',
             height: '100%',
             objectFit: 'cover',
-            filter: bgFilterStr,
+            filter: videoFilterStr,
             transform: computeVideoTransform(scene.cameraMotion, frame, audioDurFrames, hookPunchMult)
           }}
         />
@@ -366,6 +377,7 @@ export const VideoComposition = ({
   baseHeight = null,
   safeTop = 210,
   safeBottom = 340,
+  isDraft = false,
   scenes = []
 }) => {
   const frame = useCurrentFrame();
@@ -432,6 +444,7 @@ export const VideoComposition = ({
               safeBottom={safeBottom}
               logicalWidth={logicalW}
               logicalHeight={logicalH}
+              isDraft={isDraft}
             />
           </Sequence>
         ))}

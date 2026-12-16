@@ -144,7 +144,7 @@ async function callDirectorLlm(systemPrompt, userPrompt, llmOptions = {}) {
   if (!creds) return null;
 
   const { provider, apiKey, model, baseUrl } = creds;
-  const timeoutMs = Number(llmOptions.timeoutMs) || 40000;
+  const timeoutMs = Number(llmOptions.timeoutMs) || 75000;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const startedAt = Date.now();
@@ -265,6 +265,9 @@ async function callDirectorLlm(systemPrompt, userPrompt, llmOptions = {}) {
       if (provider !== 'opencode' && provider !== 'nvidia' && !isFreeOpenRouter) {
         payload.response_format = { type: 'json_object' };
       }
+      if (provider === 'nvidia' && /qwen|nemotron|deepseek/i.test(activeModel)) {
+        payload.chat_template_kwargs = { enable_thinking: false };
+      }
 
       const headers = {
         'Authorization': `Bearer ${apiKey}`,
@@ -278,8 +281,9 @@ async function callDirectorLlm(systemPrompt, userPrompt, llmOptions = {}) {
       let res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(payload), signal: controller.signal });
       let data = await res.json().catch(() => ({}));
 
-      if (!res.ok && (res.status === 400 || res.status === 422) && payload.response_format) {
+      if (!res.ok && (res.status === 400 || res.status === 422) && (payload.response_format || payload.chat_template_kwargs)) {
         delete payload.response_format;
+        delete payload.chat_template_kwargs;
         res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(payload), signal: controller.signal });
         data = await res.json().catch(() => ({}));
       }
