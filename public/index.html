@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=2.7.0">
+  <link rel="stylesheet" href="/css/style.css?v=2.8.0">
 </head>
 <body>
   <!-- Tela de Login (ativa quando Proteção de Acesso estiver ligada) -->
@@ -639,6 +639,14 @@
               <span id="output-meta-info" class="meta-line"></span>
             </div>
 
+            <!-- Telemetria e artefatos legíveis por máquina do último render -->
+            <div id="render-insights-bar" class="render-insights-bar hidden">
+              <span id="output-qa-score" class="jev-metric-pill info hidden"></span>
+              <span id="output-costs-info" class="jev-metric-pill info hidden"></span>
+              <a id="link-project-manifest" href="#" target="_blank" rel="noopener" class="btn-ghost-sm hidden">🧾 Manifest</a>
+              <a id="link-project-artifacts" href="#" target="_blank" rel="noopener" class="btn-ghost-sm hidden">📦 Artefatos</a>
+            </div>
+
             <!-- Painel de Capas / Thumbnails de Alto CTR -->
             <div id="ctr-thumb-box" class="ctr-thumb-box hidden">
               <div class="jev-audit-top">
@@ -1228,6 +1236,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script type="module" src="/js/app.js?v=2.7.0"></script>
+  <script type="module" src="/js/app.js?v=2.8.0"></script>
 </body>
 </html>

@@ -23,6 +23,7 @@ const {
   groupIntoCaptionWindows
 } = require('../contracts/captionTimeline');
 const { getJobContext, throwIfCancelled } = require('./runContext');
+const { recordStage, recordRenderEngine, timeStage } = require('./telemetry');
 
 function isCancellationError(err) {
   return err?.code === 'JOB_CANCELLED' || err?.code === 'JOB_TIMEOUT' || Boolean(getJobContext()?.signal?.aborted);
@@ -247,6 +248,8 @@ async function renderVideoProject({
 }) {
   const isDraft = quality === 'draft';
   const is720 = quality === 'hd720';
+  const qualityLabel = isDraft ? 'draft' : (is720 ? 'hd720' : 'final');
+  const prepStartedAt = Date.now();
   throwIfCancelled();
   fs.mkdirSync(outputDir, { recursive: true });
   const workDir = path.join(outputDir, isDraft ? 'work_draft' : (is720 ? 'work_720' : 'work'));
@@ -338,6 +341,13 @@ async function renderVideoProject({
     throwIfCancelled();
   }
 
+  recordStage({
+    stage: 'prepare_media',
+    category: 'prep',
+    durationMs: Date.now() - prepStartedAt,
+    meta: { scenesCount: preparedScenes.length, qualities: qualityLabel }
+  });
+
   // Soma das durações das cenas (estimativa antes das transições). A duração final real
   // é medida do arquivo renderizado (xfades/transições reduzem o total).
   const scenesDurationSec = Number(preparedScenes.reduce((acc, s) => acc + s.durationSec, 0).toFixed(2));
@@ -402,6 +412,7 @@ async function renderVideoProject({
         }
 
         const qualLabel = isDraft ? 'Preview Rápido' : (is720 ? '720p Rápido' : '1080p Full HD');
+        const remotionStartedAt = Date.now();
         onProgress({
           percent: 44 + Math.round((fIdx / formats.length) * 46),
           stage: 'rendering_remotion',
@@ -429,6 +440,24 @@ async function renderVideoProject({
 
         mergedDuration = (await getMediaDuration(rawMergedPath)) || scenesDurationSec;
         usedRemotion = true;
+        const remotionDurationMs = Date.now() - remotionStartedAt;
+        const remotionFps = formatSpec.fps || (isDraft ? 20 : 24);
+        recordRenderEngine({
+          engine: 'remotion',
+          format: fmtId,
+          quality: qualityLabel,
+          durationMs: remotionDurationMs,
+          frames: Math.round(mergedDuration * remotionFps),
+          fps: remotionFps
+        });
+        recordStage({
+          stage: `remotion:${fmtId}`,
+          category: 'remotion',
+          durationMs: remotionDurationMs,
+          engine: 'remotion',
+          format: fmtId,
+          quality: qualityLabel
+        });
       } catch (remErr) {
         if (isCancellationError(remErr)) throw remErr;
         console.warn(`⚠️ [Remotion Pro] Falhou em ${fmtId} (${remErr.message}). Ativando fallback FFmpeg HD...`);
@@ -437,6 +466,7 @@ async function renderVideoProject({
     }
 
     if (!usedRemotion) {
+      const ffmpegStartedAt = Date.now();
       for (let sIdx = 0; sIdx < preparedScenes.length; sIdx++) {
         const ps = preparedScenes[sIdx];
         const outSceneMp4 = path.join(workDir, `seg_${fmtSlug}_${sIdx + 1}.mp4`);
@@ -553,6 +583,25 @@ async function renderVideoProject({
         fs.writeFileSync(concatListPath, concatText, 'utf8');
         await runFfmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', concatListPath, '-c', 'copy', '-movflags', '+faststart', rawMergedPath]);
       }
+
+      const ffmpegDurationMs = Date.now() - ffmpegStartedAt;
+      const ffmpegFps = formatSpec.fps || (isDraft ? 20 : 24);
+      recordRenderEngine({
+        engine: 'ffmpeg',
+        format: fmtId,
+        quality: qualityLabel,
+        durationMs: ffmpegDurationMs,
+        frames: Math.round(mergedDuration * ffmpegFps),
+        fps: ffmpegFps
+      });
+      recordStage({
+        stage: `ffmpeg:${fmtId}`,
+        category: 'render',
+        durationMs: ffmpegDurationMs,
+        engine: 'ffmpeg',
+        format: fmtId,
+        quality: qualityLabel
+      });
     }
 
     const popLayouts = new Set(['big-stat', 'bullet-checklist', 'split-compare', 'timeline-steps', 'feature-spotlight', 'cta-endcard']);
@@ -572,7 +621,7 @@ async function renderVideoProject({
       message: `Masterizando áudio (-14 LUFS), trilha e SFX em ${fmtId}...`
     });
 
-    await mixBackgroundMusicAndSfx({
+    await timeStage('mix_audio', () => mixBackgroundMusicAndSfx({
       inputVideoPath: rawMergedPath,
       outputVideoPath: finalMp4Path,
       durationSec: Number(mergedDuration.toFixed(2)),
@@ -583,21 +632,21 @@ async function renderVideoProject({
       musicVolume: blueprint.audio?.musicVolume ?? 0.24,
       sfxEnabled: blueprint.audio?.sfxEnabled !== false,
       customMusicPath: blueprint.audio?.customMusicPath || null
-    });
+    }), { category: 'mixing', format: fmtId, quality: qualityLabel });
 
     const thumbName = isDraft
       ? `thumb_draft_${fmtSlug}.jpg`
       : (is720 ? `thumb_720p_${fmtSlug}.jpg` : `thumb_${fmtSlug}.jpg`);
     const thumbPath = path.join(outputDir, thumbName);
     try {
-      await runFfmpeg([
+      await timeStage('thumbnail', () => runFfmpeg([
         '-y',
         '-i', finalMp4Path,
         '-ss', thumbnailTimestampSec.toFixed(2),
         '-vframes', '1',
         '-q:v', '3',
         thumbPath
-      ]);
+      ]), { category: 'thumbnail', format: fmtId, quality: qualityLabel });
     } catch {}
 
     // Mede a duração real do MP4 final (já com transições e mixagem de áudio)

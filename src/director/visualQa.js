@@ -17,13 +17,23 @@ async function callVisionCriticJson({ imgBase64, prompt, timeoutMs = 28000 }) {
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const startedAt = Date.now();
+  const { recordLlmCall } = require('../engine/telemetry');
 
   try {
     let rawText = '';
+    let resolvedModel = creds.model || null;
+    let usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+    const toUsage = (input, output) => {
+      const inputTokens = Number(input) || 0;
+      const outputTokens = Number(output) || 0;
+      return { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens };
+    };
     const { provider, apiKey, model, baseUrl } = creds;
 
     if (provider === 'gemini') {
       const m = model || 'gemini-2.0-flash';
+      resolvedModel = m;
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(apiKey)}`;
       const res = await fetch(url, {
         method: 'POST',
@@ -43,12 +53,15 @@ async function callVisionCriticJson({ imgBase64, prompt, timeoutMs = 28000 }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error?.message || `Gemini Vision HTTP ${res.status}`);
       rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      usage = toUsage(data?.usageMetadata?.promptTokenCount, data?.usageMetadata?.candidatesTokenCount);
     } else if (provider === 'anthropic') {
+      const m = model || 'claude-3-5-sonnet-latest';
+      resolvedModel = m;
       const res = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: model || 'claude-3-5-sonnet-latest',
+          model: m,
           max_tokens: 900,
           messages: [{
             role: 'user',
@@ -63,6 +76,7 @@ async function callVisionCriticJson({ imgBase64, prompt, timeoutMs = 28000 }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error?.message || `Anthropic Vision HTTP ${res.status}`);
       rawText = data?.content?.[0]?.text || '';
+      usage = toUsage(data?.usage?.input_tokens, data?.usage?.output_tokens);
     } else {
       const endpoints = {
         openai: 'https://api.openai.com/v1/chat/completions',
@@ -85,6 +99,7 @@ async function callVisionCriticJson({ imgBase64, prompt, timeoutMs = 28000 }) {
         const hasVisionInName = /(-vl\b|vision|omni|gemma-3)/i.test(String(model || ''));
         visionModel = hasVisionInName ? model : 'nvidia/nemotron-3.5-super-vl-120b-a12b';
       }
+      resolvedModel = visionModel;
 
       const res = await fetch(url, {
         method: 'POST',
@@ -105,12 +120,22 @@ async function callVisionCriticJson({ imgBase64, prompt, timeoutMs = 28000 }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error?.message || data?.detail || data?.message || `Vision HTTP ${res.status}`);
       rawText = data?.choices?.[0]?.message?.content || '';
+      usage = toUsage(data?.usage?.prompt_tokens, data?.usage?.completion_tokens);
     }
 
     const cleaned = String(rawText || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
     const match = cleaned.match(/\{[\s\S]*\}/);
     if (!match) throw new Error('Modelo de visão não retornou JSON válido.');
-    return { parsed: JSON.parse(match[0]), engine: `${provider}/${model}` };
+    recordLlmCall({
+      provider,
+      model: resolvedModel || model || 'unknown',
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      totalTokens: usage.totalTokens,
+      task: 'visual_qa',
+      durationMs: Date.now() - startedAt
+    });
+    return { parsed: JSON.parse(match[0]), engine: `${provider}/${resolvedModel || model}`, usage };
   } finally {
     clearTimeout(timer);
   }

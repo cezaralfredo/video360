@@ -14,6 +14,8 @@ const {
   generateContactSheetForProject
 } = require('../../engine/qa');
 const { requireApiKeyIfExternal } = require('../middlewares/security');
+const { getProjectCostsSummary } = require('../../db/repositories/metricsRepo');
+const { normalizeCosts } = require('../../engine/artifacts');
 
 const router = express.Router();
 
@@ -164,6 +166,35 @@ router.get('/projects/:id/subtitles.:ext', requireApiKeyIfExternal, (req, res) =
       res.setHeader('Content-Disposition', `attachment; filename="subtitles.${ext}"`);
     }
     res.send(content);
+  } catch (err) {
+    sendError(res, err, { requestId: req.id });
+  }
+});
+
+router.get('/projects/:id/costs', requireApiKeyIfExternal, (req, res) => {
+  try {
+    const project = requireProject(req.params.id);
+    const summary = getProjectCostsSummary(project.id);
+    const costs = normalizeCosts(project.costs || {
+      ...summary.totals,
+      source: summary.totals.jobsTracked > 0 ? 'telemetry' : undefined,
+      tracked: summary.totals.jobsTracked > 0
+    });
+    res.json({
+      ok: true,
+      projectId: project.id,
+      currency: costs.currency,
+      estimatedTotal: costs.estimatedTotal,
+      costs,
+      totals: summary.totals,
+      jobs: summary.jobs.map(j => ({
+        jobId: j.jobId,
+        jobType: j.jobType,
+        createdAt: j.createdAt,
+        summary: j.metrics?.summary || null,
+        costs: j.costs
+      }))
+    });
   } catch (err) {
     sendError(res, err, { requestId: req.id });
   }

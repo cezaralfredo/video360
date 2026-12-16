@@ -11,6 +11,8 @@ const {
   getProjectById
 } = require('../../engine/jobQueue');
 const { requireApiKeyIfExternal } = require('../middlewares/security');
+const { getJobMetrics, getProjectCostsSummary, listJobMetrics } = require('../../db/repositories/metricsRepo');
+const { normalizeCosts } = require('../../engine/artifacts');
 
 const router = express.Router();
 
@@ -39,13 +41,54 @@ router.get('/jobs/active', requireApiKeyIfExternal, (req, res) => {
   });
 });
 
+router.get('/jobs/metrics', requireApiKeyIfExternal, (req, res) => {
+  try {
+    const items = listJobMetrics({
+      projectId: req.query.projectId ? String(req.query.projectId) : undefined,
+      jobType: req.query.type ? String(req.query.type) : undefined,
+      limit: Number(req.query.limit) || 50
+    });
+    res.json({ ok: true, count: items.length, items });
+  } catch (err) {
+    sendError(res, err, { requestId: req.id });
+  }
+});
+
 router.get('/jobs/:id', requireApiKeyIfExternal, (req, res) => {
   try {
     const found = getJobWithProject(req.params.id);
     if (!found) {
       throw new AppError('JOB_NOT_FOUND', `Job "${req.params.id}" não encontrado.`, { status: 404 });
     }
-    res.json({ ok: true, ...found });
+    const metricRow = getJobMetrics(req.params.id);
+    res.json({
+      ok: true,
+      ...found,
+      metrics: metricRow?.metrics || null,
+      costs: metricRow?.costs || null
+    });
+  } catch (err) {
+    sendError(res, err, { requestId: req.id });
+  }
+});
+
+router.get('/jobs/:id/metrics', requireApiKeyIfExternal, (req, res) => {
+  try {
+    const job = getJob(req.params.id);
+    if (!job) {
+      throw new AppError('JOB_NOT_FOUND', `Job "${req.params.id}" não encontrado.`, { status: 404 });
+    }
+    const metricRow = getJobMetrics(req.params.id);
+    res.json({
+      ok: true,
+      jobId: job.id,
+      projectId: job.projectId,
+      type: job.type,
+      status: job.status,
+      tracked: Boolean(metricRow),
+      metrics: metricRow?.metrics || null,
+      costs: metricRow?.costs || null
+    });
   } catch (err) {
     sendError(res, err, { requestId: req.id });
   }

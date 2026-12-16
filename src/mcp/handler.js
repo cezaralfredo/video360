@@ -62,6 +62,29 @@ const {
   generateContactSheetForProject,
   runAutoHealEdit
 } = require('../engine/qa');
+const { getJobMetrics, listJobMetrics, getProjectCostsSummary } = require('../db/repositories/metricsRepo');
+const { normalizeCosts } = require('../engine/artifacts');
+const {
+  createLibraryItem,
+  getLibraryItem,
+  listLibraryItems,
+  updateLibraryItem,
+  createLibraryItemVersion,
+  deleteLibraryItem,
+  applyLibraryItem
+} = require('../engine/library');
+const { runBatchOperations, getBatchReport, listBatches } = require('../engine/batch');
+const {
+  registerWebhook,
+  listWebhooks,
+  updateWebhook,
+  removeWebhook,
+  listWebhookDeliveries,
+  replayWebhookDelivery,
+  processDueWebhookDeliveries,
+  WEBHOOK_EVENTS
+} = require('../engine/webhooks');
+const { listAgentEvents } = require('../db/repositories/eventsRepo');
 
 /**
  * Servidor MCP (Model Context Protocol — JSON-RPC 2.0) do Video360 Studio.
@@ -560,6 +583,261 @@ const MCP_TOOLS = [
         idempotencyKey: idempotencyProp
       },
       required: ['sourceVideoPath']
+    }
+  },
+
+  // ── Observabilidade, custos reais e telemetria ───────────────────────────
+  {
+    name: 'get_job_metrics',
+    description: 'Retorna métricas reais e custos estimados de um job (tokens LLM por modelo, caracteres/requisições TTS, tempo por etapa e render engines).',
+    inputSchema: { type: 'object', properties: { jobId: jobIdProp }, required: ['jobId'] }
+  },
+  {
+    name: 'list_job_metrics',
+    description: 'Lista métricas/custos persistidos (job_metrics) por projeto e tipo de job.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: projectIdProp,
+        type: { type: 'string', enum: ['render', 'ab_hooks', 'autoclip', 'talking_head'] },
+        limit: { type: 'integer', minimum: 1, maximum: 200 }
+      }
+    }
+  },
+  {
+    name: 'get_project_costs',
+    description: 'Retorna o resumo consolidado de custos reais do projeto (agregado por categoria/provedor/modelo e por job).',
+    inputSchema: { type: 'object', properties: { projectId: projectIdProp }, required: ['projectId'] }
+  },
+
+  // ── Biblioteca de ativos e receitas versionadas ──────────────────────────
+  {
+    name: 'list_library_items',
+    description: 'Lista itens da biblioteca versionada (templates de Blueprint, brand kits, receitas de operações e mídias reutilizáveis) com filtros por tipo, tag ou busca textual.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['template', 'brand_kit', 'recipe', 'media'] },
+        tag: { type: 'string' },
+        q: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 200 },
+        offset: { type: 'integer' },
+        includeData: { type: 'boolean' }
+      }
+    }
+  },
+  {
+    name: 'get_library_item',
+    description: 'Retorna um item da biblioteca (versão atual ou específica) incluindo dados, checksum e histórico resumido de versões.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        itemId: { type: 'string' },
+        version: { type: 'integer', minimum: 1 },
+        includeVersions: { type: 'boolean' }
+      },
+      required: ['itemId']
+    }
+  },
+  {
+    name: 'create_library_item',
+    description: 'Cria item versionado na biblioteca (v1): kind=template (parcial de Blueprint), brand_kit (marca), recipe (operations tipadas; suporta variáveis {{nome}}) ou media (arquivo local reutilizável).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['template', 'brand_kit', 'recipe', 'media'] },
+        name: { type: 'string' },
+        description: { type: 'string' },
+        tags: { type: 'array', items: { type: 'string' } },
+        data: { type: 'object' },
+        metadata: { type: 'object' },
+        changelog: { type: 'string' }
+      },
+      required: ['kind', 'name', 'data']
+    }
+  },
+  {
+    name: 'update_library_item',
+    description: 'Atualiza metadados (nome, descrição, tags) de um item da biblioteca sem criar nova versão de conteúdo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        itemId: { type: 'string' },
+        name: { type: 'string' },
+        description: { type: 'string' },
+        tags: { type: 'array', items: { type: 'string' } }
+      },
+      required: ['itemId']
+    }
+  },
+  {
+    name: 'create_library_item_version',
+    description: 'Cria uma nova versão imutável de conteúdo para um item da biblioteca existente (incrementa currentVersion e recalcula checksum).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        itemId: { type: 'string' },
+        data: { type: 'object' },
+        metadata: { type: 'object' },
+        changelog: { type: 'string' }
+      },
+      required: ['itemId', 'data']
+    }
+  },
+  {
+    name: 'apply_library_item',
+    description: 'Aplica um item da biblioteca a um projeto com edição transacional (dryRun suportado): template/brand_kit/recipe via operações estruturadas e media em uma cena (sceneIndex/sceneId).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        itemId: { type: 'string' },
+        projectId: projectIdProp,
+        version: { type: 'integer', minimum: 1 },
+        dryRun: { type: 'boolean' },
+        expectedChecksum: { type: 'string' },
+        expectedUpdatedAt: { type: 'string' },
+        sceneIndex: { type: 'integer', minimum: 1 },
+        sceneId: { type: 'string' },
+        mediaName: { type: 'string' },
+        variables: { type: 'object' },
+        includeBlueprint: { type: 'boolean' }
+      },
+      required: ['itemId', 'projectId']
+    }
+  },
+  {
+    name: 'delete_library_item',
+    description: 'Remove um item da biblioteca e todas as suas versões.',
+    inputSchema: { type: 'object', properties: { itemId: { type: 'string' } }, required: ['itemId'] }
+  },
+
+  // ── Operações em lote ────────────────────────────────────────────────────
+  {
+    name: 'run_batch_operation',
+    description: 'Executa operação em lote em múltiplos projetos com isolamento de falhas e relatório consolidado persistido (batchId): render (enfileira), edit (edição estruturada), qa (QA fechado) ou apply_library.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        operation: { type: 'string', enum: ['render', 'edit', 'qa', 'apply_library'] },
+        items: {
+          type: 'array',
+          items: { type: 'object' },
+          description: 'Itens por projeto: { projectId, ...opções específicas da operação }'
+        },
+        projectIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Atalho: lista de projectIds usando "options" compartilhadas'
+        },
+        options: { type: 'object', description: 'Opções compartilhadas (ex: quality, operations, itemId, dryRun)' },
+        stopOnError: { type: 'boolean' },
+        batchId: { type: 'string' }
+      },
+      required: ['operation']
+    }
+  },
+  {
+    name: 'get_batch_report',
+    description: 'Retorna o relatório consolidado persistido de um lote (batchId): status por item, erros, jobIds e resumo.',
+    inputSchema: { type: 'object', properties: { batchId: { type: 'string' } }, required: ['batchId'] }
+  },
+  {
+    name: 'list_batches',
+    description: 'Lista os lotes concluídos mais recentes com resumo.',
+    inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 100 } } }
+  },
+
+  // ── Webhooks assinados, entregas persistentes e eventos/SSE ──────────────
+  {
+    name: 'register_webhook',
+    description: 'Registra webhook assinado (HMAC-SHA256 em X-Video360-Signature sobre "<timestamp>.<body>") para eventos video.rendered, video.preview_ready, video.render_failed, video.cancelled, batch.completed ou webhook.test. Retorna o secret apenas na criação.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string' },
+        events: { type: 'array', items: { type: 'string', enum: WEBHOOK_EVENTS } },
+        secret: { type: 'string', description: 'Opcional (mín. 8 chars). Se omitido, um secret forte é gerado.' },
+        projectId: projectIdProp,
+        description: { type: 'string' },
+        active: { type: 'boolean' }
+      },
+      required: ['url']
+    }
+  },
+  {
+    name: 'list_webhooks',
+    description: 'Lista webhooks registrados (segredos mascarados) com filtros por projeto, status e evento.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: projectIdProp,
+        active: { type: 'boolean' },
+        event: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 200 }
+      }
+    }
+  },
+  {
+    name: 'update_webhook',
+    description: 'Atualiza URL/eventos/descrição/status de um webhook; rotateSecret=true gera novo segredo e o retorna uma única vez.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        webhookId: { type: 'string' },
+        url: { type: 'string' },
+        events: { type: 'array', items: { type: 'string' } },
+        description: { type: 'string' },
+        active: { type: 'boolean' },
+        rotateSecret: { type: 'boolean' }
+      },
+      required: ['webhookId']
+    }
+  },
+  {
+    name: 'delete_webhook',
+    description: 'Remove um webhook registrado (entregas já criadas permanecem no histórico).',
+    inputSchema: { type: 'object', properties: { webhookId: { type: 'string' } }, required: ['webhookId'] }
+  },
+  {
+    name: 'list_webhook_deliveries',
+    description: 'Lista entregas de webhooks persistidas (pending/delivered/failed) com tentativas, status HTTP, erros e próximo agendamento.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        webhookId: { type: 'string' },
+        projectId: projectIdProp,
+        jobId: jobIdProp,
+        status: { type: 'string', enum: ['pending', 'delivered', 'failed'] },
+        event: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 200 },
+        offset: { type: 'integer' }
+      }
+    }
+  },
+  {
+    name: 'replay_webhook_delivery',
+    description: 'Reexecuta imediatamente uma entrega de webhook (reinicia tentativas e tenta POST assinado agora).',
+    inputSchema: { type: 'object', properties: { deliveryId: { type: 'string' } }, required: ['deliveryId'] }
+  },
+  {
+    name: 'process_due_webhooks',
+    description: 'Processa manualmente a fila de entregas de webhook vencidas (retentativas com backoff).',
+    inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 100 } } }
+  },
+  {
+    name: 'list_events',
+    description: 'Lista eventos persistidos de agentes (agent_events) com cursor afterId para polling incremental; use /api/events/stream (SSE) para streaming com replay por Last-Event-ID.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: projectIdProp,
+        jobId: jobIdProp,
+        batchId: { type: 'string' },
+        eventType: { type: 'string' },
+        afterId: { type: 'integer', minimum: 0 },
+        limit: { type: 'integer', minimum: 1, maximum: 500 },
+        order: { type: 'string', enum: ['asc', 'desc'] }
+      }
     }
   }
 ];
@@ -1321,6 +1599,222 @@ async function executeMcpTool(toolName, args = {}) {
       return { ok: true, jobId: queued.jobId, deduplicated: queued.deduplicated, project: queued.project };
     }
 
+    // ── Observabilidade, custos reais e telemetria ────────────────────────
+    case 'get_job_metrics': {
+      const job = getJob(a.jobId);
+      if (!job) {
+        throw new AppError('JOB_NOT_FOUND', `Job "${a.jobId}" não encontrado.`, { status: 404, details: { jobId: a.jobId } });
+      }
+      const row = getJobMetrics(job.id);
+      return {
+        ok: true,
+        jobId: job.id,
+        projectId: job.projectId,
+        type: job.type,
+        status: job.status,
+        tracked: Boolean(row),
+        metrics: row?.metrics || null,
+        costs: row?.costs || null
+      };
+    }
+
+    case 'list_job_metrics': {
+      const items = listJobMetrics({
+        projectId: a.projectId,
+        jobType: a.type || a.jobType,
+        limit: a.limit
+      });
+      return { ok: true, count: items.length, items };
+    }
+
+    case 'get_project_costs': {
+      const project = requireProjectOrThrow(a.projectId);
+      const summary = getProjectCostsSummary(project.id);
+      const costs = normalizeCosts(project.costs || {
+        ...summary.totals,
+        source: summary.totals.jobsTracked > 0 ? 'telemetry' : undefined,
+        tracked: summary.totals.jobsTracked > 0
+      });
+      return {
+        ok: true,
+        projectId: project.id,
+        currency: costs.currency,
+        estimatedTotal: costs.estimatedTotal,
+        costs,
+        totals: summary.totals,
+        jobs: summary.jobs.map(j => ({
+          jobId: j.jobId,
+          jobType: j.jobType,
+          createdAt: j.createdAt,
+          summary: j.metrics?.summary || null,
+          costs: j.costs
+        }))
+      };
+    }
+
+    // ── Biblioteca versionada ─────────────────────────────────────────────
+    case 'list_library_items': {
+      const res = listLibraryItems({
+        kind: a.kind,
+        tag: a.tag,
+        q: a.q,
+        limit: a.limit,
+        offset: a.offset,
+        includeData: a.includeData !== false
+      });
+      return { ok: true, ...res };
+    }
+
+    case 'get_library_item': {
+      const item = getLibraryItem(a.itemId, {
+        version: a.version,
+        includeVersions: a.includeVersions !== false
+      });
+      return { ok: true, item };
+    }
+
+    case 'create_library_item': {
+      const item = createLibraryItem({
+        kind: a.kind,
+        name: a.name,
+        description: a.description,
+        tags: a.tags,
+        data: a.data,
+        metadata: a.metadata,
+        changelog: a.changelog
+      });
+      return { ok: true, item };
+    }
+
+    case 'update_library_item': {
+      const item = updateLibraryItem(a.itemId, {
+        name: a.name,
+        description: a.description,
+        tags: a.tags
+      });
+      return { ok: true, item };
+    }
+
+    case 'create_library_item_version': {
+      const item = createLibraryItemVersion(a.itemId, {
+        data: a.data,
+        metadata: a.metadata,
+        changelog: a.changelog
+      });
+      return { ok: true, item };
+    }
+
+    case 'apply_library_item': {
+      return applyLibraryItem({
+        itemId: a.itemId,
+        projectId: a.projectId,
+        version: a.version,
+        dryRun: Boolean(a.dryRun),
+        expectedChecksum: a.expectedChecksum || null,
+        expectedUpdatedAt: a.expectedUpdatedAt || null,
+        sceneIndex: a.sceneIndex,
+        sceneId: a.sceneId,
+        mediaName: a.mediaName || null,
+        variables: a.variables || null,
+        includeBlueprint: a.includeBlueprint !== false
+      });
+    }
+
+    case 'delete_library_item':
+      return deleteLibraryItem(a.itemId);
+
+    // ── Operações em lote ─────────────────────────────────────────────────
+    case 'run_batch_operation': {
+      return runBatchOperations({
+        operation: a.operation,
+        items: a.items,
+        projectIds: a.projectIds,
+        options: a.options,
+        stopOnError: Boolean(a.stopOnError),
+        batchId: a.batchId || null
+      });
+    }
+
+    case 'get_batch_report': {
+      return { ok: true, report: getBatchReport(a.batchId) };
+    }
+
+    case 'list_batches': {
+      return { ok: true, ...listBatches({ limit: a.limit }) };
+    }
+
+    // ── Webhooks assinados e eventos ──────────────────────────────────────
+    case 'register_webhook': {
+      const webhook = registerWebhook({
+        url: a.url,
+        events: a.events,
+        secret: a.secret,
+        projectId: a.projectId,
+        description: a.description,
+        active: a.active
+      });
+      return { ok: true, webhook };
+    }
+
+    case 'list_webhooks': {
+      return { ok: true, ...listWebhooks({
+        projectId: a.projectId,
+        active: a.active,
+        event: a.event,
+        limit: a.limit
+      }) };
+    }
+
+    case 'update_webhook': {
+      const webhook = updateWebhook(a.webhookId, {
+        url: a.url,
+        events: a.events,
+        description: a.description,
+        active: a.active,
+        rotateSecret: a.rotateSecret
+      });
+      return { ok: true, webhook };
+    }
+
+    case 'delete_webhook':
+      return { ok: true, ...removeWebhook(a.webhookId) };
+
+    case 'list_webhook_deliveries': {
+      const res = listWebhookDeliveries({
+        webhookId: a.webhookId,
+        projectId: a.projectId,
+        jobId: a.jobId,
+        status: a.status,
+        event: a.event,
+        limit: a.limit,
+        offset: a.offset
+      });
+      return { ok: true, ...res };
+    }
+
+    case 'replay_webhook_delivery': {
+      const delivery = await replayWebhookDelivery(a.deliveryId);
+      return { ok: true, delivery, replayed: true };
+    }
+
+    case 'process_due_webhooks': {
+      const result = await processDueWebhookDeliveries({ limit: a.limit });
+      return { ok: true, ...result };
+    }
+
+    case 'list_events': {
+      const res = listAgentEvents({
+        projectId: a.projectId,
+        jobId: a.jobId,
+        batchId: a.batchId,
+        eventType: a.eventType,
+        afterId: a.afterId,
+        limit: a.limit,
+        order: a.order === 'desc' ? 'desc' : 'asc'
+      });
+      return { ok: true, ...res };
+    }
+
     default:
       throw new AppError('INVALID_OPERATION', `Ferramenta MCP desconhecida: "${toolName}".`, {
         status: 400,
@@ -1342,7 +1836,7 @@ async function handleMcpJsonRpc(body = {}, ctx = {}) {
           protocolVersion: '2024-11-05',
           serverInfo: { name: 'video360-studio-mcp', version: APP_VERSION },
           capabilities: { tools: {} },
-          instructions: 'Video360 Studio Agent-First: crie/edite Blueprints com operações estruturadas (edit_video_blueprint com dryRun), enfileire renders (render_video_project) e acompanhe por jobId (get_job/cancel_job/retry_job). Valide com validate_video_blueprint, rode QA fechado (run_project_qa) e consuma artefatos legíveis por máquina (get_project_manifest, get_subtitles, get_project_artifacts). Use transpose idempotencyKey em operações mutantes.'
+          instructions: 'Video360 Studio Agent-First: crie/edite Blueprints com operações estruturadas (edit_video_blueprint com dryRun), enfileire renders (render_video_project), rode lotes (run_batch_operation) e acompanhe por jobId (get_job/get_job_metrics/get_project_costs). Reutilize templates/brand kits/receitas/mídias versionadas (list_library_items/apply_library_item), valide com validate_video_blueprint, rode QA fechado (run_project_qa), consuma artefatos legíveis por máquina (get_project_manifest, get_subtitles, get_project_artifacts), registre webhooks assinados (register_webhook/list_webhook_deliveries) e consuma eventos via list_events ou SSE em GET /api/events/stream (cursor afterId/Last-Event-ID). Use idempotencyKey em operações mutantes.'
         }
       };
     }

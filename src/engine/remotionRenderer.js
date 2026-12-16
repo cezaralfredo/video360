@@ -4,6 +4,7 @@ const path = require('path');
 const http = require('http');
 const { AppError } = require('../contracts/errors');
 const { getJobContext, throwIfCancelled, cancellationError } = require('./runContext');
+const { timeStage } = require('./telemetry');
 
 /**
  * Motor de Renderização Cinematográfica Remotion Pro (Video360 Studio v2.6)
@@ -168,7 +169,9 @@ async function renderFormatWithRemotion({
 }) {
   const { selectComposition, renderMedia, makeCancelSignal, isUserCancelledRender } = require('@remotion/renderer');
   throwIfCancelled();
-  const bundleLocation = await getOrBuildRemotionBundle();
+  const bundleLocation = await timeStage('remotion_bundle', () => getOrBuildRemotionBundle(), {
+    category: 'remotion_sub'
+  });
   throwIfCancelled();
 
   // Mapeia todos os arquivos locais das cenas para o micro-servidor HTTP efêmero
@@ -269,7 +272,7 @@ async function renderFormatWithRemotion({
     throwIfCancelled();
 
     try {
-      await renderMedia({
+      await timeStage('remotion_render_media', () => renderMedia({
         composition,
         serveUrl: bundleLocation,
         codec: 'h264',
@@ -286,7 +289,7 @@ async function renderFormatWithRemotion({
         onProgress: ({ progress }) => {
           onProgress(Math.max(0, Math.min(1, progress)));
         }
-      });
+      }), { category: 'remotion_sub', engine: 'remotion', format: formatSpec.id || null, quality });
     } catch (renderErr) {
       if (jobCtx?.signal?.aborted || isUserCancelledRender?.(renderErr)) {
         throw cancellationError(jobCtx?.signal?.reason);

@@ -110,6 +110,101 @@ function initSchema(db) {
       body_json TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS job_metrics (
+      job_id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      job_type TEXT NOT NULL,
+      metrics_json TEXT NOT NULL,
+      costs_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_job_metrics_project ON job_metrics(project_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS library_items (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      tags_json TEXT NOT NULL DEFAULT '[]',
+      current_version INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_library_kind ON library_items(kind, updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS library_item_versions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      item_id TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      data_json TEXT NOT NULL,
+      metadata_json TEXT NOT NULL DEFAULT '{}',
+      changelog TEXT NOT NULL DEFAULT '',
+      checksum TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      UNIQUE(item_id, version),
+      FOREIGN KEY (item_id) REFERENCES library_items(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_library_versions_item ON library_item_versions(item_id, version DESC);
+
+    CREATE TABLE IF NOT EXISTS webhooks (
+      id TEXT PRIMARY KEY,
+      project_id TEXT,
+      url TEXT NOT NULL,
+      secret TEXT NOT NULL,
+      events_json TEXT NOT NULL DEFAULT '[]',
+      description TEXT NOT NULL DEFAULT '',
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_webhooks_active ON webhooks(active);
+    CREATE INDEX IF NOT EXISTS idx_webhooks_project ON webhooks(project_id, active);
+
+    CREATE TABLE IF NOT EXISTS webhook_deliveries (
+      id TEXT PRIMARY KEY,
+      webhook_id TEXT,
+      project_id TEXT,
+      job_id TEXT,
+      event TEXT NOT NULL,
+      url TEXT NOT NULL,
+      secret TEXT,
+      payload_json TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      max_attempts INTEGER NOT NULL DEFAULT 6,
+      next_attempt_at TEXT,
+      last_attempt_at TEXT,
+      last_status_code INTEGER,
+      last_error TEXT,
+      last_response_body TEXT,
+      delivered_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (webhook_id) REFERENCES webhooks(id) ON DELETE SET NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_due ON webhook_deliveries(status, next_attempt_at);
+    CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_project ON webhook_deliveries(project_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS agent_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id TEXT,
+      job_id TEXT,
+      batch_id TEXT,
+      event_type TEXT NOT NULL,
+      payload_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_agent_events_project ON agent_events(project_id, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_agent_events_job ON agent_events(job_id, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_agent_events_type ON agent_events(event_type, id DESC);
   `);
 
   // Migração incremental para bancos existentes (SQLite ALTER TABLE ADD COLUMN)

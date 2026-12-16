@@ -1,6 +1,5 @@
 const fs = require('fs');
 const path = require('path');
-const EventEmitter = require('events');
 const { DATA_DIR } = require('../db');
 const {
   createProjectRecord,
@@ -32,6 +31,8 @@ const {
   recoverJobsOnStartup
 } = require('../db/repositories/jobRepo');
 const { AppError } = require('../contracts/errors');
+const { saveJobMetrics, getProjectCostsSummary } = require('../db/repositories/metricsRepo');
+const { getTelemetrySnapshot } = require('./telemetry');
 const {
   createJobContext,
   runWithJobContext,
@@ -39,6 +40,8 @@ const {
   cancellationError,
   killContextChildren
 } = require('./runContext');
+const { progressBus, publishEvent, emitTransientProjectEvent } = require('./eventHub');
+const { dispatchWebhookEvent } = require('./webhooks');
 const { renderVideoProject } = require('./renderer');
 const { runAutoClipPipeline } = require('../media/autoClipper');
 const { runTalkingHeadPipeline } = require('../media/talkingHead');
@@ -49,9 +52,6 @@ const { reviseVideoBlueprint } = require('../director');
 const OUTPUT_DIR = path.join(__dirname, '..', '..', 'output');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(OUTPUT_DIR, { recursive: true });
-
-const progressBus = new EventEmitter();
-progressBus.setMaxListeners(120);
 
 let isWorkerRunning = false;
 let activeRuntime = null;
@@ -75,13 +75,58 @@ function cloneJson(obj) {
   return JSON.parse(JSON.stringify(obj));
 }
 
-function emitProjectEvent(projectId, eventName, payload) {
-  progressBus.emit(`project:${projectId}`, { event: eventName, data: payload });
+function emitProjectEvent(projectId, eventName, payload, meta = {}) {
+  emitTransientProjectEvent(projectId, eventName, payload, meta);
 }
 
 function emitAndStoreProgress(projectId, prog) {
   updateProjectProgressFast(projectId, prog);
   emitProjectEvent(projectId, 'progress', prog);
+}
+
+/**
+ * Persiste telemetria/custos reais do job em job_metrics e agrega em project.costs.
+ * Deve ser chamada antes de gerar os artefatos (manifest.json) para refletir custos atualizados.
+ */
+function persistJobTelemetry({ jobContext, jobId, projectId, jobType, totalStageLabel = 'job_total' }) {
+  try {
+    const snapshot = getTelemetrySnapshot({
+      context: jobContext,
+      collector: jobContext?.telemetry || null,
+      jobId,
+      projectId,
+      jobType,
+      startedAtMs: jobContext?.startedAtMs,
+      finishedAtMs: Date.now(),
+      totalStageLabel
+    });
+    saveJobMetrics({ jobId, projectId, jobType, metrics: snapshot });
+
+    let projectCosts = null;
+    const project = getProjectById(projectId);
+    if (project) {
+      const { totals } = getProjectCostsSummary(projectId);
+      projectCosts = {
+        ...totals,
+        source: 'telemetry',
+        tracked: true,
+        pricingVersion: snapshot.costs?.pricingVersion || null,
+        lastJobId: jobId,
+        lastJobCostUsd: snapshot.costs?.estimatedTotal ?? 0,
+        updatedAt: new Date().toISOString()
+      };
+      updateProject(projectId, p => ({ ...p, costs: projectCosts }));
+    }
+    return {
+      snapshot,
+      summary: snapshot.summary,
+      costs: snapshot.costs,
+      projectCosts
+    };
+  } catch (err) {
+    console.warn(`⚠️ [Telemetria] Falha ao persistir métricas do job ${jobId}: ${err.message}`);
+    return null;
+  }
 }
 
 /**
@@ -156,41 +201,8 @@ async function downloadSourceImageIfNeeded(sourceImageUrl, projDir) {
   }
 }
 
-function buildWebhookHeaders() {
-  const headers = { 'Content-Type': 'application/json' };
-  if (process.env.SOCIAL360_API_TOKEN) {
-    headers['Authorization'] = `Bearer ${process.env.SOCIAL360_API_TOKEN}`;
-  }
-  if (process.env.VIDEO360_API_KEY) {
-    headers['X-Video360-Key'] = process.env.VIDEO360_API_KEY;
-  }
-  return headers;
-}
-
-async function postWebhookWithRetry(url, payload, { attempts = 2 } = {}) {
-  let lastErr = null;
-  for (let i = 0; i < attempts; i++) {
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        signal: AbortSignal.timeout(15000),
-        headers: buildWebhookHeaders(),
-        body: JSON.stringify(payload)
-      });
-      if (res.ok) return true;
-      lastErr = new Error(`HTTP ${res.status}`);
-    } catch (err) {
-      lastErr = err;
-    }
-    if (i < attempts - 1) {
-      await new Promise(r => setTimeout(r, 400 * (i + 1)));
-    }
-  }
-  throw lastErr || new Error('Falha desconhecida no webhook');
-}
-
 async function notifyCompletionWebhook(project, meta = {}) {
-  if (!project.webhookUrl || !project.webhookUrl.startsWith('http')) return;
+  if (!project?.id) return [];
   const baseUrl = (process.env.BASE_URL || `http://localhost:${process.env.PORT || 3002}`).replace(/\/+$/, '');
   const fullOutputs = (project.outputs || []).map(o => ({
     ...o,
@@ -198,47 +210,95 @@ async function notifyCompletionWebhook(project, meta = {}) {
     absoluteThumbUrl: o.thumbUrl ? `${baseUrl}${o.thumbUrl}` : null
   }));
   const primary = fullOutputs.find(o => o.format === '9:16') || fullOutputs[0] || null;
+  const event = meta.event || (meta.quality === 'draft' || project.status === 'preview_ready'
+    ? 'video.preview_ready'
+    : 'video.rendered');
 
   try {
-    await postWebhookWithRetry(project.webhookUrl, {
-      event: 'video.rendered',
+    const deliveries = await dispatchWebhookEvent({
+      event,
       projectId: project.id,
       jobId: meta.jobId || null,
-      quality: meta.quality || null,
-      status: project.status,
-      social360PackageId: project.social360PackageId,
-      clientId: project.clientId,
-      title: project.title,
-      primaryVideoUrl: primary?.absoluteUrl || null,
-      outputs: fullOutputs,
-      manifestUrl: `${baseUrl}/api/projects/${project.id}/manifest`,
-      artifactsUrl: `${baseUrl}/api/projects/${project.id}/artifacts`,
-      renderedAt: new Date().toISOString()
+      legacyWebhookUrl: project.webhookUrl || null,
+      legacySecret: project.webhookSecret || null,
+      payload: {
+        projectId: project.id,
+        jobId: meta.jobId || null,
+        quality: meta.quality || null,
+        status: project.status,
+        social360PackageId: project.social360PackageId,
+        clientId: project.clientId,
+        title: project.title,
+        qaScore: meta.qaScore ?? project.renderQa?.overallScore ?? null,
+        costs: meta.costs || project.costs || null,
+        metrics: meta.metrics || null,
+        primaryVideoUrl: primary?.absoluteUrl || null,
+        outputs: fullOutputs,
+        manifestUrl: `${baseUrl}/api/projects/${project.id}/manifest`,
+        artifactsUrl: `${baseUrl}/api/projects/${project.id}/artifacts`,
+        renderedAt: new Date().toISOString()
+      }
     });
-    console.log(`📡 [Webhook] Notificação enviada para ${project.webhookUrl}`);
+    if (deliveries.length > 0) {
+      console.log(`📡 [Webhook] ${event}: ${deliveries.length} entrega(s) para projeto ${project.id} (${deliveries.map(d => d.status).join(', ')})`);
+    }
+    return deliveries;
   } catch (err) {
-    console.warn(`⚠️ [Webhook] Falha ao notificar ${project.webhookUrl}: ${err.message}`);
+    console.warn(`⚠️ [Webhook] Falha ao despachar ${event} do projeto ${project.id}: ${err.message}`);
+    return [];
   }
 }
 
 async function notifyFailureWebhook(project, meta = {}) {
-  if (!project?.webhookUrl || !project.webhookUrl.startsWith('http')) return;
+  if (!project?.id) return [];
   const baseUrl = (process.env.BASE_URL || `http://localhost:${process.env.PORT || 3002}`).replace(/\/+$/, '');
   try {
-    await postWebhookWithRetry(project.webhookUrl, {
+    const deliveries = await dispatchWebhookEvent({
       event: 'video.render_failed',
       projectId: project.id,
       jobId: meta.jobId || null,
-      quality: meta.quality || null,
-      error: meta.error || project.error,
-      errorCode: meta.errorCode || 'RENDER_FAILED',
-      retryable: meta.retryable !== false,
-      retryUrl: meta.jobId ? `${baseUrl}/api/jobs/${meta.jobId}/retry` : null,
-      failedAt: new Date().toISOString()
+      legacyWebhookUrl: project.webhookUrl || null,
+      legacySecret: project.webhookSecret || null,
+      payload: {
+        projectId: project.id,
+        jobId: meta.jobId || null,
+        quality: meta.quality || null,
+        error: meta.error || project.error,
+        errorCode: meta.errorCode || 'RENDER_FAILED',
+        retryable: meta.retryable !== false,
+        retryUrl: meta.jobId ? `${baseUrl}/api/jobs/${meta.jobId}/retry` : null,
+        failedAt: new Date().toISOString()
+      }
     });
-    console.log(`📡 [Webhook] Notificação de falha enviada para ${project.webhookUrl}`);
+    if (deliveries.length > 0) {
+      console.log(`📡 [Webhook] video.render_failed: ${deliveries.length} entrega(s) para projeto ${project.id}`);
+    }
+    return deliveries;
   } catch (err) {
-    console.warn(`⚠️ [Webhook] Falha ao notificar erro para ${project.webhookUrl}: ${err.message}`);
+    console.warn(`⚠️ [Webhook] Falha ao despachar erro do projeto ${project.id}: ${err.message}`);
+    return [];
+  }
+}
+
+async function notifyCancelledWebhook(project, meta = {}) {
+  if (!project?.id) return [];
+  try {
+    return await dispatchWebhookEvent({
+      event: 'video.cancelled',
+      projectId: project.id,
+      jobId: meta.jobId || null,
+      payload: {
+        projectId: project.id,
+        jobId: meta.jobId || null,
+        quality: meta.quality || null,
+        reason: meta.reason || 'user_cancel',
+        message: meta.message || 'Render cancelado.',
+        cancelledAt: new Date().toISOString()
+      }
+    });
+  } catch (err) {
+    console.warn(`⚠️ [Webhook] Falha ao despachar cancelamento do projeto ${project.id}: ${err.message}`);
+    return [];
   }
 }
 
@@ -279,6 +339,18 @@ function enqueueTypedJob(projectId, type, options = {}, queuedProgress) {
       progress: prog
     }));
     emitProjectEvent(projectId, 'progress', prog);
+    publishEvent({
+      projectId,
+      jobId: rec.id,
+      eventType: 'job.queued',
+      payload: {
+        jobId: rec.id,
+        type,
+        quality: jobOptions.quality || null,
+        priority: meta.priority,
+        timeoutSec: meta.timeoutSec
+      }
+    });
   }
 
   setImmediate(processNextJob);
@@ -375,6 +447,25 @@ function cancelJob(jobId) {
       if (project) {
         emitProjectEvent(job.projectId, 'progress', prog);
         emitProjectEvent(job.projectId, 'cancelled', { jobId, reason: 'queued', project });
+        publishEvent({
+          projectId: job.projectId,
+          jobId,
+          eventType: 'job.cancelled',
+          payload: { jobId, type: job.type, reason: 'queued', message: prog.message }
+        });
+        dispatchWebhookEvent({
+          event: 'video.cancelled',
+          projectId: job.projectId,
+          jobId,
+          payload: {
+            projectId: job.projectId,
+            jobId,
+            quality: job.options?.quality || null,
+            reason: 'queued',
+            message: prog.message,
+            cancelledAt: new Date().toISOString()
+          }
+        }).catch(() => {});
       }
       return {
         cancelled: true,
@@ -544,17 +635,34 @@ async function processNextJob() {
   if (!job) return;
 
   isWorkerRunning = true;
+  const { id: jobId, type = 'render', projectId, options = {} } = job;
   const controller = new AbortController();
-  const jobContext = createJobContext({ jobId: job.id, signal: controller.signal });
+  const jobContext = createJobContext({
+    jobId,
+    projectId,
+    type,
+    signal: controller.signal,
+    startedAtMs: Date.now()
+  });
   activeRuntime = {
-    jobId: job.id,
+    jobId,
     controller,
     context: jobContext,
     startedAt: Date.now(),
-    type: job.type
+    type
   };
+  publishEvent({
+    projectId,
+    jobId,
+    eventType: 'job.started',
+    payload: {
+      jobId,
+      type,
+      attempt: Number(job.attempts) || 1,
+      startedAt: new Date().toISOString()
+    }
+  });
 
-  const { id: jobId, type = 'render', projectId, options = {} } = job;
   let lastProgressAt = 0;
   let lastProgressStage = '';
   const storeProgress = (prog) => {
@@ -573,6 +681,12 @@ async function processNextJob() {
       const project = getProjectById(projectId);
       if (!project) {
         completePersistentJob(jobId, { skipped: true, reason: 'project_not_found' });
+        publishEvent({
+          projectId,
+          jobId,
+          eventType: 'job.completed',
+          payload: { jobId, type, skipped: true, reason: 'project_not_found' }
+        });
         return;
       }
 
@@ -617,10 +731,12 @@ async function processNextJob() {
         }));
 
         let autoclipFinal = finished;
+        const autoclipTel = persistJobTelemetry({ jobContext, jobId, projectId, jobType: type });
         try {
           const { ensureProjectArtifacts } = require('./artifacts');
-          ensureProjectArtifacts(finished, { write: true });
-          autoclipFinal = getProjectById(projectId) || finished;
+          const latest = getProjectById(projectId) || finished;
+          ensureProjectArtifacts(latest, { write: true });
+          autoclipFinal = getProjectById(projectId) || latest;
         } catch (artErr) {
           console.warn(`⚠️ [Artefatos] Falha ao gerar manifest/legendas do autoclip (${artErr.message}).`);
         }
@@ -629,9 +745,30 @@ async function processNextJob() {
           status: 'completed',
           outputs: summarizeOutputs(result.outputs),
           manifestUrl: `/api/projects/${projectId}/manifest`,
-          artifactsUrl: `/api/projects/${projectId}/artifacts`
+          artifactsUrl: `/api/projects/${projectId}/artifacts`,
+          metrics: autoclipTel?.summary || null,
+          costs: autoclipTel?.costs || null
         });
+        const autoclipEventPayload = {
+          jobId,
+          type,
+          status: 'completed',
+          quality: 'autoclip',
+          outputs: summarizeOutputs(result.outputs),
+          manifestUrl: `/api/projects/${projectId}/manifest`,
+          artifactsUrl: `/api/projects/${projectId}/artifacts`,
+          metrics: autoclipTel?.summary || null,
+          costs: autoclipTel?.costs || null
+        };
+        publishEvent({ projectId, jobId, eventType: 'job.completed', payload: autoclipEventPayload });
         emitProjectEvent(projectId, 'done', { project: autoclipFinal, quality: 'autoclip', jobId });
+        await notifyCompletionWebhook(autoclipFinal, {
+          jobId,
+          quality: 'autoclip',
+          event: 'video.rendered',
+          costs: autoclipTel?.costs || null,
+          metrics: autoclipTel?.summary || null
+        });
         return;
       }
 
@@ -689,10 +826,12 @@ async function processNextJob() {
         }));
 
         let thFinal = finished;
+        const thTel = persistJobTelemetry({ jobContext, jobId, projectId, jobType: type });
         try {
           const { ensureProjectArtifacts } = require('./artifacts');
-          ensureProjectArtifacts(finished, { write: true });
-          thFinal = getProjectById(projectId) || finished;
+          const latest = getProjectById(projectId) || finished;
+          ensureProjectArtifacts(latest, { write: true });
+          thFinal = getProjectById(projectId) || latest;
         } catch (artErr) {
           console.warn(`⚠️ [Artefatos] Falha ao gerar manifest/legendas do talking head (${artErr.message}).`);
         }
@@ -701,10 +840,34 @@ async function processNextJob() {
           status: 'completed',
           outputs: summarizeOutputs(result.outputs),
           manifestUrl: `/api/projects/${projectId}/manifest`,
-          artifactsUrl: `/api/projects/${projectId}/artifacts`
+          artifactsUrl: `/api/projects/${projectId}/artifacts`,
+          metrics: thTel?.summary || null,
+          costs: thTel?.costs || null
+        });
+        publishEvent({
+          projectId,
+          jobId,
+          eventType: 'job.completed',
+          payload: {
+            jobId,
+            type,
+            status: 'completed',
+            quality: 'talking_head',
+            outputs: summarizeOutputs(result.outputs),
+            manifestUrl: `/api/projects/${projectId}/manifest`,
+            artifactsUrl: `/api/projects/${projectId}/artifacts`,
+            metrics: thTel?.summary || null,
+            costs: thTel?.costs || null
+          }
         });
         emitProjectEvent(projectId, 'done', { project: thFinal, quality: 'talking_head', jobId });
-        await notifyCompletionWebhook(thFinal, { jobId, quality: 'talking_head' });
+        await notifyCompletionWebhook(thFinal, {
+          jobId,
+          quality: 'talking_head',
+          event: 'video.rendered',
+          costs: thTel?.costs || null,
+          metrics: thTel?.summary || null
+        });
         return;
       }
 
@@ -799,10 +962,12 @@ async function processNextJob() {
         }));
 
         let abFinal = finished;
+        const abTel = persistJobTelemetry({ jobContext, jobId, projectId, jobType: type });
         try {
           const { ensureProjectArtifacts } = require('./artifacts');
-          ensureProjectArtifacts(finished, { write: true });
-          abFinal = getProjectById(projectId) || finished;
+          const latest = getProjectById(projectId) || finished;
+          ensureProjectArtifacts(latest, { write: true });
+          abFinal = getProjectById(projectId) || latest;
         } catch (artErr) {
           console.warn(`⚠️ [Artefatos] Falha ao gerar manifest/legendas do lote A/B (${artErr.message}).`);
         }
@@ -811,9 +976,34 @@ async function processNextJob() {
           status: 'completed',
           outputs: summarizeOutputs(abOutputs),
           manifestUrl: `/api/projects/${projectId}/manifest`,
-          artifactsUrl: `/api/projects/${projectId}/artifacts`
+          artifactsUrl: `/api/projects/${projectId}/artifacts`,
+          metrics: abTel?.summary || null,
+          costs: abTel?.costs || null
+        });
+        publishEvent({
+          projectId,
+          jobId,
+          eventType: 'job.completed',
+          payload: {
+            jobId,
+            type,
+            status: 'completed',
+            quality: 'ab_hooks',
+            outputs: summarizeOutputs(abOutputs),
+            manifestUrl: `/api/projects/${projectId}/manifest`,
+            artifactsUrl: `/api/projects/${projectId}/artifacts`,
+            metrics: abTel?.summary || null,
+            costs: abTel?.costs || null
+          }
         });
         emitProjectEvent(projectId, 'done', { project: abFinal, quality: 'ab_hooks', jobId });
+        await notifyCompletionWebhook(abFinal, {
+          jobId,
+          quality: 'ab_hooks',
+          event: 'video.rendered',
+          costs: abTel?.costs || null,
+          metrics: abTel?.summary || null
+        });
         return;
       }
 
@@ -1007,6 +1197,7 @@ async function processNextJob() {
         console.warn(`⚠️ [Pós-QA] Falha ao executar QA determinístico (${qaErr.message}), mantendo o render.`);
       }
       let artifacts = null;
+      const renderTel = persistJobTelemetry({ jobContext, jobId, projectId, jobType: type });
       try {
         const { ensureProjectArtifacts } = require('./artifacts');
         const latest = getProjectById(projectId) || finalProject;
@@ -1018,28 +1209,63 @@ async function processNextJob() {
         console.warn(`⚠️ [Artefatos] Falha ao gerar manifest/legendas (${artErr.message}).`);
       }
 
+      const renderResultStatus = finished?.status || 'completed';
+      const renderQaScore = postQa?.overallScore ?? postQa?.score ?? null;
+      const renderManifestUrl = artifacts?.manifestUrl || `/api/projects/${projectId}/manifest`;
       completePersistentJob(jobId, {
         type,
-        status: finished?.status || 'completed',
+        status: renderResultStatus,
         quality,
         totalDurationSec: result.totalDurationSec,
         scenesCount: result.scenesCount,
         outputs: summarizeOutputs(result.outputs),
         autoHealed: visualQaResult?.autoHeal?.status === 'healed',
-        qaScore: postQa?.overallScore ?? postQa?.score ?? null,
+        qaScore: renderQaScore,
         qaApproved: postQa?.approved ?? null,
-        manifestUrl: artifacts?.manifestUrl || `/api/projects/${projectId}/manifest`,
-        artifactsUrl: `/api/projects/${projectId}/artifacts`
+        manifestUrl: renderManifestUrl,
+        artifactsUrl: `/api/projects/${projectId}/artifacts`,
+        metrics: renderTel?.summary || null,
+        costs: renderTel?.costs || null
+      });
+      const renderEvent = (quality === 'draft' || renderResultStatus === 'preview_ready')
+        ? 'video.preview_ready'
+        : 'video.rendered';
+      publishEvent({
+        projectId,
+        jobId,
+        eventType: 'job.completed',
+        payload: {
+          jobId,
+          type,
+          status: renderResultStatus,
+          quality,
+          event: renderEvent,
+          outputs: summarizeOutputs(result.outputs),
+          autoHealed: visualQaResult?.autoHeal?.status === 'healed',
+          qaScore: renderQaScore,
+          qaApproved: postQa?.approved ?? null,
+          manifestUrl: renderManifestUrl,
+          artifactsUrl: `/api/projects/${projectId}/artifacts`,
+          metrics: renderTel?.summary || null,
+          costs: renderTel?.costs || null
+        }
       });
       emitProjectEvent(projectId, 'done', { project: finalProject, quality, jobId, autoHealed: visualQaResult?.autoHeal?.status === 'healed' });
-      if (quality === 'final' || quality === 'hd720') {
-        await notifyCompletionWebhook(finalProject, { jobId, quality });
-      }
+      await notifyCompletionWebhook(finalProject, {
+        jobId,
+        quality,
+        status: renderResultStatus,
+        event: renderEvent,
+        qaScore: renderQaScore,
+        costs: renderTel?.costs || null,
+        metrics: renderTel?.summary || null
+      });
     });
   } catch (err) {
     const isTimeout = err?.code === 'JOB_TIMEOUT' || controller.signal.reason?.code === 'JOB_TIMEOUT';
     const isCancelled = !isTimeout && (err?.code === 'JOB_CANCELLED' || controller.signal.aborted);
     const failedQuality = options.quality || null;
+    persistJobTelemetry({ jobContext, jobId, projectId, jobType: type, totalStageLabel: null });
 
     if (isCancelled) {
       const cancelErr = err?.code === 'JOB_CANCELLED' ? err : cancellationError(controller.signal.reason);
@@ -1053,6 +1279,18 @@ async function processNextJob() {
       }));
       emitProjectEvent(projectId, 'progress', prog);
       emitProjectEvent(projectId, 'cancelled', { jobId, reason: 'user_cancel', message: cancelErr.message, project: cancelledProject });
+      publishEvent({
+        projectId,
+        jobId,
+        eventType: 'job.cancelled',
+        payload: { jobId, type, quality: failedQuality, reason: 'user_cancel', message: cancelErr.message }
+      });
+      await notifyCancelledWebhook(cancelledProject || { id: projectId }, {
+        jobId,
+        quality: failedQuality,
+        reason: 'user_cancel',
+        message: cancelErr.message
+      });
     } else if (isTimeout) {
       const timeoutErr = err?.code === 'JOB_TIMEOUT' ? err : cancellationError(controller.signal.reason);
       failPersistentJob(jobId, timeoutErr.message, {
@@ -1069,6 +1307,20 @@ async function processNextJob() {
       }));
       emitProjectEvent(projectId, 'render_failed', { jobId, error: timeoutErr.message, code: 'JOB_TIMEOUT', project: failed });
       emitProjectEvent(projectId, 'error', { error: timeoutErr.message, project: failed });
+      publishEvent({
+        projectId,
+        jobId,
+        eventType: 'job.failed',
+        payload: {
+          jobId,
+          type,
+          quality: failedQuality,
+          error: timeoutErr.message,
+          errorCode: 'JOB_TIMEOUT',
+          retryable: true,
+          timeout: true
+        }
+      });
       await notifyFailureWebhook(failed, {
         jobId,
         quality: failedQuality,
@@ -1093,6 +1345,20 @@ async function processNextJob() {
       }));
       emitProjectEvent(projectId, 'render_failed', { jobId, error: err.message, code: errCode, project: failed });
       emitProjectEvent(projectId, 'error', { error: err.message, project: failed });
+      publishEvent({
+        projectId,
+        jobId,
+        eventType: 'job.failed',
+        payload: {
+          jobId,
+          type,
+          quality: failedQuality,
+          error: err.message,
+          errorCode: errCode,
+          retryable: err?.retryable !== false,
+          timeout: false
+        }
+      });
       await notifyFailureWebhook(failed, {
         jobId,
         quality: failedQuality,

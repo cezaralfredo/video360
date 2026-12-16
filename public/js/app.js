@@ -690,6 +690,63 @@ import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.
     });
 
     refreshStageArea();
+    renderRenderInsights(p);
+  }
+
+  function formatCostsSummary(costs) {
+    if (!costs || typeof costs !== 'object') return null;
+    const total = Number(costs.estimatedTotal);
+    if (!Number.isFinite(total)) return null;
+    const currency = costs.currency || 'USD';
+    const symbol = currency === 'USD' ? 'US$' : `${currency} `;
+    const formatted = total < 1 ? total.toFixed(4) : total.toFixed(2);
+    return `💰 Custo estimado: ${symbol} ${formatted}${costs.tracked === false ? ' (sem telemetria)' : ''}`;
+  }
+
+  function renderRenderInsights(project, eventData = {}) {
+    const bar = $('render-insights-bar');
+    if (!bar || !project || !project.id) return;
+    const hasOutputs = Array.isArray(project.outputs) && project.outputs.length > 0;
+    const qaScoreRaw = eventData.qaScore ?? project.renderQa?.overallScore ?? project.renderQa?.score ?? project.visualQa?.overallScore ?? null;
+    const qaScore = qaScoreRaw !== null && qaScoreRaw !== undefined && Number.isFinite(Number(qaScoreRaw)) ? Number(qaScoreRaw) : null;
+    const costs = eventData.costs || project.costs || null;
+    const costsText = formatCostsSummary(costs);
+    const manifestUrl = project.manifestUrl || eventData.manifestUrl || `/api/projects/${encodeURIComponent(project.id)}/manifest`;
+    const artifactsUrl = project.artifactsUrl || eventData.artifactsUrl || `/api/projects/${encodeURIComponent(project.id)}/artifacts`;
+
+    const qaEl = $('output-qa-score');
+    if (qaEl) {
+      if (qaScore !== null) {
+        qaEl.textContent = `🎯 QA: ★ ${qaScore}/10`;
+        qaEl.className = `jev-metric-pill ${qaScore >= 8 ? 'good' : 'warn'}`;
+        qaEl.classList.remove('hidden');
+      } else {
+        qaEl.classList.add('hidden');
+      }
+    }
+    const costEl = $('output-costs-info');
+    if (costEl) {
+      if (costsText) {
+        costEl.textContent = costsText;
+        costEl.classList.remove('hidden');
+      } else {
+        costEl.classList.add('hidden');
+      }
+    }
+    const manifestEl = $('link-project-manifest');
+    if (manifestEl) {
+      manifestEl.href = manifestUrl;
+      manifestEl.classList.toggle('hidden', !hasOutputs && !project.costs);
+      if (!manifestEl.textContent) manifestEl.textContent = '🧾 Manifest';
+    }
+    const artifactsEl = $('link-project-artifacts');
+    if (artifactsEl) {
+      artifactsEl.href = artifactsUrl;
+      artifactsEl.classList.toggle('hidden', !hasOutputs && !project.costs);
+      if (!artifactsEl.textContent) artifactsEl.textContent = '📦 Artefatos';
+    }
+    const showBar = Boolean(qaScore !== null || costsText || hasOutputs);
+    bar.classList.toggle('hidden', !showBar);
   }
 
   function collectStudioBlueprintEdits() {
@@ -989,24 +1046,37 @@ import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.
       $('render-progress-msg').textContent = prog?.message || 'Renderizando...';
     };
 
-    const finishSuccess = async (project, quality) => {
+    const finishSuccess = async (project, quality, eventData = {}) => {
       stopProgressWatchers();
       box.classList.add('hidden');
       $('btn-render-now').disabled = false;
       if ($('btn-render-720')) $('btn-render-720').disabled = false;
       if ($('btn-render-draft')) $('btn-render-draft').disabled = false;
+      if (project) {
+        if (eventData.costs && !project.costs) project.costs = eventData.costs;
+        if (eventData.manifestUrl) project.manifestUrl = eventData.manifestUrl;
+        if (eventData.artifactsUrl) project.artifactsUrl = eventData.artifactsUrl;
+        if (eventData.qaScore !== undefined && eventData.qaScore !== null && !project.renderQa) {
+          project.renderQa = { overallScore: eventData.qaScore, approved: eventData.qaApproved ?? null };
+        }
+      }
       state.activeProject = project;
       state.activeOutputFormat = project?.outputs?.[0]?.fileName || null;
       state.stageMode = 'mp4';
       renderStudio();
+      renderRenderInsights(project, eventData);
       await loadProjects();
-      const msg = quality === 'draft'
+      let msg = quality === 'draft'
         ? (project?.status === 'preview_ready'
           ? '⚡ Preview Rápido pronto! Renderize em HD (720p/1080p) para finalizar.'
           : '⚡ Preview Rápido pronto!')
         : (quality === 'hd720'
           ? '⚡ Vídeo(s) MP4 720p HD renderizado(s) com sucesso!'
           : '✨ Vídeo(s) MP4 Full HD 1080p renderizado(s) com sucesso!');
+      const qaScore = eventData.qaScore ?? project?.renderQa?.overallScore ?? null;
+      const costsText = formatCostsSummary(eventData.costs || project?.costs);
+      if (qaScore !== null && qaScore !== undefined) msg += ` ★ QA ${qaScore}/10.`;
+      if (costsText) msg += ` ${costsText}`;
       showToast(msg, 'success');
     };
 
@@ -1037,7 +1107,7 @@ import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.
     es.addEventListener('done', async (e) => {
       try {
         const data = JSON.parse(e.data);
-        await finishSuccess(data.project, data.quality);
+        await finishSuccess(data.project, data.quality, data);
       } catch {}
     });
 
@@ -1058,7 +1128,7 @@ import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.
         if (proj.progress) updateBar(proj.progress);
         if (proj.status === 'completed' || proj.status === 'preview_ready') {
           const outQ = proj.outputs?.[0]?.quality || (proj.outputs?.[0]?.isDraft ? 'draft' : 'final');
-          await finishSuccess(proj, outQ);
+          await finishSuccess(proj, outQ, { qaScore: proj.renderQa?.overallScore ?? null, costs: proj.costs || null });
         } else if (proj.status === 'error') {
           await finishError(proj.error || 'Falha na renderização.', proj);
         }

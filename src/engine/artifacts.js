@@ -159,21 +159,31 @@ function buildSubtitles(project, format = 'srt') {
 }
 
 function normalizeCosts(costs) {
-  if (costs && typeof costs === 'object' && !Array.isArray(costs)) {
-    return {
+  if (costs && typeof costs === 'object' && !Array.isArray(costs) && (costs.source === 'telemetry' || costs.estimatedTotal !== undefined || Array.isArray(costs.breakdown))) {
+    const out = {
       currency: costs.currency || 'USD',
-      estimatedTotal: Number(costs.estimatedTotal) || Number(costs.estimatedTotalUsd) || 0,
+      estimatedTotal: Number(costs.estimatedTotal) || 0,
       breakdown: Array.isArray(costs.breakdown) ? costs.breakdown : [],
-      source: costs.source || 'project_meta',
-      ...(costs.note ? { note: costs.note } : {})
+      source: costs.source || 'telemetry',
+      tracked: costs.tracked !== undefined ? Boolean(costs.tracked) : true
     };
+    const passthrough = [
+      'pricingVersion', 'pricingNote', 'jobsTracked', 'llmCalls', 'llmInputTokens',
+      'llmOutputTokens', 'ttsCalls', 'ttsCharacters', 'renderDurationMs', 'updatedAt',
+      'trackedAt', 'lastJobId', 'lastJobCostUsd', 'note'
+    ];
+    for (const key of passthrough) {
+      if (costs[key] !== undefined && costs[key] !== null) out[key] = costs[key];
+    }
+    return out;
   }
   return {
     currency: 'USD',
     estimatedTotal: 0,
     breakdown: [],
-    source: 'not_tracked',
-    note: 'Custos de provedores (LLM/TTS/vídeo/imagem) ainda não são contabilizados por chamada; rode get_health/config para ver provedores ativos.'
+    source: 'no_telemetry',
+    tracked: false,
+    note: 'Nenhum job com telemetria registrada ainda; execute um render para coletar tokens LLM, caracteres TTS e tempo de render.'
   };
 }
 
@@ -306,18 +316,27 @@ function ensureProjectArtifacts(projectOrId, options = {}) {
     }
   };
 
-  const jobs = listPersistentJobs({ projectId: project.id, limit: 20, includeEvents: false }).jobs.map(j => ({
-    id: j.id,
-    type: j.type,
-    status: j.status,
-    priority: j.priority,
-    attempts: j.attempts,
-    createdAt: j.createdAt,
-    startedAt: j.startedAt,
-    finishedAt: j.finishedAt,
-    errorCode: j.errorCode,
-    retriedFrom: j.retriedFrom
-  }));
+  const { listJobMetrics } = require('../db/repositories/metricsRepo');
+  const jobMetricsRows = listJobMetrics({ projectId: project.id, limit: 200 });
+  const metricsByJob = new Map(jobMetricsRows.map(m => [m.jobId, m]));
+  const jobs = listPersistentJobs({ projectId: project.id, limit: 20, includeEvents: false }).jobs.map(j => {
+    const m = metricsByJob.get(j.id);
+    return {
+      id: j.id,
+      type: j.type,
+      status: j.status,
+      priority: j.priority,
+      attempts: j.attempts,
+      createdAt: j.createdAt,
+      startedAt: j.startedAt,
+      finishedAt: j.finishedAt,
+      durationMs: j.durationMs ?? null,
+      errorCode: j.errorCode,
+      retriedFrom: j.retriedFrom,
+      metrics: m?.metrics?.summary || null,
+      costUsd: m?.costs?.estimatedTotal ?? null
+    };
+  });
 
   const ffmpeg = checkFfmpegAvailable();
   const remotion = checkRemotionAvailable();

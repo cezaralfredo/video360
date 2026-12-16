@@ -147,9 +147,21 @@ async function callDirectorLlm(systemPrompt, userPrompt, llmOptions = {}) {
   const timeoutMs = Number(llmOptions.timeoutMs) || 40000;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const startedAt = Date.now();
+  const { recordLlmCall } = require('../../engine/telemetry');
+
+  const normalizeUsage = (raw, fallbackModel) => {
+    const inputTokens = Number(raw?.inputTokens ?? raw?.input_tokens ?? raw?.promptTokenCount ?? raw?.prompt_eval_count ?? raw?.prompt_tokens ?? 0) || 0;
+    const outputTokens = Number(raw?.outputTokens ?? raw?.output_tokens ?? raw?.candidatesTokenCount ?? raw?.eval_count ?? raw?.completion_tokens ?? 0) || 0;
+    const totalTokens = Number(raw?.totalTokens ?? raw?.total_tokens ?? raw?.totalTokenCount ?? (inputTokens + outputTokens)) || (inputTokens + outputTokens);
+    return { inputTokens, outputTokens, totalTokens, model: fallbackModel };
+  };
 
   try {
     let rawText = '';
+    let usage = normalizeUsage({}, model);
+    let resolvedProviderModel = `${provider}/${model}`;
+    let resolvedModel = model;
 
     if (provider === 'gemini') {
       const m = model || DEFAULT_MODELS.gemini;
@@ -167,7 +179,12 @@ async function callDirectorLlm(systemPrompt, userPrompt, llmOptions = {}) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error?.message || `Gemini HTTP ${res.status}`);
       rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const um = data?.usageMetadata || {};
+      usage = normalizeUsage({ inputTokens: um.promptTokenCount, outputTokens: um.candidatesTokenCount, totalTokens: um.totalTokenCount }, m);
+      resolvedModel = m;
+      resolvedProviderModel = `${provider}/${m}`;
     } else if (provider === 'anthropic') {
+      const m = model || DEFAULT_MODELS.anthropic;
       const res = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         headers: {
@@ -176,7 +193,7 @@ async function callDirectorLlm(systemPrompt, userPrompt, llmOptions = {}) {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          model: model || DEFAULT_MODELS.anthropic,
+          model: m,
           max_tokens: 4096,
           system: systemPrompt,
           messages: [{ role: 'user', content: userPrompt }]
@@ -186,13 +203,18 @@ async function callDirectorLlm(systemPrompt, userPrompt, llmOptions = {}) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error?.message || `Anthropic HTTP ${res.status}`);
       rawText = data?.content?.[0]?.text || '';
+      const um = data?.usage || {};
+      usage = normalizeUsage({ inputTokens: um.input_tokens, outputTokens: um.output_tokens }, m);
+      resolvedModel = m;
+      resolvedProviderModel = `${provider}/${m}`;
     } else if (provider === 'ollama') {
+      const m = model || DEFAULT_MODELS.ollama;
       const cleanBase = (baseUrl || 'http://host.docker.internal:11434').replace(/\/+$/, '');
       const res = await fetch(`${cleanBase}/api/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: model || DEFAULT_MODELS.ollama,
+          model: m,
           stream: false,
           format: 'json',
           messages: [
@@ -205,6 +227,13 @@ async function callDirectorLlm(systemPrompt, userPrompt, llmOptions = {}) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error || `Ollama HTTP ${res.status}`);
       rawText = data?.message?.content || '';
+      const um = {
+        prompt_eval_count: data?.prompt_eval_count,
+        eval_count: data?.eval_count
+      };
+      usage = normalizeUsage(um, m);
+      resolvedModel = m;
+      resolvedProviderModel = `${provider}/${m}`;
     } else {
       const endpoints = {
         openai: 'https://api.openai.com/v1/chat/completions',
@@ -274,10 +303,32 @@ async function callDirectorLlm(systemPrompt, userPrompt, llmOptions = {}) {
         throw new Error(data?.error?.message || data?.detail || data?.message || `${provider} HTTP ${res.status}`);
       }
       rawText = data?.choices?.[0]?.message?.content || '';
-      return { parsed: extractBalancedJson(rawText), engine: `${provider}/${activeModel}`, modelUsed: activeModel };
+      const um = data?.usage || {};
+      usage = normalizeUsage({ inputTokens: um.prompt_tokens, outputTokens: um.completion_tokens, totalTokens: um.total_tokens }, activeModel);
+      resolvedModel = activeModel;
+      resolvedProviderModel = `${provider}/${activeModel}`;
+      recordLlmCall({
+        provider,
+        model: activeModel,
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        totalTokens: usage.totalTokens,
+        task: llmOptions.task || 'director',
+        durationMs: Date.now() - startedAt
+      });
+      return { parsed: extractBalancedJson(rawText), engine: resolvedProviderModel, modelUsed: activeModel, usage };
     }
 
-    return { parsed: extractBalancedJson(rawText), engine: `${provider}/${model}`, modelUsed: model };
+    recordLlmCall({
+      provider,
+      model: resolvedModel,
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      totalTokens: usage.totalTokens,
+      task: llmOptions.task || 'director',
+      durationMs: Date.now() - startedAt
+    });
+    return { parsed: extractBalancedJson(rawText), engine: resolvedProviderModel, modelUsed: resolvedModel, usage };
   } catch (err) {
     if (llmOptions.throwOnError) throw err;
     console.warn(`⚠️ [Agente Diretor] Falha ao consultar ${provider}: ${err.message}. Usando direção estruturada nativa.`);

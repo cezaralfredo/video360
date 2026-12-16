@@ -215,11 +215,15 @@ async function synthesizeRawBufferWithCascade(cleanText, resolved) {
   let buffer = null;
   let providerUsed = 'silence';
   let wordTimings = [];
+  let requests = 0;
+  const attemptedProviders = [];
 
-  if (!cleanText) return { buffer: null, providerUsed, wordTimings };
+  if (!cleanText) return { buffer: null, providerUsed, wordTimings, requests };
 
   if (!buffer && (voiceProvider === 'elevenlabs' || (voiceProvider === 'auto' && elevenLabsApiKey)) && elevenLabsApiKey) {
     try {
+      attemptedProviders.push('elevenlabs');
+      requests += 1;
       buffer = await synthesizeElevenLabs(cleanText, elevenVoiceId, elevenLabsApiKey);
       providerUsed = 'elevenlabs';
     } catch (err) {
@@ -229,6 +233,8 @@ async function synthesizeRawBufferWithCascade(cleanText, resolved) {
 
   if (!buffer && (voiceProvider === 'openai' || (voiceProvider === 'auto' && openaiApiKey)) && openaiApiKey) {
     try {
+      attemptedProviders.push('openai-tts');
+      requests += 1;
       buffer = await synthesizeOpenAi(cleanText, openaiVoice, speed, openaiApiKey);
       providerUsed = `openai-tts (${openaiVoice})`;
     } catch (err) {
@@ -239,6 +245,8 @@ async function synthesizeRawBufferWithCascade(cleanText, resolved) {
   if (!buffer && (voiceProvider === 'edge-neural' || voiceProvider === 'auto' || !buffer)) {
     if (voiceProvider !== 'none' && voiceProvider !== 'google-free') {
       try {
+        attemptedProviders.push('edge-neural');
+        requests += 1;
         const edgeRes = await synthesizeEdgeNeural(cleanText, edgeVoice, speed);
         buffer = edgeRes.buffer;
         wordTimings = edgeRes.wordTimings || [];
@@ -251,6 +259,9 @@ async function synthesizeRawBufferWithCascade(cleanText, resolved) {
 
   if (!buffer && voiceProvider !== 'none') {
     try {
+      attemptedProviders.push('google-tts');
+      const chunks = splitIntoChunks(cleanText, 175);
+      requests += Math.max(1, chunks.length);
       buffer = await synthesizeGoogleFree(cleanText);
       providerUsed = 'google-tts';
     } catch (err) {
@@ -258,7 +269,7 @@ async function synthesizeRawBufferWithCascade(cleanText, resolved) {
     }
   }
 
-  return { buffer, providerUsed, wordTimings };
+  return { buffer, providerUsed, wordTimings, requests: Math.max(1, requests), attemptedProviders };
 }
 
 /**
@@ -285,8 +296,19 @@ async function generateSceneVoiceover(text, outMp3Path, options = {}) {
   const fallbackDurationSec = Number(options.fallbackDurationSec) || 4.5;
   const cleanText = String(text || '').replace(/[*#_~`]/g, '').trim();
   const rawPath = outMp3Path.replace(/\.mp3$/i, '_raw.mp3');
+  const startedAt = Date.now();
+  const { recordTtsCall } = require('../engine/telemetry');
+  const finishTelemetry = (providerUsed, requests) => {
+    recordTtsCall({
+      provider: providerUsed,
+      characters: cleanText.length,
+      requests: requests || 1,
+      durationMs: Date.now() - startedAt,
+      sceneIndex: options.sceneIndex ?? null
+    });
+  };
 
-  const { buffer, providerUsed, wordTimings } = await synthesizeRawBufferWithCascade(cleanText, resolved);
+  const { buffer, providerUsed, wordTimings, requests } = await synthesizeRawBufferWithCascade(cleanText, resolved);
 
   if (buffer && buffer.length > 400) {
     fs.writeFileSync(rawPath, buffer);
@@ -315,6 +337,7 @@ async function generateSceneVoiceover(text, outMp3Path, options = {}) {
     try { fs.unlinkSync(rawPath); } catch {}
 
     const duration = await probeDuration(outMp3Path);
+    finishTelemetry(providerUsed, requests);
     return {
       audioPath: outMp3Path,
       durationSec: Math.max(2.6, duration || fallbackDurationSec),
@@ -334,6 +357,7 @@ async function generateSceneVoiceover(text, outMp3Path, options = {}) {
     outMp3Path
   ]);
 
+  finishTelemetry('silence-fallback', requests || 1);
   return {
     audioPath: outMp3Path,
     durationSec: dur,

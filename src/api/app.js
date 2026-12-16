@@ -11,6 +11,10 @@ const pipelinesRouter = require('./routes/pipelines.routes');
 const jobsRouter = require('./routes/jobs.routes');
 const agentRouter = require('./routes/agent.routes');
 const social360Router = require('./routes/social360.routes');
+const libraryRouter = require('./routes/library.routes');
+const batchRouter = require('./routes/batch.routes');
+const webhooksRouter = require('./routes/webhooks.routes');
+const eventsRouter = require('./routes/events.routes');
 const { handleMcpJsonRpc } = require('../mcp/handler');
 
 function createApp() {
@@ -32,6 +36,10 @@ function createApp() {
   app.use('/api', jobsRouter);
   app.use('/api', agentRouter);
   app.use('/api', social360Router);
+  app.use('/api', libraryRouter);
+  app.use('/api', batchRouter);
+  app.use('/api', webhooksRouter);
+  app.use('/api', eventsRouter);
 
   // Servidor MCP over HTTP (JSON-RPC 2.0)
   app.post('/mcp', requireApiKeyIfExternal, async (req, res) => {

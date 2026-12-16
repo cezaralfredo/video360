@@ -9,10 +9,14 @@ const { AppError } = require('../contracts/errors');
 
 const storage = new AsyncLocalStorage();
 
-function createJobContext({ jobId, signal }) {
+function createJobContext({ jobId, projectId = null, type = null, signal, startedAtMs = Date.now() }) {
   return {
     jobId: jobId || null,
+    projectId: projectId || null,
+    type: type || null,
     signal: signal || null,
+    startedAtMs,
+    telemetry: null,
     children: new Set()
   };
 }
