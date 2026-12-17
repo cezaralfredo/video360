@@ -108,19 +108,16 @@ const SceneSlide = ({
 
   const needsSoftBg = SOFT_BG_LAYOUTS.has(layout);
   const isTransparentCards = Boolean(cardThemeSpec?.isTransparent);
-  // Evita CSS blur() quadro-a-quadro (gargalo severo de CPU no Chromium swangle em Docker); o Scrim óptico já garante contraste de leitura
-  const softBrightness = isTransparentCards ? 'brightness(0.58)' : 'brightness(0.45)';
+  // Evita CSS blur() quadro-a-quadro (gargalo severo de CPU no Chromium swangle em Docker); o Scrim óptico já garante contraste de leitura.
+  // O LUT + Scrim já escurecem a cena: o brightness extra aqui é apenas um leve rebaixamento para não "apagar" o B-roll.
+  const softBrightness = isTransparentCards ? 'brightness(0.88)' : 'brightness(0.82)';
   const bgFilterStr = [
     !isDraft && lutSpec.cssFilter && lutSpec.cssFilter !== 'none' ? lutSpec.cssFilter : '',
     needsSoftBg ? softBrightness : ''
   ].filter(Boolean).join(' ') || 'none';
 
-  const videoFilterStr = isDraft
-    ? (needsSoftBg ? (isTransparentCards ? 'brightness(0.60)' : 'brightness(0.46)') : 'none')
-    : ([
-        lutSpec.cssFilter && lutSpec.cssFilter !== 'none' ? lutSpec.cssFilter : '',
-        needsSoftBg ? (isTransparentCards ? 'brightness(0.60)' : 'brightness(0.46)') : ''
-      ].filter(Boolean).join(' ') || 'none');
+  // Vídeo e foto compartilham exatamente a mesma cadeia de filtros (LUT + rebaixamento leve do fundo)
+  const videoFilterStr = bgFilterStr;
 
   const padX = isLandscape ? 88 : 60;
   const rawHeadline = String(scene.headline ?? '');
@@ -277,14 +274,14 @@ const SceneSlide = ({
       <AbsoluteFill
         style={{
           background: needsSoftBg
-            ? 'linear-gradient(180deg, rgba(5,8,18,0.84) 0%, rgba(5,8,18,0.52) 50%, rgba(5,8,18,0.88) 100%)'
+            ? 'linear-gradient(180deg, rgba(5,8,18,0.84) 0%, rgba(5,8,18,0.58) 28%, rgba(5,8,18,0.32) 48%, rgba(5,8,18,0.30) 62%, rgba(5,8,18,0.86) 100%)'
             : 'linear-gradient(180deg, rgba(5,8,18,0.84) 0%, rgba(5,8,18,0.24) 36%, rgba(5,8,18,0.22) 64%, rgba(5,8,18,0.90) 100%)',
           pointerEvents: 'none'
         }}
       />
       <AbsoluteFill
         style={{
-          background: 'radial-gradient(ellipse at center, transparent 48%, rgba(2, 6, 18, 0.56) 100%)',
+          background: 'radial-gradient(ellipse at center, transparent 50%, rgba(2, 6, 18, 0.40) 100%)',
           pointerEvents: 'none'
         }}
       />

@@ -413,9 +413,9 @@ const COLOR_GRADES = [
     id: 'mono-noir',
     name: 'Mono Noir (P&B Alto Contraste)',
     icon: '⚫',
-    cssFilter: 'grayscale(1) contrast(1.32) brightness(0.94)',
-    cssTint: 'linear-gradient(180deg, rgba(9, 13, 22, 0.28) 0%, rgba(9, 13, 22, 0.36) 100%)',
-    ffmpegFilter: ',hue=s=0,eq=contrast=1.28:brightness=-0.03'
+    cssFilter: 'grayscale(1) contrast(1.20) brightness(1.04)',
+    cssTint: 'linear-gradient(180deg, rgba(9, 13, 22, 0.12) 0%, rgba(9, 13, 22, 0.18) 100%)',
+    ffmpegFilter: ',hue=s=0,eq=contrast=1.20:brightness=0.03'
   },
   {
     id: 'none',

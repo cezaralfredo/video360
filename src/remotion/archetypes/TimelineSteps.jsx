@@ -2,6 +2,7 @@ import React from 'react';
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
 import { BalancedHeadline } from '../components/BalancedHeadline';
 import { buildCardSurfaceStyle } from '../components/cardThemeStyle';
+import { resolveAccessibleGradient } from '../../contracts/colorContrast';
 
 /**
  * NOVO ARQUÉTIPO VISUAL 7: TimelineSteps (Linha do Tempo / Roadmap Numerado 01 -> 02 -> 03)
@@ -37,6 +38,7 @@ export const TimelineSteps = ({
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp'
   });
+  const stepBadgeGradient = resolveAccessibleGradient([brandPrimary, theme.accent], { angle: '135deg' });
   const showBadge = scene.badge !== '';
 
   return (
@@ -136,8 +138,8 @@ export const TimelineSteps = ({
                   height: 56,
                   minWidth: 56,
                   borderRadius: 18,
-                  background: `linear-gradient(135deg, ${brandPrimary}, ${theme.accent})`,
-                  color: '#050814',
+                  background: stepBadgeGradient.background,
+                  color: stepBadgeGradient.textColor,
                   fontFamily: "'Montserrat', sans-serif",
                   fontWeight: 900,
                   fontSize: 22,

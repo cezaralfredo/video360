@@ -2,6 +2,7 @@ import React from 'react';
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
 import { BalancedHeadline } from '../components/BalancedHeadline';
 import { buildCardSurfaceStyle } from '../components/cardThemeStyle';
+import { resolveAccessibleGradient } from '../../contracts/colorContrast';
 
 export const NumberedPillars = ({
   scene,
@@ -32,6 +33,7 @@ export const NumberedPillars = ({
 
   const stepInterval = Math.max(8, Math.min(18, Math.floor((audioDurFrames - 20) / Math.max(1, pillars.length))));
   const itemSurface = buildCardSurfaceStyle(cardThemeSpec, theme.accent, { isItem: true });
+  const numberGradient = resolveAccessibleGradient([brandPrimary, theme.accent], { angle: '135deg' });
   const showBadge = scene.badge !== '';
 
   return (
@@ -118,8 +120,8 @@ export const NumberedPillars = ({
                 style={{
                   padding: '6px 14px',
                   borderRadius: cardThemeSpec?.isBrutal ? 6 : 12,
-                  background: `linear-gradient(135deg, ${brandPrimary}, ${theme.accent})`,
-                  color: '#050814',
+                  background: numberGradient.background,
+                  color: numberGradient.textColor,
                   fontFamily: "'Montserrat', sans-serif",
                   fontWeight: 900,
                   fontSize: 22,

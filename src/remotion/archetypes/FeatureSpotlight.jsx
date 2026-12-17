@@ -2,6 +2,7 @@ import React from 'react';
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
 import { BalancedHeadline } from '../components/BalancedHeadline';
 import { buildCardSurfaceStyle } from '../components/cardThemeStyle';
+import { resolveAccessibleGradient } from '../../contracts/colorContrast';
 
 /**
  * NOVO ARQUÉTIPO VISUAL 8: FeatureSpotlight (Vitrine Premium de Produto / Diferencial / Oferta)
@@ -26,6 +27,7 @@ export const FeatureSpotlight = ({
   const cardSp = spring({ frame: Math.max(0, frame - 4), fps, config: { damping: 14, stiffness: 155 } });
   const pillSp = spring({ frame: Math.max(0, frame - 12), fps, config: { damping: 12, stiffness: 190 } });
   const glowPulse = 0.85 + 0.15 * Math.sin((frame / fps) * Math.PI * 2);
+  const pillGradient = resolveAccessibleGradient([brandPrimary, theme.accent], { angle: '135deg' });
 
   const tag = ld.featureTag || (scene.badge !== '' ? (scene.badge || 'DESTAQUE') : '');
   const title = ld.featureTitle || scene.headline || 'Diferencial Exclusivo';
@@ -83,8 +85,8 @@ export const FeatureSpotlight = ({
               transform: `scale(${pillSp})`,
               padding: '8px 22px',
               borderRadius: 999,
-              background: `linear-gradient(135deg, ${brandPrimary}, ${theme.accent})`,
-              color: '#050814',
+              background: pillGradient.background,
+              color: pillGradient.textColor,
               fontFamily: "'Montserrat', sans-serif",
               fontWeight: 900,
               fontSize: 20,

@@ -2,6 +2,7 @@ import React from 'react';
 import { Img, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
 import { BalancedHeadline } from '../components/BalancedHeadline';
 import { buildCardSurfaceStyle } from '../components/cardThemeStyle';
+import { resolveAccessibleGradient } from '../../contracts/colorContrast';
 
 export const CtaEndcard = ({
   ld,
@@ -23,6 +24,7 @@ export const CtaEndcard = ({
   const cardSp = spring({ frame: Math.max(0, frame - 3), fps, config: { damping: 14, stiffness: 150 } });
   const btnSp = spring({ frame: Math.max(0, frame - 12), fps, config: { damping: 12, stiffness: 180 } });
   const pulse = 1 + 0.032 * Math.sin((frame / fps) * Math.PI * 2.2);
+  const ctaGradient = resolveAccessibleGradient([brandPrimary, theme.accent], { angle: '135deg' });
 
   return (
     <div
@@ -103,8 +105,8 @@ export const CtaEndcard = ({
             opacity: btnSp,
             padding: isLandscape ? '18px 46px' : '22px 52px',
             borderRadius: 999,
-            background: `linear-gradient(135deg, ${brandPrimary}, ${theme.accent})`,
-            color: '#050814',
+            background: ctaGradient.background,
+            color: ctaGradient.textColor,
             fontFamily: "'Montserrat', sans-serif",
             fontWeight: 900,
             fontSize: isLandscape ? 28 : 32,
@@ -117,7 +119,7 @@ export const CtaEndcard = ({
           }}
         >
           <span>{ld.ctaButton || 'Comece Agora'}</span>
-          <svg width={isLandscape ? 26 : 30} height={isLandscape ? 26 : 30} viewBox="0 0 24 24" fill="none" stroke="#050814" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+          <svg width={isLandscape ? 26 : 30} height={isLandscape ? 26 : 30} viewBox="0 0 24 24" fill="none" stroke={ctaGradient.textColor} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
             <line x1="5" y1="12" x2="19" y2="12" />
             <polyline points="12 5 19 12 12 19" />
           </svg>

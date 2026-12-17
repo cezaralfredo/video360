@@ -2,6 +2,7 @@ import React from 'react';
 import { Easing, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
 import { BalancedHeadline } from '../components/BalancedHeadline';
 import { buildCardSurfaceStyle } from '../components/cardThemeStyle';
+import { resolveAccessibleGradient } from '../../contracts/colorContrast';
 
 function animateNumberStr(raw = '90%', progress = 1) {
   const str = String(raw || '').trim();
@@ -49,6 +50,7 @@ export const StatDuo = ({
   const rightVal = animateNumberStr(ld.rightValue || '7%', countProg);
   const cardSurface = buildCardSurfaceStyle(cardThemeSpec, theme.accent);
   const rightSurface = buildCardSurfaceStyle(cardThemeSpec, brandPrimary || '#38BDF8');
+  const dividerGradient = resolveAccessibleGradient([brandPrimary, theme.accent], { angle: '135deg' });
 
   return (
     <div
@@ -139,8 +141,8 @@ export const StatDuo = ({
             transform: `scale(${vsSp})`,
             padding: '10px 22px',
             borderRadius: 999,
-            background: `linear-gradient(135deg, ${brandPrimary}, ${theme.accent})`,
-            color: '#050814',
+            background: dividerGradient.background,
+            color: dividerGradient.textColor,
             fontFamily: "'Montserrat', sans-serif",
             fontWeight: 900,
             fontSize: 22,

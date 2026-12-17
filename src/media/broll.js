@@ -29,8 +29,110 @@ const STOCK_FILLER_WORDS = new Set([
   'aesthetic', 'vibe', 'style', 'floating', 'abstract', 'futuristic', 'neon', 'warm', 'cold', 'cool', 'soft', 'deep',
   'high', 'low', 'room', 'space', 'area', 'scene', 'showing', 'presenting', 'candid', 'documentary', 'photo',
   'photograph', 'portrait', 'image', 'footage', 'clip', 'detailed', 'focused', 'confident', 'young', 'professional',
-  'happy', 'cozy', 'natural', 'daylight', 'open', 'screen', 'hand', 'face'
+  'happy', 'cozy', 'natural', 'daylight', 'open', 'screen', 'face',
+  'shallow', 'depth', 'field', 'golden', 'hour', 'expression', 'ambient', 'lighting',
+  'clean', 'tutorial', 'overhead', 'softly', 'candidly'
 ]);
+
+// Termos genéricos (alta frequência em bancos stock) recebem peso reduzido no ranking.
+const STOCK_GENERIC_TOKENS = new Set([
+  'business', 'office', 'corporate', 'company', 'technology', 'tech', 'computer', 'laptop', 'screen',
+  'digital', 'internet', 'software', 'app', 'application', 'modern', 'professional', 'person', 'people',
+  'man', 'woman', 'women', 'men', 'adult', 'male', 'female', 'young', 'work', 'worker', 'lifestyle',
+  'team', 'group', 'home', 'room', 'indoor', 'indoors', 'background', 'design', 'concept', 'idea',
+  'solution', 'service', 'success', 'growth', 'strategy', 'marketing', 'data', 'analysis', 'analytic',
+  'planning', 'management', 'communication', 'network', 'online', 'web', 'website', 'device', 'mobile',
+  'media', 'social', 'content', 'creative', 'future', 'futuristic', 'abstract', 'graphic', 'wallpaper',
+  'hand', 'hands', 'face', 'human', 'lady', 'guy', 'student', 'developer', 'programmer', 'employee',
+  'entrepreneur', 'businessman', 'businesswoman', 'client', 'customer'
+]);
+
+// Nacionalidades/demônimos costumam poluir buscas stock (bandeiras, paisagens); baixa prioridade.
+const STOCK_DEMONYM_TOKENS = new Set([
+  'brazilian', 'brazil', 'portuguese', 'latin', 'latino', 'latina', 'american', 'usa', 'canadian', 'mexican',
+  'european', 'african', 'asian', 'indian', 'chinese', 'japanese', 'korean', 'french', 'german', 'italian',
+  'spanish', 'british', 'english', 'australian', 'arab'
+]);
+
+// Sujeitos/papéis e partes do corpo que ajudam a ancorar a cena em pessoas reais.
+const STOCK_SUBJECT_TOKENS = new Set([
+  'woman', 'women', 'man', 'men', 'person', 'people', 'girl', 'boy', 'lady', 'guy', 'student',
+  'group', 'team', 'family', 'couple', 'child', 'kid', 'teen', 'teenager', 'worker',
+  'developer', 'programmer', 'designer', 'entrepreneur', 'businessman', 'businesswoman', 'customer',
+  'client', 'hand', 'hands', 'finger', 'fingers', 'face', 'mother', 'father', 'parent', 'teacher',
+  'doctor', 'nurse', 'baby', 'friend', 'colleague', 'coworker', 'audience'
+]);
+
+// Objetos/ambientes concretos: melhores âncoras para queries de stock que adjetivos/emoções.
+const STOCK_CONCRETE_TOKENS = new Set([
+  'smartphone', 'phone', 'tablet', 'ipad', 'laptop', 'notebook', 'desktop', 'monitor', 'keyboard', 'mouse',
+  'desk', 'table', 'chair', 'couch', 'sofa', 'bed', 'cafe', 'coffee', 'espresso', 'kitchen', 'book',
+  'bookshelf', 'library', 'pen', 'paper', 'camera', 'microphone', 'headphone', 'gym', 'classroom',
+  'school', 'community', 'street', 'park', 'garden', 'restaurant', 'shop', 'store', 'hospital',
+  'bedroom', 'car', 'bicycle', 'bike', 'vehicle', 'road', 'city', 'beach', 'mountain', 'forest',
+  'airport', 'train', 'bus', 'subway', 'museum', 'studio', 'stage'
+]);
+
+const STOCK_CONTEXT_TOKENS = new Set([
+  'home', 'office', 'room', 'urban', 'center', 'floor', 'wall', 'building', 'interior', 'outdoor',
+  'outdoors', 'nature', 'sky', 'background', 'environment', 'workspace', 'workplace', 'bright', 'cozy',
+  'window', 'door', 'plant', 'living'
+]);
+
+// Sinônimos normalizados usados na comparação token-a-token (expande o recall sem afrouxar o gate).
+const STOCK_SYNONYM_GROUPS = [
+  ['smartphone', 'phone', 'mobile', 'cellphone', 'cell', 'iphone', 'android'],
+  ['laptop', 'notebook', 'macbook', 'computer'],
+  ['couch', 'sofa'],
+  ['cafe', 'coffee', 'coffeehouse', 'espresso'],
+  ['tablet', 'ipad'],
+  ['woman', 'women', 'female', 'lady', 'girl'],
+  ['man', 'men', 'male', 'guy', 'gentleman'],
+  ['child', 'kid', 'children', 'kids'],
+  ['car', 'automobile', 'vehicle'],
+  ['bike', 'bicycle'],
+  ['tv', 'television'],
+  ['store', 'shop'],
+  ['office', 'workplace', 'workspace'],
+  ['reading', 'read'],
+  ['learning', 'learn'],
+  ['studying', 'study'],
+  ['typing', 'type'],
+  ['working', 'work'],
+  ['writing', 'write'],
+  ['talking', 'talk'],
+  ['smiling', 'smile'],
+  ['meeting', 'meet'],
+  ['shopping', 'shop'],
+  ['cooking', 'cook'],
+  ['texting', 'text'],
+  ['scrolling', 'scroll'],
+  ['browsing', 'browse'],
+  ['analysis', 'analytic', 'analytics']
+];
+
+const STOCK_SYNONYM_INDEX = (() => {
+  const idx = new Map();
+  for (const group of STOCK_SYNONYM_GROUPS) {
+    for (const term of group) {
+      if (!idx.has(term)) idx.set(term, new Set());
+      for (const other of group) idx.get(term).add(other);
+    }
+  }
+  return idx;
+})();
+
+const STOCK_ANIMATION_INTENT_RX = /\b(?:animation|animated|animate|cartoon|anime|illustration|illustrated|motion graphics|whiteboard|explainer|infographic|green screen|greenscreen|chroma key|3d render|2d animation|3d animation)\b/i;
+const STOCK_HARD_ANIMATION_TAG_RX = /\b(?:green[- ]?screen|greenscreen|chroma[- ]?key|chromakey|motion[- ]?graphics|2d[- ]?animation|3d[- ]?animation|whiteboard[- ]?animation|cartoon)\b/i;
+const STOCK_ILLUSTRATION_TAG_RX = /\b(?:animation|animated|illustration|illustrated|vector|flat[- ]?design|3d[- ]?render|infographic)\b/i;
+
+const STOCK_NEGATIVE_TAG_RULES = [
+  { id: 'blur', rx: /\b(?:blur|blurred|blurry|defocused|out[- ]of[- ]focus)\b/i, penalty: 0.22, allowRx: /\b(?:blur|blurred|bokeh|defocus|out of focus)\b/i },
+  { id: 'monochrome', rx: /\b(?:monochrome|black[- ]and[- ]white|black[- ]white|grayscale|greyscale|b&w)\b/i, penalty: 0.28, allowRx: /\b(?:monochrome|black[- ]and[- ]white|black[- ]white|grayscale|greyscale|b&w|noir)\b/i },
+  { id: 'silhouette', rx: /\b(?:silhouette|silhouetted)\b/i, penalty: 0.18, allowRx: /\b(?:silhouette|backlit|backlight)\b/i },
+  { id: 'wallpaper', rx: /\b(?:wallpaper)\b/i, penalty: 0.22, allowRx: /\b(?:wallpaper|background)\b/i },
+  { id: 'watermark', rx: /\b(?:watermark|watermarked)\b/i, penalty: 0.55, allowRx: /$^/ }
+];
 
 const PT_VISUAL_CONCEPT_MAP = [
   { rx: /\b(instagram|redes sociais|seguidores|feed|algoritmo|curtid[ao]s?|postar|stories)\b/i, en: 'person holding smartphone scrolling social media' },
@@ -62,7 +164,7 @@ function normalizeStockToken(word = '') {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
-  if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) return w.slice(0, -1);
+  if (w.length > 3 && w.endsWith('s') && !/(?:ss|us|is)$/.test(w)) return w.slice(0, -1);
   return w;
 }
 
@@ -80,8 +182,8 @@ function extractStockContentTokens(text = '') {
   const seen = new Set();
   for (const word of words) {
     if (word.length < 2 || /^\d+$/.test(word)) continue;
-    if (STOCK_FILLER_WORDS.has(word)) continue;
     const stem = normalizeStockToken(word);
+    if (STOCK_FILLER_WORDS.has(word) || STOCK_FILLER_WORDS.has(stem)) continue;
     if (!stem || seen.has(stem)) continue;
     seen.add(stem);
     out.push(stem);
@@ -141,17 +243,30 @@ function buildStockItemSearchText(item = {}) {
 function buildStockRelevanceKeywords(rawQuery, scene = null) {
   const queryTokens = extractStockContentTokens(rawQuery);
   const sceneHint = scene ? inferConcreteStockQueryFromScene(scene) : '';
-  const hintTokens = extractStockContentTokens(sceneHint);
-  return [...new Set([...queryTokens, ...hintTokens])].slice(0, 16);
+  const hintTokens = sceneHint ? extractStockContentTokens(sceneHint) : [];
+  // Hint em PT-BR só entra quando a visualQuery é ausente/curta; acima de 3 termos ele polui a relevância.
+  let merged;
+  if (queryTokens.length === 0) merged = hintTokens;
+  else if (queryTokens.length < 3) merged = [...queryTokens, ...hintTokens];
+  else merged = queryTokens;
+  if (merged.length === 0) merged = ['business', 'technology'];
+  return [...new Set(merged)].slice(0, 14);
 }
 
 function stockTokenMatches(keyword, itemTokens) {
   if (!keyword || !itemTokens || itemTokens.size === 0) return false;
-  if (itemTokens.has(keyword)) return true;
-  if (keyword.length < 4) return false;
-  for (const token of itemTokens) {
-    if (token.length < 4) continue;
-    if (token.includes(keyword) || keyword.includes(token)) return true;
+  const variants = [keyword];
+  const syns = STOCK_SYNONYM_INDEX.get(keyword);
+  if (syns) {
+    for (const s of syns) if (s !== keyword) variants.push(s);
+  }
+  for (const v of variants) {
+    if (itemTokens.has(v)) return true;
+    if (v.length < 4) continue;
+    for (const token of itemTokens) {
+      if (token.length < 4) continue;
+      if (token.includes(v) || v.includes(token)) return true;
+    }
   }
   return false;
 }
@@ -183,75 +298,172 @@ function stockItemOrientationBonus(item = {}, preferredOrientation = null) {
   return matches ? 0.35 : -0.1;
 }
 
+function stockQueryTokenPriority(token) {
+  if (!token) return 0;
+  if (STOCK_DEMONYM_TOKENS.has(token)) return 0.2;
+  if (STOCK_SUBJECT_TOKENS.has(token)) return 4.0;
+  if (STOCK_CONCRETE_TOKENS.has(token)) return 3.4;
+  if (STOCK_CONTEXT_TOKENS.has(token)) return 1.8;
+  if (STOCK_GENERIC_TOKENS.has(token)) return 1.0;
+  return 2.0;
+}
+
+function stockRelevanceBaseWeight(keyword) {
+  if (STOCK_DEMONYM_TOKENS.has(keyword)) return 0.3;
+  if (STOCK_CONCRETE_TOKENS.has(keyword)) return 1.15;
+  if (STOCK_SUBJECT_TOKENS.has(keyword)) return 0.8;
+  if (STOCK_GENERIC_TOKENS.has(keyword)) return 0.38;
+  return 0.85;
+}
+
+function stockAllowsAnimation(keywords = [], intentText = '') {
+  const txt = `${(Array.isArray(keywords) ? keywords.join(' ') : '')} ${intentText}`.toLowerCase();
+  return STOCK_ANIMATION_INTENT_RX.test(txt);
+}
+
 /**
- * Ranking determinístico de hits stock por aderência de tags/descrição/slug.
- * Evita escolher o 1º hit bruto da API (ex.: gato em cena de negócios) mesmo em renders draft sem Vision LLM.
+ * Ranking determinístico de hits stock por aderência ponderada (peso estático + IDF do pool),
+ * com gate mínimo, rejeição de animações/ilustrações não solicitadas, penalidades de qualidade
+ * (blur, monocromático, silhueta, wallpaper, watermark) e bônus de orientação para o formato final.
  */
 function rankStockCandidatesByRelevance(items = [], keywords = [], options = {}) {
   if (!Array.isArray(items) || items.length === 0) return [];
-  const kw = Array.isArray(keywords) ? keywords.filter(Boolean) : [];
+  const kw = [...new Set((Array.isArray(keywords) ? keywords : []).filter(Boolean))];
   if (kw.length === 0) return items;
-  const preferredOrientation = options.preferredOrientation || null;
 
-  const scored = items.map((item, idx) => {
+  const preferredOrientation = options.preferredOrientation || null;
+  const intentText = `${options.intentText || options.rawQuery || ''}`.toLowerCase();
+  const allowAnimation = options.allowAnimation === true || stockAllowsAnimation(kw, intentText);
+  const minCoverage = Number.isFinite(options.minCoverage) ? options.minCoverage : 0.15;
+  const minWeightedHits = Number.isFinite(options.minWeightedHits) ? options.minWeightedHits : 0.2;
+
+  const prepared = items.map((item, idx) => {
     const rawText = buildStockItemSearchText(item);
-    const hasMetadata = rawText.length > 0;
-    const tokens = tokenizeStockText(rawText);
-    let hitCount = 0;
-    for (const keyword of kw) {
-      if (stockTokenMatches(keyword, tokens)) hitCount++;
-    }
-    const coverage = hitCount / kw.length;
-    const orientationBonus = stockItemOrientationBonus(item, preferredOrientation);
     return {
       item,
       idx,
+      rawText,
+      tokens: tokenizeStockText(rawText),
+      type: String(item?.type || '').toLowerCase()
+    };
+  });
+
+  // Sem intenção explícita de animação/ilustração, descarta clipes Pixabay "animation" e gráficos/chroma.
+  const candidatePool = allowAnimation ? prepared : prepared.filter(p => {
+    if (p.type === 'animation') return false;
+    if (STOCK_HARD_ANIMATION_TAG_RX.test(p.rawText)) return false;
+    return true;
+  });
+
+  const N = Math.max(1, candidatePool.length);
+  const maxIdf = Math.log(1 + N);
+  const kwWeights = kw.map(keyword => {
+    let df = 0;
+    for (const p of candidatePool) {
+      if (stockTokenMatches(keyword, p.tokens)) df++;
+    }
+    const idf = Math.log(1 + N / (1 + df));
+    const normIdf = maxIdf > 0 ? idf / maxIdf : 1;
+    const base = stockRelevanceBaseWeight(keyword);
+    return { keyword, df, weight: base * (0.35 + 0.65 * normIdf) };
+  });
+  const totalWeight = kwWeights.reduce((sum, k) => sum + k.weight, 0) || 1;
+
+  const scored = candidatePool.map(p => {
+    if (!p.rawText) {
+      return { ...p, hasMetadata: false, hitCount: 0, weightedHits: 0, coverage: 0, penalty: 0, score: 0 };
+    }
+    let hitCount = 0;
+    let weightedHits = 0;
+    for (const k of kwWeights) {
+      if (stockTokenMatches(k.keyword, p.tokens)) {
+        hitCount++;
+        weightedHits += k.weight;
+      }
+    }
+    let penalty = 0;
+    for (const rule of STOCK_NEGATIVE_TAG_RULES) {
+      if (rule.rx.test(p.rawText) && !rule.allowRx.test(intentText)) penalty += rule.penalty;
+    }
+    if (!allowAnimation && STOCK_ILLUSTRATION_TAG_RX.test(p.rawText)) penalty += 0.5;
+    const orientationBonus = stockItemOrientationBonus(p.item, preferredOrientation);
+    const coverage = weightedHits / totalWeight;
+    return {
+      ...p,
+      hasMetadata: true,
       hitCount,
+      weightedHits,
       coverage,
-      hasMetadata,
-      score: hitCount + coverage + orientationBonus
+      penalty,
+      score: coverage + orientationBonus - penalty
     };
   });
 
   const withMetadata = scored.filter(x => x.hasMetadata);
-  if (withMetadata.length === 0) return items;
+  if (withMetadata.length === 0) return [];
 
-  const relevant = withMetadata.filter(x => {
-    if (kw.length === 1) return x.hitCount >= 1;
-    if (x.hitCount >= 2) return true;
-    return x.coverage >= 0.5;
-  });
-  if (relevant.length === 0) {
-    const withoutMetadata = scored.filter(x => !x.hasMetadata);
-    return withoutMetadata.length > 0 ? withoutMetadata.map(x => x.item) : [];
-  }
-  relevant.sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
+  const relevant = withMetadata.filter(x =>
+    x.hitCount >= 1 &&
+    x.weightedHits >= minWeightedHits &&
+    x.coverage >= minCoverage &&
+    x.score > 0.05
+  );
+  if (relevant.length === 0) return [];
+  relevant.sort((a, b) =>
+    (b.score - a.score) ||
+    (b.weightedHits - a.weightedHits) ||
+    (a.idx - b.idx)
+  );
   return relevant.map(x => x.item);
 }
 
 /**
- * Converte descrições visuais longas da LLM em até 6 queries progressivas de alta aderência
- * para APIs Stock (Pixabay, Pexels, Unsplash, Wikimedia), cruzando visualQuery + texto real da cena em PT-BR.
- * Remove verbos/adjetivos descritivos e prioriza poucos substantivos-chave (APIs stock têm melhor recall com 2-3 termos).
+ * Converte descrições visuais longas da LLM em até 6 queries curtas de alta aderência
+ * para APIs Stock (Pixabay, Pexels, Unsplash, Wikimedia).
+ * Prioriza sujeito + objetos/ambientes concretos (ex.: "woman laptop", "hand tablet desk"),
+ * remove demônimos que poluem o recall e usa o hint PT-BR apenas como fallback quando a query é curta.
  */
 function buildStockQueryCandidates(rawQuery, scene = null) {
-  const queryTokens = extractStockContentTokens(rawQuery || 'modern business technology');
+  const rawContent = extractStockContentTokens(rawQuery || '');
   const sceneHint = scene ? inferConcreteStockQueryFromScene(scene) : '';
-  const hintTokens = extractStockContentTokens(sceneHint);
+  const hintTokens = sceneHint ? extractStockContentTokens(sceneHint) : [];
+  const queryTokens = rawContent.length > 0
+    ? rawContent
+    : (hintTokens.length > 0 ? hintTokens : ['business', 'technology']);
+  const fallbackHint = rawContent.length > 0 && rawContent.length < 3 ? hintTokens : [];
+
   const candidates = [];
   const pushUnique = (tokens) => {
-    const q = (Array.isArray(tokens) ? tokens.join(' ') : String(tokens || '')).trim().slice(0, 90);
-    if (q.length >= 3 && !candidates.some(c => c.toLowerCase() === q.toLowerCase())) {
-      candidates.push(q);
-    }
+    const list = (Array.isArray(tokens) ? tokens : [tokens]).filter(Boolean);
+    const q = list.join(' ').trim().slice(0, 90);
+    if (q.length >= 3 && !candidates.some(c => c.toLowerCase() === q.toLowerCase())) candidates.push(q);
   };
+  const sortByPriority = (tokens) => tokens
+    .map((token, idx) => ({ token, idx, priority: stockQueryTokenPriority(token) }))
+    .sort((a, b) => (b.priority - a.priority) || (a.idx - b.idx))
+    .map(x => x.token);
 
-  if (queryTokens.length > 0) pushUnique(queryTokens.slice(0, 3));
-  if (hintTokens.length > 0) pushUnique(hintTokens.slice(0, 3));
-  if (queryTokens.length >= 2) pushUnique(queryTokens.slice(0, 2));
-  if (hintTokens.length >= 2) pushUnique(hintTokens.slice(0, 2));
-  if (queryTokens.length >= 1) pushUnique(queryTokens[0]);
-  if (hintTokens.length >= 1) pushUnique(hintTokens[0]);
+  const nonDemon = queryTokens.filter(t => !STOCK_DEMONYM_TOKENS.has(t));
+  const usable = nonDemon.length >= 2 ? nonDemon : queryTokens;
+  const sorted = sortByPriority(usable).slice(0, 4);
+  if (sorted.length >= 3) pushUnique([sorted[0], sorted[1], sorted[2]]);
+  if (sorted.length >= 2) {
+    pushUnique([sorted[0], sorted[1]]);
+    if (sorted[2]) {
+      pushUnique([sorted[0], sorted[2]]);
+      pushUnique([sorted[1], sorted[2]]);
+    }
+  }
+  if (sorted[0]) pushUnique([sorted[0]]);
+  if (sorted[1]) pushUnique([sorted[1]]);
+  if (sorted[2]) pushUnique([sorted[2]]);
+
+  if (candidates.length < 6 && fallbackHint.length > 0) {
+    const hintSorted = sortByPriority(fallbackHint.filter(t => !STOCK_DEMONYM_TOKENS.has(t)));
+    if (hintSorted.length >= 3) pushUnique(hintSorted.slice(0, 3));
+    if (hintSorted.length >= 2) pushUnique(hintSorted.slice(0, 2));
+    if (hintSorted.length >= 1) pushUnique([hintSorted[0]]);
+  }
   if (candidates.length === 0) pushUnique(['business', 'technology']);
 
   return candidates.slice(0, 6);
@@ -267,6 +479,68 @@ function markUsedItem(item, usedAssetIds, prefix) {
   if (item && item.id !== undefined && usedAssetIds instanceof Set) {
     usedAssetIds.add(`${prefix}:${item.id}`);
   }
+}
+
+/**
+ * Agrega hits de 2–3 queries antes de decidir (IDF calculado sobre o pool combinado).
+ * Nunca aceita a 1ª query só porque retornou algo: busca ao menos 2 queries (quando existem)
+ * e encerra cedo apenas quando já há candidatos relevantes suficientes ou pool grande com relevância.
+ */
+async function collectRankedStockHits({
+  queries = [],
+  fetchPage,
+  keywords = [],
+  preferredOrientation = null,
+  maxQueries = 3,
+  minQueries = 2,
+  minRelevant = 4,
+  minRawPool = 18,
+  intentText = '',
+  allowAnimation = false
+} = {}) {
+  const list = Array.isArray(queries) ? queries.filter(Boolean) : [];
+  if (list.length === 0 || typeof fetchPage !== 'function') {
+    return { hits: [], matchedQuery: '', queriesUsed: 0, rawTotal: 0 };
+  }
+  const runLimit = Math.min(list.length, Math.max(1, maxQueries));
+  const ensureMin = Math.min(runLimit, Math.max(1, minQueries));
+  const seen = new Map();
+  const used = [];
+  let ranked = [];
+  let rawTotal = 0;
+
+  for (let i = 0; i < runLimit; i++) {
+    const q = list[i];
+    const raw = await fetchPage(q);
+    const valid = Array.isArray(raw) ? raw.filter(Boolean) : [];
+    used.push(q);
+    rawTotal += valid.length;
+    for (const item of valid) {
+      const key = (item?.id !== undefined && item?.id !== null)
+        ? String(item.id)
+        : `${buildStockItemSearchText(item).slice(0, 90)}:${item?.url || item?.links?.html || ''}`;
+      if (!seen.has(key)) seen.set(key, item);
+    }
+    const pool = [...seen.values()];
+    ranked = rankStockCandidatesByRelevance(pool, keywords, {
+      preferredOrientation,
+      intentText: `${intentText} ${q}`,
+      allowAnimation
+    });
+    const fetched = i + 1;
+    if (fetched >= runLimit) break;
+    if (fetched < ensureMin) continue;
+    if (ranked.length >= minRelevant) break;
+    if (rawTotal >= minRawPool && ranked.length > 0) break;
+  }
+
+  return {
+    hits: ranked,
+    matchedQuery: used.join(' + ') || list[0],
+    queriesUsed: used.length,
+    rawTotal,
+    queries: used
+  };
 }
 
 async function downloadBufferWithTimeout(url, timeoutMs = 8000, headers = {}) {
@@ -386,24 +660,21 @@ async function fetchPixabayVideo(query, destPath, apiKey, scene = {}, options = 
   const relevanceKeywords = buildStockRelevanceKeywords(query, scene);
   const preferredOrientation = options.preferredOrientation || null;
 
-  let hits = [];
-  let matchedQuery = query;
-  for (const q of queriesToTry) {
-    const url = `https://pixabay.com/api/videos/?key=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(q)}&per_page=12&safesearch=true`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`Pixabay HTTP ${res.status}`);
-    const data = await res.json();
-    const rawHits = Array.isArray(data?.hits) ? data.hits : [];
-    if (rawHits.length > 0) {
-      const ranked = rankStockCandidatesByRelevance(rawHits, relevanceKeywords, { preferredOrientation });
-      if (ranked.length > 0) {
-        hits = ranked;
-        matchedQuery = q;
-        break;
-      }
-      console.log(`🎯 [Curadoria Stock] Pixabay vídeo ignorou ${rawHits.length} hit(s) sem aderência para "${q}".`);
+  const collected = await collectRankedStockHits({
+    queries: queriesToTry,
+    keywords: relevanceKeywords,
+    preferredOrientation,
+    intentText: `${query} ${scene?.headline || ''} ${scene?.narration || ''}`,
+    fetchPage: async (q) => {
+      const url = `https://pixabay.com/api/videos/?key=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(q)}&per_page=20&safesearch=true`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`Pixabay HTTP ${res.status}`);
+      const data = await res.json();
+      return Array.isArray(data?.hits) ? data.hits : [];
     }
-  }
+  });
+  let hits = collected.hits;
+  const matchedQuery = collected.matchedQuery;
 
   if (hits.length === 0) throw new Error('Nenhum vídeo Pixabay relevante encontrado');
   hits = filterUnusedItems(hits, options.usedAssetIds, 'pxv');
@@ -489,24 +760,21 @@ async function fetchPexelsVideo(query, orientation = 'portrait', destPath, apiKe
   const relevanceKeywords = buildStockRelevanceKeywords(query, scene);
   const preferredOrientation = options.preferredOrientation || orientation || null;
 
-  let videos = [];
-  let matchedQuery = query;
-  for (const q of queriesToTry) {
-    const url = `https://api.pexels.com/videos/search?query=${encodeURIComponent(q)}&orientation=${orientation}&per_page=12&size=medium`;
-    const res = await fetch(url, { headers: { 'Authorization': apiKey } });
-    if (!res.ok) throw new Error(`Pexels HTTP ${res.status}`);
-    const data = await res.json();
-    const rawVideos = Array.isArray(data?.videos) ? data.videos : [];
-    if (rawVideos.length > 0) {
-      const ranked = rankStockCandidatesByRelevance(rawVideos, relevanceKeywords, { preferredOrientation });
-      if (ranked.length > 0) {
-        videos = ranked;
-        matchedQuery = q;
-        break;
-      }
-      console.log(`🎯 [Curadoria Stock] Pexels vídeo ignorou ${rawVideos.length} hit(s) sem aderência para "${q}".`);
+  const collected = await collectRankedStockHits({
+    queries: queriesToTry,
+    keywords: relevanceKeywords,
+    preferredOrientation,
+    intentText: `${query} ${scene?.headline || ''} ${scene?.narration || ''}`,
+    fetchPage: async (q) => {
+      const url = `https://api.pexels.com/videos/search?query=${encodeURIComponent(q)}&orientation=${orientation}&per_page=20&size=medium`;
+      const res = await fetch(url, { headers: { 'Authorization': apiKey } });
+      if (!res.ok) throw new Error(`Pexels HTTP ${res.status}`);
+      const data = await res.json();
+      return Array.isArray(data?.videos) ? data.videos : [];
     }
-  }
+  });
+  let videos = collected.hits;
+  const matchedQuery = collected.matchedQuery;
   if (videos.length === 0) throw new Error('Nenhum vídeo Pexels relevante encontrado');
   videos = filterUnusedItems(videos, options.usedAssetIds, 'pev');
   console.log(`🎯 [Curadoria Stock] Pexels vídeo: "${matchedQuery}" · ${videos.length} candidato(s) aderente(s)`);
@@ -621,26 +889,23 @@ async function fetchUnsplashPhoto(query, destPath, accessKey, scene = {}, option
   const relevanceKeywords = buildStockRelevanceKeywords(query, scene);
   const preferredOrientation = options.preferredOrientation || null;
 
-  let photos = [];
-  let matchedQuery = query;
-  for (const q of queriesToTry) {
-    const url = `https://api.unsplash.com/search/photos?query=${encodeURIComponent(q)}&per_page=12&content_filter=high`;
-    const res = await fetch(url, {
-      headers: { 'Authorization': `Client-ID ${accessKey}`, 'Accept-Version': 'v1' }
-    });
-    if (!res.ok) throw new Error(`Unsplash HTTP ${res.status}`);
-    const data = await res.json();
-    const valid = Array.isArray(data?.results) ? data.results.filter(p => p?.urls?.regular) : [];
-    if (valid.length > 0) {
-      const ranked = rankStockCandidatesByRelevance(valid, relevanceKeywords, { preferredOrientation });
-      if (ranked.length > 0) {
-        photos = ranked;
-        matchedQuery = q;
-        break;
-      }
-      console.log(`🎯 [Curadoria Stock] Unsplash ignorou ${valid.length} foto(s) sem aderência para "${q}".`);
+  const collected = await collectRankedStockHits({
+    queries: queriesToTry,
+    keywords: relevanceKeywords,
+    preferredOrientation,
+    intentText: `${query} ${scene?.headline || ''} ${scene?.narration || ''}`,
+    fetchPage: async (q) => {
+      const url = `https://api.unsplash.com/search/photos?query=${encodeURIComponent(q)}&per_page=20&content_filter=high`;
+      const res = await fetch(url, {
+        headers: { 'Authorization': `Client-ID ${accessKey}`, 'Accept-Version': 'v1' }
+      });
+      if (!res.ok) throw new Error(`Unsplash HTTP ${res.status}`);
+      const data = await res.json();
+      return Array.isArray(data?.results) ? data.results.filter(p => p?.urls?.regular) : [];
     }
-  }
+  });
+  let photos = collected.hits;
+  const matchedQuery = collected.matchedQuery;
   if (photos.length === 0) throw new Error('Nenhuma foto Unsplash relevante encontrada');
   photos = filterUnusedItems(photos, options.usedAssetIds, 'uns');
   console.log(`🎯 [Curadoria Stock] Unsplash: "${matchedQuery}" · ${photos.length} candidato(s) aderente(s)`);
@@ -696,24 +961,21 @@ async function fetchPixabayPhoto(query, destPath, apiKey, scene = {}, options = 
   const relevanceKeywords = buildStockRelevanceKeywords(query, scene);
   const preferredOrientation = options.preferredOrientation || null;
 
-  let hits = [];
-  let matchedQuery = query;
-  for (const q of queriesToTry) {
-    const url = `https://pixabay.com/api/?key=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(q)}&image_type=photo&per_page=12&safesearch=true&min_width=800`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`Pixabay Photos HTTP ${res.status}`);
-    const data = await res.json();
-    const rawHits = Array.isArray(data?.hits) ? data.hits.filter(h => h.largeImageURL || h.webformatURL) : [];
-    if (rawHits.length > 0) {
-      const ranked = rankStockCandidatesByRelevance(rawHits, relevanceKeywords, { preferredOrientation });
-      if (ranked.length > 0) {
-        hits = ranked;
-        matchedQuery = q;
-        break;
-      }
-      console.log(`🎯 [Curadoria Stock] Pixabay foto ignorou ${rawHits.length} hit(s) sem aderência para "${q}".`);
+  const collected = await collectRankedStockHits({
+    queries: queriesToTry,
+    keywords: relevanceKeywords,
+    preferredOrientation,
+    intentText: `${query} ${scene?.headline || ''} ${scene?.narration || ''}`,
+    fetchPage: async (q) => {
+      const url = `https://pixabay.com/api/?key=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(q)}&image_type=photo&per_page=20&safesearch=true&min_width=800`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`Pixabay Photos HTTP ${res.status}`);
+      const data = await res.json();
+      return Array.isArray(data?.hits) ? data.hits.filter(h => h.largeImageURL || h.webformatURL) : [];
     }
-  }
+  });
+  let hits = collected.hits;
+  const matchedQuery = collected.matchedQuery;
   if (hits.length === 0) throw new Error('Nenhuma foto Pixabay relevante encontrada');
   hits = filterUnusedItems(hits, options.usedAssetIds, 'pxp');
   console.log(`🎯 [Curadoria Stock] Pixabay foto: "${matchedQuery}" · ${hits.length} candidato(s) aderente(s)`);
@@ -766,24 +1028,21 @@ async function fetchPexelsPhoto(query, destPath, apiKey, scene = {}, options = {
   const relevanceKeywords = buildStockRelevanceKeywords(query, scene);
   const preferredOrientation = options.preferredOrientation || null;
 
-  let photos = [];
-  let matchedQuery = query;
-  for (const q of queriesToTry) {
-    const url = `https://api.pexels.com/v1/search?query=${encodeURIComponent(q)}&per_page=12`;
-    const res = await fetch(url, { headers: { 'Authorization': apiKey } });
-    if (!res.ok) throw new Error(`Pexels Photos HTTP ${res.status}`);
-    const data = await res.json();
-    const valid = Array.isArray(data?.photos) ? data.photos.filter(p => p?.src?.large || p?.src?.large2x) : [];
-    if (valid.length > 0) {
-      const ranked = rankStockCandidatesByRelevance(valid, relevanceKeywords, { preferredOrientation });
-      if (ranked.length > 0) {
-        photos = ranked;
-        matchedQuery = q;
-        break;
-      }
-      console.log(`🎯 [Curadoria Stock] Pexels foto ignorou ${valid.length} foto(s) sem aderência para "${q}".`);
+  const collected = await collectRankedStockHits({
+    queries: queriesToTry,
+    keywords: relevanceKeywords,
+    preferredOrientation,
+    intentText: `${query} ${scene?.headline || ''} ${scene?.narration || ''}`,
+    fetchPage: async (q) => {
+      const url = `https://api.pexels.com/v1/search?query=${encodeURIComponent(q)}&per_page=20`;
+      const res = await fetch(url, { headers: { 'Authorization': apiKey } });
+      if (!res.ok) throw new Error(`Pexels Photos HTTP ${res.status}`);
+      const data = await res.json();
+      return Array.isArray(data?.photos) ? data.photos.filter(p => p?.src?.large || p?.src?.large2x) : [];
     }
-  }
+  });
+  let photos = collected.hits;
+  const matchedQuery = collected.matchedQuery;
   if (photos.length === 0) throw new Error('Nenhuma foto Pexels relevante encontrada');
   photos = filterUnusedItems(photos, options.usedAssetIds, 'pep');
   console.log(`🎯 [Curadoria Stock] Pexels foto: "${matchedQuery}" · ${photos.length} candidato(s) aderente(s)`);
@@ -836,38 +1095,35 @@ async function fetchWikimediaCommonsPhoto(query, destPath, scene = {}, options =
   const relevanceKeywords = buildStockRelevanceKeywords(query, scene);
   const preferredOrientation = options.preferredOrientation || null;
 
-  let candidates = [];
-  let matchedQuery = query;
-  for (const q of queriesToTry) {
-    const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(q + ' filetype:bitmap')}&gsrlimit=10&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=1280&format=json&origin=*`;
-    const res = await fetch(url, {
-      headers: { 'User-Agent': 'Video360Studio/2.6 (https://video360.anauedesign.com.br; contato@anauedesign.com.br)' }
-    });
-    if (!res.ok) continue;
-    const data = await res.json().catch(() => ({}));
-    const pages = Object.values(data?.query?.pages || {});
-    const found = pages
-      .map(p => {
-        const info = p?.imageinfo?.[0];
-        if (!info) return null;
-        const title = String(p.title || '');
-        if (!['image/jpeg', 'image/png', 'image/webp'].includes(info.mime)) return null;
-        if ((info.width || 0) < 720 || (info.height || 0) < 480) return null;
-        if (/logo|icon|map|chart|diagram|flag|coat_of_arms|signature|pdf|page|scan|document|museum|sculpture|painting|century|historic|antique|medieval|artifact|exhibit|statue/i.test(title)) return null;
-        return { id: `wm_${p.pageid}`, title, imageWidth: info.width, imageHeight: info.height, thumbUrl: info.thumburl || info.url, fullUrl: info.thumburl || info.url };
-      })
-      .filter(Boolean);
-
-    if (found.length > 0) {
-      const ranked = rankStockCandidatesByRelevance(found, relevanceKeywords, { preferredOrientation });
-      if (ranked.length > 0) {
-        candidates = ranked;
-        matchedQuery = q;
-        break;
-      }
-      console.log(`🎯 [Curadoria Stock] Wikimedia ignorou ${found.length} foto(s) sem aderência para "${q}".`);
+  const collected = await collectRankedStockHits({
+    queries: queriesToTry,
+    keywords: relevanceKeywords,
+    preferredOrientation,
+    intentText: `${query} ${scene?.headline || ''} ${scene?.narration || ''}`,
+    fetchPage: async (q) => {
+      const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(q + ' filetype:bitmap')}&gsrlimit=15&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=1280&format=json&origin=*`;
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'Video360Studio/2.6 (https://video360.anauedesign.com.br; contato@anauedesign.com.br)' }
+      });
+      if (!res.ok) return [];
+      const data = await res.json().catch(() => ({}));
+      const pages = Object.values(data?.query?.pages || {});
+      return pages
+        .map(p => {
+          const info = p?.imageinfo?.[0];
+          if (!info) return null;
+          const title = String(p.title || '');
+          if (!['image/jpeg', 'image/png', 'image/webp'].includes(info.mime)) return null;
+          if ((info.width || 0) < 720 || (info.height || 0) < 480) return null;
+          if (/logo|icon|map|chart|diagram|flag|coat_of_arms|signature|pdf|page|scan|document|museum|sculpture|painting|century|historic|antique|medieval|artifact|exhibit|statue/i.test(title)) return null;
+          return { id: `wm_${p.pageid}`, title, imageWidth: info.width, imageHeight: info.height, thumbUrl: info.thumburl || info.url, fullUrl: info.thumburl || info.url };
+        })
+        .filter(Boolean);
     }
-  }
+  });
+
+  let candidates = collected.hits;
+  const matchedQuery = collected.matchedQuery;
 
   if (candidates.length === 0) throw new Error('Nenhuma foto Wikimedia adequada');
   candidates = filterUnusedItems(candidates, options.usedAssetIds, 'wm');
@@ -1787,5 +2043,6 @@ module.exports = {
   testAiImageGeneration,
   buildStockQueryCandidates,
   buildStockRelevanceKeywords,
-  rankStockCandidatesByRelevance
+  rankStockCandidatesByRelevance,
+  collectRankedStockHits
 };
