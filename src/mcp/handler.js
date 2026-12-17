@@ -21,9 +21,17 @@ const { directVideoBlueprint, reviseVideoBlueprint } = require('../director');
 const { resolveJevConfig, evaluateBlueprintWithJev } = require('../director/jevDecider');
 const { generateAbHooks } = require('../director/hookFactory');
 const { runVisualQaAudit } = require('../director/visualQa');
-const { loadSettings, getMaskedSettings } = require('../config/settingsStore');
+const { loadSettings, getMaskedSettings, saveSettings } = require('../config/settingsStore');
 const { getStorageSummary, runStorageCleanup } = require('../engine/cleanup');
-const { buildHealthPayload, buildConfigOptions } = require('../api/routes/settings.routes');
+const {
+  buildHealthPayload,
+  buildConfigOptions,
+  AI_VISUAL_PROVIDERS,
+  AI_VIDEO_PROVIDERS,
+  AI_VIDEO_MAX_CLIPS_RANGE
+} = require('../api/routes/settings.routes');
+const AI_VISUAL_PROVIDER_IDS = AI_VISUAL_PROVIDERS.map(p => p.id);
+const AI_VIDEO_PROVIDER_IDS = AI_VIDEO_PROVIDERS.map(p => p.id);
 const { resolveSceneVisual, extractVisualPreviewJpeg } = require('../media/broll');
 const { generateCtrThumbnailsForProject } = require('../media/thumbnailEngine');
 const { listSocial360Clients, sendProjectToSocial360 } = require('../services/social360');
@@ -125,7 +133,7 @@ const MCP_TOOLS = [
         clientId: { type: 'string', description: 'ID do cliente no Social360 (opcional)' },
         autoRender: { type: 'boolean', description: 'Se true, já enfileira a renderização MP4 automaticamente' },
         useAiVisuals: { type: 'boolean', description: 'Usar IA visual / B-roll externo (padrão true)' },
-        aiVideoProvider: { type: 'string', enum: ['auto', 'seedance-mini', 'grok-lite', 'gemini-omni', 'none'], description: 'Motor de vídeo IA ≤5s no fallback de stock (padrão das configurações)' },
+        aiVideoProvider: { type: 'string', enum: AI_VIDEO_PROVIDER_IDS, description: 'Motor de vídeo IA ≤5s no fallback de stock (padrão das configurações)' },
         aiVideoMaxClips: { type: 'integer', minimum: 0, maximum: 6, description: 'Máximo de clipes de vídeo IA por render (0 desativa; padrão 1)' },
         quality: qualityProp,
         idempotencyKey: idempotencyProp
@@ -147,7 +155,7 @@ const MCP_TOOLS = [
         social360PackageId: { type: 'string' },
         autoRender: { type: 'boolean' },
         useAiVisuals: { type: 'boolean', description: 'Usar IA visual / B-roll externo (padrão true)' },
-        aiVideoProvider: { type: 'string', enum: ['auto', 'seedance-mini', 'grok-lite', 'gemini-omni', 'none'], description: 'Motor de vídeo IA ≤5s no fallback de stock (padrão das configurações)' },
+        aiVideoProvider: { type: 'string', enum: AI_VIDEO_PROVIDER_IDS, description: 'Motor de vídeo IA ≤5s no fallback de stock (padrão das configurações)' },
         aiVideoMaxClips: { type: 'integer', minimum: 0, maximum: 6, description: 'Máximo de clipes de vídeo IA por render (0 desativa; padrão 1)' },
         quality: qualityProp,
         idempotencyKey: idempotencyProp
@@ -287,7 +295,7 @@ const MCP_TOOLS = [
         projectId: projectIdProp,
         quality: qualityProp,
         useAiVisuals: { type: 'boolean', description: 'Usar IA visual / B-roll externo (padrão true)' },
-        aiVideoProvider: { type: 'string', enum: ['auto', 'seedance-mini', 'grok-lite', 'gemini-omni', 'none'], description: 'Motor de vídeo IA ≤5s no fallback de stock (padrão das configurações)' },
+        aiVideoProvider: { type: 'string', enum: AI_VIDEO_PROVIDER_IDS, description: 'Motor de vídeo IA ≤5s no fallback de stock (padrão das configurações)' },
         aiVideoMaxClips: { type: 'integer', minimum: 0, maximum: 6, description: 'Máximo de clipes de vídeo IA por render (0 desativa; padrão 1)' },
         autoHeal: { type: 'boolean', description: 'Piloto automático: audita QA visual e auto-corrige o Blueprint (qualidade hd720/final)' },
         runPostQa: { type: 'boolean', description: 'Executar auditoria visual pós-render' },
@@ -414,7 +422,7 @@ const MCP_TOOLS = [
         dryRun: { type: 'boolean' },
         autoRender: { type: 'boolean', description: 'Se false, só edita o Blueprint sem re-renderizar (padrão true)' },
         quality: qualityProp,
-        aiVideoProvider: { type: 'string', enum: ['auto', 'seedance-mini', 'grok-lite', 'gemini-omni', 'none'], description: 'Motor de vídeo IA ≤5s no fallback de stock (padrão das configurações)' },
+        aiVideoProvider: { type: 'string', enum: AI_VIDEO_PROVIDER_IDS, description: 'Motor de vídeo IA ≤5s no fallback de stock (padrão das configurações)' },
         aiVideoMaxClips: { type: 'integer', minimum: 0, maximum: 6, description: 'Máximo de clipes de vídeo IA por render (0 desativa; padrão 1)' },
         expectedChecksum: { type: 'string' },
         idempotencyKey: idempotencyProp
@@ -447,10 +455,17 @@ const MCP_TOOLS = [
   },
   {
     name: 'render_ab_hooks',
-    description: 'Enfileira a renderização em lote dos 3 ganchos A/B (job tipo ab_hooks).',
+    description: 'Enfileira a renderização em lote dos 3 ganchos A/B (job tipo ab_hooks). O orçamento de vídeo IA é compartilhado entre as 3 variações.',
     inputSchema: {
       type: 'object',
-      properties: { projectId: projectIdProp, quality: { type: 'string', enum: ['hd720', 'final'] }, priority: { type: 'integer' }, idempotencyKey: idempotencyProp },
+      properties: {
+        projectId: projectIdProp,
+        quality: { type: 'string', enum: ['hd720', 'final'] },
+        aiVideoProvider: { type: 'string', enum: AI_VIDEO_PROVIDER_IDS, description: 'Motor de vídeo IA ≤5s no fallback de stock (padrão das configurações)' },
+        aiVideoMaxClips: { type: 'integer', minimum: 0, maximum: 6, description: 'Máximo de clipes de vídeo IA somando as 3 variações (0 desativa; padrão 1)' },
+        priority: { type: 'integer' },
+        idempotencyKey: idempotencyProp
+      },
       required: ['projectId']
     }
   },
@@ -512,7 +527,7 @@ const MCP_TOOLS = [
         clientId: { type: 'string' },
         autoRender: { type: 'boolean' },
         useAiVisuals: { type: 'boolean', description: 'Usar IA visual / B-roll externo (padrão true)' },
-        aiVideoProvider: { type: 'string', enum: ['auto', 'seedance-mini', 'grok-lite', 'gemini-omni', 'none'], description: 'Motor de vídeo IA ≤5s no fallback de stock (padrão das configurações)' },
+        aiVideoProvider: { type: 'string', enum: AI_VIDEO_PROVIDER_IDS, description: 'Motor de vídeo IA ≤5s no fallback de stock (padrão das configurações)' },
         aiVideoMaxClips: { type: 'integer', minimum: 0, maximum: 6, description: 'Máximo de clipes de vídeo IA por render (0 desativa; padrão 1)' },
         quality: qualityProp,
         idempotencyKey: idempotencyProp
@@ -523,18 +538,99 @@ const MCP_TOOLS = [
   // ── Config, sistema e integrações ───────────────────────────────────────
   {
     name: 'get_config_options',
-    description: 'Retorna o catálogo canônico de opções (formatos, estilos de legenda, arquétipos, color grades, transições, vozes, moods, estratégias de mídia).',
+    description: 'Retorna o catálogo canônico de opções (formatos, estilos de legenda, arquétipos, color grades, transições, vozes, moods, estratégias de mídia, motores de IA de imagem/vídeo e faixa de aiVideoMaxClips).',
     inputSchema: { type: 'object', properties: {} }
   },
   {
     name: 'get_health',
-    description: 'Retorna saúde do serviço: FFmpeg, Remotion, LLM ativa, Jev, Whisper, provedores de mídia/TTS e capacidades.',
+    description: 'Retorna saúde do serviço: FFmpeg, Remotion, LLM ativa, Jev, Whisper, provedores de mídia/TTS e capacidades (inclui aiVideoProvider, aiVideoMaxClips e aiVideoReady).',
     inputSchema: { type: 'object', properties: {} }
   },
   {
     name: 'get_settings',
     description: 'Retorna as configurações atuais (mascaradas, sem expor segredos).',
     inputSchema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'update_settings',
+    description: 'Atualiza configurações parciais (llm, jev, media, tts, integration, brandKit, auth). Campos omitidos são preservados; segredos enviados mascarados mantêm o valor salvo. Retorna as configurações mascaradas.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        llm: {
+          type: 'object',
+          properties: {
+            provider: { type: 'string' },
+            model: { type: 'string' },
+            apiKey: { type: 'string', description: 'Chave real ou valor mascarado (mantém a atual)' },
+            baseUrl: { type: 'string' }
+          }
+        },
+        jev: {
+          type: 'object',
+          properties: {
+            enabled: { type: 'boolean' },
+            apiKey: { type: 'string', description: 'Chave real ou valor mascarado (mantém a atual)' },
+            model: { type: 'string' },
+            endpoint: { type: 'string' },
+            autoStyleDirection: { type: 'boolean' },
+            hookQualityGate: { type: 'boolean' },
+            brollCurator: { type: 'boolean' }
+          }
+        },
+        media: {
+          type: 'object',
+          properties: {
+            pexelsApiKey: { type: 'string' },
+            pixabayApiKey: { type: 'string' },
+            unsplashAccessKey: { type: 'string' },
+            whisperApiKey: { type: 'string' },
+            aiVisualProvider: { type: 'string', enum: AI_VISUAL_PROVIDER_IDS, description: 'Motor de imagens IA (2.5D) no fallback' },
+            useAiVisuals: { type: 'boolean' },
+            aiVideoProvider: { type: 'string', enum: AI_VIDEO_PROVIDER_IDS, description: 'Motor de vídeo IA ≤5s no fallback de stock fraco' },
+            aiVideoMaxClips: { type: 'integer', minimum: 0, maximum: 6, description: 'Máximo de clipes de vídeo IA por render (0 desativa; padrão 1)' }
+          }
+        },
+        tts: {
+          type: 'object',
+          properties: {
+            provider: { type: 'string' },
+            edgeVoice: { type: 'string' },
+            openaiApiKey: { type: 'string' },
+            openaiVoice: { type: 'string' },
+            elevenLabsApiKey: { type: 'string' },
+            elevenLabsVoiceId: { type: 'string' }
+          }
+        },
+        integration: {
+          type: 'object',
+          properties: {
+            social360Url: { type: 'string' },
+            apiKey: { type: 'string' }
+          }
+        },
+        brandKit: {
+          type: 'object',
+          properties: {
+            name: { type: 'string' },
+            handle: { type: 'string' },
+            primaryColor: { type: 'string' },
+            accentColor: { type: 'string' },
+            logoPath: { type: 'string' },
+            logoPosition: { type: 'string' }
+          }
+        },
+        auth: {
+          type: 'object',
+          properties: {
+            enabled: { type: 'boolean' },
+            username: { type: 'string' },
+            passwordHash: { type: 'string' },
+            sessionSecret: { type: 'string' }
+          }
+        }
+      }
+    }
   },
   {
     name: 'get_storage',
@@ -745,7 +841,7 @@ const MCP_TOOLS = [
           items: { type: 'string' },
           description: 'Atalho: lista de projectIds usando "options" compartilhadas'
         },
-        options: { type: 'object', description: 'Opções compartilhadas (ex: quality, operations, itemId, dryRun)' },
+        options: { type: 'object', description: 'Opções compartilhadas (ex: quality, useAiVisuals, aiVideoProvider, aiVideoMaxClips, operations, itemId, dryRun)' },
         stopOnError: { type: 'boolean' },
         batchId: { type: 'string' }
       },
@@ -1343,6 +1439,8 @@ async function executeMcpTool(toolName, args = {}) {
       const quality = a.quality === 'final' ? 'final' : 'hd720';
       const queued = enqueueAbHooksRenderJob(project.id, {
         quality,
+        aiVideoProvider: a.aiVideoProvider,
+        aiVideoMaxClips: a.aiVideoMaxClips,
         priority: Number(a.priority) || 0,
         idempotencyKey: a.idempotencyKey || null
       });
@@ -1502,6 +1600,31 @@ async function executeMcpTool(toolName, args = {}) {
 
     case 'get_settings':
       return { ok: true, settings: getMaskedSettings() };
+
+    case 'update_settings': {
+      const source = (a.settings && typeof a.settings === 'object' && !Array.isArray(a.settings))
+        ? a.settings
+        : a;
+      const patch = {};
+      for (const section of ['llm', 'jev', 'media', 'tts', 'integration', 'brandKit', 'auth']) {
+        if (source[section] && typeof source[section] === 'object' && !Array.isArray(source[section])) {
+          patch[section] = source[section];
+        }
+      }
+      if (Object.keys(patch).length === 0) {
+        throw new AppError(
+          'INVALID_ARGUMENTS',
+          'Informe ao menos uma seção válida: llm, jev, media, tts, integration, brandKit ou auth.',
+          { status: 400 }
+        );
+      }
+      saveSettings(patch);
+      return {
+        ok: true,
+        settings: getMaskedSettings(),
+        message: 'Configurações atualizadas com sucesso.'
+      };
+    }
 
     case 'get_storage':
       return { ok: true, storage: getStorageSummary() };

@@ -44,6 +44,48 @@ const { APP_VERSION } = require('../../contracts/version');
 
 const router = express.Router();
 
+const AI_VISUAL_PROVIDERS = Object.freeze([
+  { id: 'auto', name: 'Automático (cascata inteligente de provedores)' },
+  { id: 'nvidia-flux', name: 'NVIDIA NIM FLUX.2 Klein 4B + SD3 Medium' },
+  { id: 'nvidia-schnell', name: 'NVIDIA NIM FLUX.2 Klein 4B + SDXL Turbo (4 steps)' },
+  { id: 'openrouter-image', name: 'OpenRouter Multimodal Image (Gemini 3.1 Flash Image)' },
+  { id: 'gemini-image', name: 'Google Gemini Native Image + Imagen 3' },
+  { id: 'openai-image', name: 'OpenAI DALL-E 3' },
+  { id: 'pollinations-flux', name: 'Pollinations FLUX (gratuito)' },
+  { id: 'pollinations-turbo', name: 'Pollinations Turbo (gratuito)' },
+  { id: 'none', name: 'Desativado' }
+]);
+
+const AI_VIDEO_PROVIDERS = Object.freeze([
+  {
+    id: 'auto',
+    name: 'Automático (Seedance Mini → Grok Lite → Gemini Omni)',
+    models: ['bytedance/seedance-2.0-mini', 'x-ai/grok-imagine-video-1.5-lite', 'google/gemini-omni-1.2-flash']
+  },
+  {
+    id: 'seedance-mini',
+    name: 'Seedance 2.0 Mini (480p draft / 720p final, sem watermark)',
+    models: ['bytedance/seedance-2.0-mini']
+  },
+  {
+    id: 'grok-lite',
+    name: 'Grok Imagine Video 1.5 Lite',
+    models: ['x-ai/grok-imagine-video-1.5-lite']
+  },
+  {
+    id: 'gemini-omni',
+    name: 'Gemini Omni 1.2 Flash',
+    models: ['google/gemini-omni-1.2-flash']
+  },
+  {
+    id: 'none',
+    name: 'Desativado (sem vídeo IA pago)',
+    models: []
+  }
+]);
+
+const AI_VIDEO_MAX_CLIPS_RANGE = Object.freeze({ min: 0, max: 6, default: 1 });
+
 function buildHealthPayload() {
   const ffmpeg = checkFfmpegAvailable();
   const remotion = checkRemotionAvailable();
@@ -114,7 +156,10 @@ function buildConfigOptions() {
     voices: VOICE_CATALOG,
     briefingPresets: BRIEFING_PRESETS,
     visualRotationSequence: VISUAL_ROTATION_SEQUENCE,
-    nextVisualSlot: pickNextVisualRotationSlot()
+    nextVisualSlot: pickNextVisualRotationSlot(),
+    aiVisualProviders: AI_VISUAL_PROVIDERS,
+    aiVideoProviders: AI_VIDEO_PROVIDERS,
+    aiVideoMaxClipsRange: AI_VIDEO_MAX_CLIPS_RANGE
   };
 }
 
@@ -321,5 +366,8 @@ module.exports = {
   APP_VERSION,
   settingsRouter: router,
   buildHealthPayload,
-  buildConfigOptions
+  buildConfigOptions,
+  AI_VISUAL_PROVIDERS,
+  AI_VIDEO_PROVIDERS,
+  AI_VIDEO_MAX_CLIPS_RANGE
 };

@@ -1,7 +1,7 @@
 /**
  * Versões e schema de artefatos do Video360 Studio.
  */
-const APP_VERSION = '2.9.6';
+const APP_VERSION = '2.9.7';
 const MANIFEST_SCHEMA_VERSION = '1.0';
 const EXPORT_SCHEMA_VERSION = '1.0';
 

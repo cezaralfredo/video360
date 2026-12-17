@@ -102,6 +102,8 @@ router.post('/projects/:id/auto-heal', requireApiKeyIfExternal, async (req, res)
 
     const queued = enqueueRenderJob(project.id, {
       useAiVisuals: true,
+      aiVideoProvider: body.aiVideoProvider,
+      aiVideoMaxClips: body.aiVideoMaxClips,
       quality,
       runPostQa: true,
       initialQaScore: qa.overallScore || null,
@@ -236,6 +238,8 @@ router.post('/projects/:id/ab-hooks/render', requireApiKeyIfExternal, (req, res)
     const quality = req.body?.quality === 'final' ? 'final' : 'hd720';
     const queued = enqueueAbHooksRenderJob(project.id, {
       quality,
+      aiVideoProvider: req.body?.aiVideoProvider,
+      aiVideoMaxClips: req.body?.aiVideoMaxClips,
       priority: Number(req.body?.priority) || 0,
       idempotencyKey: req.idempotencyKey || req.body?.idempotencyKey || null
     });

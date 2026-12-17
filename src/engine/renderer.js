@@ -294,6 +294,13 @@ async function optimizeVisualAssetForRender(visualAsset, workDir, tag, durationS
   return visualAsset;
 }
 
+function resolveAiVideoPlan({ aiVideoProvider = null, aiVideoMaxClips = null } = {}) {
+  const savedMedia = loadSettings().media || {};
+  const provider = normalizeAiVideoProvider(aiVideoProvider ?? savedMedia.aiVideoProvider, 'auto');
+  const configuredMax = normalizeAiVideoMaxClips(aiVideoMaxClips ?? savedMedia.aiVideoMaxClips, 1);
+  return { provider, configuredMax, max: provider === 'none' ? 0 : configuredMax };
+}
+
 async function renderVideoProject({
   projectId,
   blueprint,
@@ -303,6 +310,7 @@ async function renderVideoProject({
   quality = 'final',
   aiVideoProvider = null,
   aiVideoMaxClips = null,
+  aiVideoBudget = null,
   resumeSinceMs = null,
   onFormatCompleted = null,
   onProgress = () => {}
@@ -310,21 +318,15 @@ async function renderVideoProject({
   const isDraft = quality === 'draft';
   const is720 = quality === 'hd720';
   const qualityLabel = isDraft ? 'draft' : (is720 ? 'hd720' : 'final');
-  const savedMediaRender = loadSettings().media || {};
-  const resolvedAiVideoProvider = normalizeAiVideoProvider(
-    aiVideoProvider ?? savedMediaRender.aiVideoProvider,
-    'auto'
-  );
-  const resolvedAiVideoMaxClips = normalizeAiVideoMaxClips(
-    aiVideoMaxClips ?? savedMediaRender.aiVideoMaxClips,
-    1
-  );
-  const aiVideoBudget = {
-    used: 0,
-    max: resolvedAiVideoProvider === 'none' ? 0 : resolvedAiVideoMaxClips
-  };
-  if (aiVideoBudget.max > 0) {
-    console.log(`🎬 [Vídeo IA] Orçamento do render: até ${aiVideoBudget.max} clipe(s) IA ≤5s (motor: ${resolvedAiVideoProvider}, ${qualityLabel})`);
+  const aiVideoPlan = resolveAiVideoPlan({ aiVideoProvider, aiVideoMaxClips });
+  const resolvedAiVideoProvider = aiVideoPlan.provider;
+  const resolvedAiVideoMaxClips = aiVideoPlan.configuredMax;
+  const sharedBudget = (aiVideoBudget && typeof aiVideoBudget === 'object')
+    ? aiVideoBudget
+    : null;
+  const budget = sharedBudget || { used: 0, max: aiVideoPlan.max };
+  if (!sharedBudget && budget.max > 0) {
+    console.log(`🎬 [Vídeo IA] Orçamento do render: até ${budget.max} clipe(s) IA ≤5s (motor: ${resolvedAiVideoProvider}, ${qualityLabel})`);
   }
   const prepStartedAt = Date.now();
   throwIfCancelled();
@@ -391,7 +393,7 @@ async function renderVideoProject({
           projectTitle: blueprint.projectTitle || '',
           aiVideoProvider: resolvedAiVideoProvider,
           aiVideoMaxClips: resolvedAiVideoMaxClips,
-          aiVideoBudget
+          aiVideoBudget: budget
         })
       ]);
 
@@ -842,5 +844,6 @@ async function renderVideoProject({
 module.exports = {
   buildColorGradeFfmpegFilter,
   resolveThumbnailTimestampSec,
+  resolveAiVideoPlan,
   renderVideoProject
 };

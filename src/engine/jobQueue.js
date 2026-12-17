@@ -42,7 +42,7 @@ const {
 } = require('./runContext');
 const { progressBus, publishEvent, emitTransientProjectEvent } = require('./eventHub');
 const { dispatchWebhookEvent } = require('./webhooks');
-const { renderVideoProject } = require('./renderer');
+const { renderVideoProject, resolveAiVideoPlan } = require('./renderer');
 const { runAutoClipPipeline } = require('../media/autoClipper');
 const { runTalkingHeadPipeline } = require('../media/talkingHead');
 const { generateCtrThumbnailsForProject } = require('../media/thumbnailEngine');
@@ -967,6 +967,14 @@ async function processNextJob() {
         const quality = options.quality === 'final' ? 'final' : 'hd720';
         const primaryFmt = (project.blueprint?.formats || ['9:16'])[0] || '9:16';
         const fmtSlug = primaryFmt.replace(':', 'x');
+        const abAiVideoPlan = resolveAiVideoPlan({
+          aiVideoProvider: options.aiVideoProvider,
+          aiVideoMaxClips: options.aiVideoMaxClips
+        });
+        const abAiVideoBudget = { used: 0, max: abAiVideoPlan.max };
+        if (abAiVideoBudget.max > 0) {
+          console.log(`🎬 [Vídeo IA] Orçamento do lote A/B: até ${abAiVideoBudget.max} clipe(s) IA ≤5s (motor: ${abAiVideoPlan.provider}, ${quality === 'final' ? 'final' : 'hd720'})`);
+        }
         const sourceImagePath = options.sourceImagePath || await downloadSourceImageIfNeeded(project.sourceImageUrl, projDir);
         throwIfCancelled();
         const abOutputs = [];
@@ -1003,8 +1011,9 @@ async function processNextJob() {
             sourceImagePath,
             useAiVisuals: true,
             quality,
-            aiVideoProvider: options.aiVideoProvider,
-            aiVideoMaxClips: options.aiVideoMaxClips,
+            aiVideoProvider: abAiVideoPlan.provider,
+            aiVideoMaxClips: abAiVideoPlan.configuredMax,
+            aiVideoBudget: abAiVideoBudget,
             onProgress: (prog) => {
               const overall = Math.min(98, Math.round(((hIdx + (prog.percent || 0) / 100) / hooks.length) * 95));
               storeProgress({
@@ -1111,6 +1120,15 @@ async function processNextJob() {
       const wantAutoHeal = quality !== 'draft' && Boolean(options.autoHeal);
       const wantPostQa = quality !== 'draft' && (wantAutoHeal || Boolean(options.runPostQa));
       const minQaScore = Math.max(5, Math.min(9.5, Number(options.minQaScore) || 8.0));
+      const jobAiVideoPlan = resolveAiVideoPlan({
+        aiVideoProvider: options.aiVideoProvider,
+        aiVideoMaxClips: options.aiVideoMaxClips
+      });
+      const jobAiVideoBudget = { used: 0, max: jobAiVideoPlan.max };
+      const jobQualityLabel = quality === 'draft' ? 'draft' : (quality === 'hd720' ? 'hd720' : 'final');
+      if (jobAiVideoBudget.max > 0) {
+        console.log(`🎬 [Vídeo IA] Orçamento do render: até ${jobAiVideoBudget.max} clipe(s) IA ≤5s (motor: ${jobAiVideoPlan.provider}, ${jobQualityLabel})`);
+      }
 
       let activeBlueprint = project.blueprint;
       const resumeSinceMs = Number(options.resumeSinceMs) > 0 ? Number(options.resumeSinceMs) : null;
@@ -1121,8 +1139,9 @@ async function processNextJob() {
         sourceImagePath,
         useAiVisuals: options.useAiVisuals !== false,
         quality,
-        aiVideoProvider: options.aiVideoProvider,
-        aiVideoMaxClips: options.aiVideoMaxClips,
+        aiVideoProvider: jobAiVideoPlan.provider,
+        aiVideoMaxClips: jobAiVideoPlan.configuredMax,
+        aiVideoBudget: jobAiVideoBudget,
         resumeSinceMs,
         onFormatCompleted: async (_completedItem, partialOutputs) => {
           try {
@@ -1223,8 +1242,9 @@ async function processNextJob() {
                   sourceImagePath,
                   useAiVisuals: options.useAiVisuals !== false,
                   quality,
-                  aiVideoProvider: options.aiVideoProvider,
-                  aiVideoMaxClips: options.aiVideoMaxClips,
+                  aiVideoProvider: jobAiVideoPlan.provider,
+                  aiVideoMaxClips: jobAiVideoPlan.configuredMax,
+                  aiVideoBudget: jobAiVideoBudget,
                   onProgress: (prog) => {
                     const pct2 = Math.min(95, 50 + Math.round((prog.percent || 0) * 0.45));
                     storeProgress({ ...prog, percent: pct2, message: `🤖 [Auto-Correção] ${prog.message}` });
