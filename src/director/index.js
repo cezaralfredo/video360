@@ -73,8 +73,9 @@ REGRAS ESTRITAS:
   * PROIBIDO metáforas abstratas genéricas ("glowing data grid", "light beam", "abstract network", "floating neon shapes", "ascending glowing steps").
   * SEMPRE especifique: [Sujeito real ou objeto concreto] + [Ação exata ligada à narração] + [Ambiente real] + [Enquadramento/clima]. Ex.: se a cena fala de "93% das decisões começam numa busca", use "person typing on laptop searching online at modern desk, focused expression, warm screen light, realistic candid photo"; se fala de "feed bagunçado vs site organizado", use "creative professional organizing sleek portfolio layout on wide studio monitor, clean desk, realistic photography".
   * Zero texto, letras, números ou logotipos desenhados na imagem (a tipografia será sobreposta pelo motor de vídeo).
-- DESIGN DOS CARDS CENTRAIS ("cardTheme") — varie entre projetos conforme o tema e público:
-  * "glass-dark" (vidro escuro elegante), "neo-brutal" (cartões sólidos de alto contraste com sombra rígida — ótimo p/ impacto/Reels), "minimal-borderless" (editorial limpo sem caixa, só barra vertical), "apple-frosted" (vidro claro estilo Keynote), "cyber-hud" (painel angular neon tech/IA), "warm-editorial" (revista/luxo dourado).
+- DESIGN DOS CARDS CENTRAIS ("cardTheme") — varie entre projetos conforme o tema e estética desejada:
+  * Com superfície: "glass-dark" (vidro escuro), "neo-brutal" (cartões sólidos com sombra rígida — impacto/Reels), "minimal-borderless" (barra lateral translúcida), "apple-frosted" (vidro claro Keynote), "cyber-hud" (painel angular neon tech), "warm-editorial" (luxo dourado).
+  * 100% SEM FUNDO / TRANSPARENTES (deixam a fotografia/vídeo brilhar em tela cheia): "outline-only" (somente contorno fino, interior transparente), "type-only" (somente fonte/tipografia pura sem nenhuma caixa nem borda), "accent-line" (somente linha vertical lateral à esquerda, zero fundo), "underline-clean" (somente sublinhado editorial fino, zero caixa).
 - ARQUÉTIPOS VISUAIS POR CENA ("layout" + "layoutData") — REGRA ANTI-REPETIÇÃO: NUNCA repita o mesmo layout em cenas consecutivas e use ao menos 4 arquétipos diferentes nas cenas centrais! Escolha o formato ideal para cada argumento:
   * Cena 1 (hook): use "hero-broll".
   * Cenas intermediárias — escolha conforme o conteúdo:

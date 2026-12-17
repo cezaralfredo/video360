@@ -132,8 +132,20 @@ function applyDeterministicCommands(currentBlueprint = {}, rawInstruction = '') 
     changes.push('Color Grading Natural (sem LUT)');
   }
 
-  // 4B. DESIGN DOS CARDS CENTRAIS (cardTheme: 6 sistemas)
-  if (/\b(neo[\s-]?brutal|brutalista|sombra\s+r[íi]gida)\b/i.test(lower)) {
+  // 4B. DESIGN DOS CARDS CENTRAIS (cardTheme: 10 sistemas = 6 com superfície + 4 transparentes sem fundo)
+  if (/\b(somente\s+contorno|s[óo]\s+contorno|outline[\s-]?only|contorno\s+sem\s+fundo)\b/i.test(lower)) {
+    bp.cardTheme = 'outline-only';
+    changes.push('design dos cards Somente Contorno (Sem Fundo)');
+  } else if (/\b(somente\s+fonte|s[óo]\s+fonte|somente\s+texto|zero\s+fundo|type[\s-]?only|sem\s+fundo\s+e\s+sem\s+borda)\b/i.test(lower)) {
+    bp.cardTheme = 'type-only';
+    changes.push('design dos cards Somente Fonte (Zero Fundo/Borda)');
+  } else if (/\b(linha\s+lateral|accent[\s-]?line|barra\s+lateral\s+sem\s+fundo)\b/i.test(lower)) {
+    bp.cardTheme = 'accent-line';
+    changes.push('design dos cards Linha Lateral (Sem Fundo)');
+  } else if (/\b(sublinhado\s+editorial|underline[\s-]?clean|somente\s+linha\s+inferior)\b/i.test(lower)) {
+    bp.cardTheme = 'underline-clean';
+    changes.push('design dos cards Sublinhado Editorial (Sem Fundo)');
+  } else if (/\b(neo[\s-]?brutal|brutalista|sombra\s+r[íi]gida)\b/i.test(lower)) {
     bp.cardTheme = 'neo-brutal';
     changes.push('design dos cards Neo-Brutalista');
   } else if (/\b(cards?\s+sem\s+caixa|editorial\s+sem\s+caixa|minimal[\s-]?borderless|borderless)\b/i.test(lower)) {

@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=2.9.1">
+  <link rel="stylesheet" href="/css/style.css?v=2.9.2">
 </head>
 <body>
   <!-- Tela de Login (ativa quando Proteção de Acesso estiver ligada) -->
@@ -207,15 +207,23 @@
               </select>
             </div>
             <div class="field-group">
-              <label for="in-card-theme">🃏 Design dos Cards Centrais (6 Sistemas)</label>
+              <label for="in-card-theme">🃏 Design dos Cards Centrais (10 Sistemas)</label>
               <select id="in-card-theme">
                 <option value="auto" selected>✨ Automático (Agente escolhe pelo tema)</option>
-                <option value="glass-dark">🪟 Glass Dark Clássico</option>
-                <option value="neo-brutal">🧱 Neo-Brutalista Impacto</option>
-                <option value="minimal-borderless">〰️ Editorial Sem Caixa</option>
-                <option value="apple-frosted">🤍 Keynote Frosted</option>
-                <option value="cyber-hud">💠 Cyber HUD / Tech</option>
-                <option value="warm-editorial">📜 Revista / Luxo Editorial</option>
+                <optgroup label="Com Fundo / Cards (6)">
+                  <option value="glass-dark">🪟 Glass Dark Clássico</option>
+                  <option value="neo-brutal">🧱 Neo-Brutalista Impacto</option>
+                  <option value="minimal-borderless">〰️ Editorial Translúcido</option>
+                  <option value="apple-frosted">🤍 Keynote Frosted</option>
+                  <option value="cyber-hud">💠 Cyber HUD / Tech</option>
+                  <option value="warm-editorial">📜 Revista / Luxo Editorial</option>
+                </optgroup>
+                <optgroup label="100% Sem Fundo / Transparentes (4)">
+                  <option value="outline-only">◻️ Somente Contorno (Sem Fundo)</option>
+                  <option value="type-only">🔤 Somente Fonte (Zero Fundo e Zero Borda)</option>
+                  <option value="accent-line">│ Linha Lateral (Sem Fundo)</option>
+                  <option value="underline-clean">━ Sublinhado Editorial (Sem Fundo)</option>
+                </optgroup>
               </select>
             </div>
           </div>
@@ -488,12 +496,20 @@
                 <label for="st-card-theme">🃏 Design dos Cards</label>
                 <select id="st-card-theme">
                   <option value="auto">✨ Automático</option>
-                  <option value="glass-dark">🪟 Glass Dark</option>
-                  <option value="neo-brutal">🧱 Neo-Brutalista</option>
-                  <option value="minimal-borderless">〰️ Editorial Sem Caixa</option>
-                  <option value="apple-frosted">🤍 Keynote Frosted</option>
-                  <option value="cyber-hud">💠 Cyber HUD</option>
-                  <option value="warm-editorial">📜 Revista Editorial</option>
+                  <optgroup label="Com Fundo (6)">
+                    <option value="glass-dark">🪟 Glass Dark</option>
+                    <option value="neo-brutal">🧱 Neo-Brutalista</option>
+                    <option value="minimal-borderless">〰️ Editorial Translúcido</option>
+                    <option value="apple-frosted">🤍 Keynote Frosted</option>
+                    <option value="cyber-hud">💠 Cyber HUD</option>
+                    <option value="warm-editorial">📜 Revista Editorial</option>
+                  </optgroup>
+                  <optgroup label="Sem Fundo / Transparentes (4)">
+                    <option value="outline-only">◻️ Somente Contorno</option>
+                    <option value="type-only">🔤 Somente Fonte</option>
+                    <option value="accent-line">│ Linha Lateral</option>
+                    <option value="underline-clean">━ Sublinhado Editorial</option>
+                  </optgroup>
                 </select>
               </div>
               <div class="field-group">
@@ -1296,6 +1312,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script type="module" src="/js/app.js?v=2.9.1"></script></script></script>
+  <script type="module" src="/js/app.js?v=2.9.2"></script></script></script>
 </body>
 </html>

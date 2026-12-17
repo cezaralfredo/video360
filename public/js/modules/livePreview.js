@@ -33,6 +33,10 @@ function resolveLiveCardCss(cardTheme = 'auto', captionStyle = 'hormozi-bold', a
     'viral-hook': 'glass-dark'
   };
   const ct = (!cardTheme || cardTheme === 'auto') ? (autoMap[captionStyle] || 'glass-dark') : cardTheme;
+  if (ct === 'outline-only') return `background:transparent; border:2px solid ${accent}; border-radius:10px; box-shadow:0 0 10px ${accent}33; text-shadow:0 2px 8px rgba(0,0,0,0.96);`;
+  if (ct === 'type-only') return `background:transparent; border:none; border-radius:0; box-shadow:none; text-shadow:0 2px 10px rgba(0,0,0,0.98);`;
+  if (ct === 'accent-line') return `background:transparent; border:none; border-left:4px solid ${accent}; border-radius:0; box-shadow:none; text-shadow:0 2px 8px rgba(0,0,0,0.96);`;
+  if (ct === 'underline-clean') return `background:transparent; border:none; border-bottom:2px solid ${accent}CC; border-radius:0; box-shadow:none; text-shadow:0 2px 8px rgba(0,0,0,0.96);`;
   if (ct === 'neo-brutal') return `background:#0B1020; border:2px solid ${accent}; border-radius:6px; box-shadow:4px 4px 0 ${accent};`;
   if (ct === 'minimal-borderless') return `background:rgba(5,8,20,0.34); border:none; border-left:4px solid ${accent}; border-radius:4px; box-shadow:none;`;
   if (ct === 'apple-frosted') return `background:rgba(255,255,255,0.14); border:1px solid rgba(255,255,255,0.32); border-radius:16px;`;

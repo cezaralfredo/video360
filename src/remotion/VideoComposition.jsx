@@ -107,23 +107,26 @@ const SceneSlide = ({
   );
 
   const needsSoftBg = SOFT_BG_LAYOUTS.has(layout);
+  const isTransparentCards = Boolean(cardThemeSpec?.isTransparent);
   const bgFilterStr = [
     lutSpec.cssFilter && lutSpec.cssFilter !== 'none' ? lutSpec.cssFilter : '',
     needsSoftBg
-      ? (isDraft
-        ? 'brightness(0.46)'
-        : (layout === 'quote-spotlight' || layout === 'cta-endcard'
-          ? 'blur(8px) brightness(0.42)'
-          : 'blur(5px) brightness(0.48)'))
+      ? (isTransparentCards
+        ? 'brightness(0.58)'
+        : (isDraft
+          ? 'brightness(0.46)'
+          : (layout === 'quote-spotlight' || layout === 'cta-endcard'
+            ? 'blur(8px) brightness(0.42)'
+            : 'blur(5px) brightness(0.48)')))
       : ''
   ].filter(Boolean).join(' ') || 'none';
 
   // Evita CSS blur() quadro-a-quadro em <OffthreadVideo> (gargalo de ~10x no Chromium swangle em Docker)
   const videoFilterStr = isDraft
-    ? (needsSoftBg ? 'brightness(0.46)' : 'none')
+    ? (needsSoftBg ? (isTransparentCards ? 'brightness(0.60)' : 'brightness(0.46)') : 'none')
     : ([
         lutSpec.cssFilter && lutSpec.cssFilter !== 'none' ? lutSpec.cssFilter : '',
-        needsSoftBg ? 'brightness(0.46)' : ''
+        needsSoftBg ? (isTransparentCards ? 'brightness(0.60)' : 'brightness(0.46)') : ''
       ].filter(Boolean).join(' ') || 'none');
 
   const padX = isLandscape ? 88 : 60;

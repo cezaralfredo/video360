@@ -1,12 +1,62 @@
 /**
- * Helper compartilhado de superfície visual para os 6 Sistemas de Design de Cards (cardTheme)
- * do Video360 Studio v2.9.0.
+ * Helper compartilhado de superfície visual para os 10 Sistemas de Design de Cards (cardTheme)
+ * do Video360 Studio v2.9.2 (6 com superfície + 4 transparentes sem fundo).
  */
 export function buildCardSurfaceStyle(cardThemeSpec, accent = '#FACC15', options = {}) {
   const spec = cardThemeSpec || {};
   const { isItem = false, tone = 'default' } = options;
   const radius = isItem ? (spec.itemRadius ?? 18) : (spec.radius ?? 26);
 
+  const toneAccent = tone === 'danger'
+    ? '#FB7185'
+    : (tone === 'success' ? '#34D399' : accent);
+
+  const legibilityTextShadow = '0 3px 16px rgba(0, 0, 0, 0.96), 0 1px 4px rgba(0, 0, 0, 0.98)';
+
+  // ── 4 MODOS 100% SEM FUNDO / TRANSPARENTES ──────────────────────────────
+  if (spec.isTypeOnly) {
+    return {
+      borderRadius: 0,
+      backgroundColor: 'transparent',
+      border: 'none',
+      boxShadow: 'none',
+      textShadow: legibilityTextShadow
+    };
+  }
+
+  if (spec.isOutlineOnly) {
+    return {
+      borderRadius: radius,
+      backgroundColor: 'transparent',
+      border: `2.5px solid ${toneAccent}`,
+      boxShadow: `0 0 18px ${toneAccent}33, inset 0 0 12px rgba(0, 0, 0, 0.25)`,
+      textShadow: legibilityTextShadow
+    };
+  }
+
+  if (spec.isAccentLine) {
+    return {
+      borderRadius: 0,
+      backgroundColor: 'transparent',
+      border: 'none',
+      borderLeft: `${isItem ? 5 : 6}px solid ${toneAccent}`,
+      boxShadow: 'none',
+      textShadow: legibilityTextShadow
+    };
+  }
+
+  if (spec.isUnderlineOnly) {
+    return {
+      borderRadius: 0,
+      backgroundColor: 'transparent',
+      border: 'none',
+      borderBottom: `2.5px solid ${toneAccent}CC`,
+      boxShadow: 'none',
+      textShadow: legibilityTextShadow
+    };
+  }
+
+  // ── 6 MODOS COM SUPERFÍCIE ──────────────────────────────────────────────
   if (tone === 'danger') {
     if (spec.isBorderless) {
       return {
@@ -59,7 +109,6 @@ export function buildCardSurfaceStyle(cardThemeSpec, accent = '#FACC15', options
     };
   }
 
-  // Tema padrão de superfície conforme o cardTheme escolhido pelo Agente
   if (spec.isBorderless) {
     return {
       borderRadius: 6,
