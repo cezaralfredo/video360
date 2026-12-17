@@ -124,6 +124,9 @@ const MCP_TOOLS = [
         webhookUrl: { type: 'string', description: 'Webhook opcional para notificação de conclusão/falha' },
         clientId: { type: 'string', description: 'ID do cliente no Social360 (opcional)' },
         autoRender: { type: 'boolean', description: 'Se true, já enfileira a renderização MP4 automaticamente' },
+        useAiVisuals: { type: 'boolean', description: 'Usar IA visual / B-roll externo (padrão true)' },
+        aiVideoProvider: { type: 'string', enum: ['auto', 'seedance-mini', 'grok-lite', 'gemini-omni', 'none'], description: 'Motor de vídeo IA ≤5s no fallback de stock (padrão das configurações)' },
+        aiVideoMaxClips: { type: 'integer', minimum: 0, maximum: 6, description: 'Máximo de clipes de vídeo IA por render (0 desativa; padrão 1)' },
         quality: qualityProp,
         idempotencyKey: idempotencyProp
       },
@@ -143,6 +146,9 @@ const MCP_TOOLS = [
         clientId: { type: 'string' },
         social360PackageId: { type: 'string' },
         autoRender: { type: 'boolean' },
+        useAiVisuals: { type: 'boolean', description: 'Usar IA visual / B-roll externo (padrão true)' },
+        aiVideoProvider: { type: 'string', enum: ['auto', 'seedance-mini', 'grok-lite', 'gemini-omni', 'none'], description: 'Motor de vídeo IA ≤5s no fallback de stock (padrão das configurações)' },
+        aiVideoMaxClips: { type: 'integer', minimum: 0, maximum: 6, description: 'Máximo de clipes de vídeo IA por render (0 desativa; padrão 1)' },
         quality: qualityProp,
         idempotencyKey: idempotencyProp
       },
@@ -408,6 +414,8 @@ const MCP_TOOLS = [
         dryRun: { type: 'boolean' },
         autoRender: { type: 'boolean', description: 'Se false, só edita o Blueprint sem re-renderizar (padrão true)' },
         quality: qualityProp,
+        aiVideoProvider: { type: 'string', enum: ['auto', 'seedance-mini', 'grok-lite', 'gemini-omni', 'none'], description: 'Motor de vídeo IA ≤5s no fallback de stock (padrão das configurações)' },
+        aiVideoMaxClips: { type: 'integer', minimum: 0, maximum: 6, description: 'Máximo de clipes de vídeo IA por render (0 desativa; padrão 1)' },
         expectedChecksum: { type: 'string' },
         idempotencyKey: idempotencyProp
       },
@@ -503,6 +511,9 @@ const MCP_TOOLS = [
         webhookUrl: { type: 'string' },
         clientId: { type: 'string' },
         autoRender: { type: 'boolean' },
+        useAiVisuals: { type: 'boolean', description: 'Usar IA visual / B-roll externo (padrão true)' },
+        aiVideoProvider: { type: 'string', enum: ['auto', 'seedance-mini', 'grok-lite', 'gemini-omni', 'none'], description: 'Motor de vídeo IA ≤5s no fallback de stock (padrão das configurações)' },
+        aiVideoMaxClips: { type: 'integer', minimum: 0, maximum: 6, description: 'Máximo de clipes de vídeo IA por render (0 desativa; padrão 1)' },
         quality: qualityProp,
         idempotencyKey: idempotencyProp
       }
