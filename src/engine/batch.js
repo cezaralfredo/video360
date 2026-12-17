@@ -78,6 +78,8 @@ async function executeBatchItem({ operation, projectId, item, shared, batchId, i
     const queued = enqueueRenderJob(projectId, {
       quality,
       useAiVisuals: merged.useAiVisuals !== false,
+      aiVideoProvider: merged.aiVideoProvider,
+      aiVideoMaxClips: merged.aiVideoMaxClips,
       autoHeal: Boolean(merged.autoHeal),
       runPostQa: Boolean(merged.runPostQa),
       minQaScore: merged.minQaScore !== undefined ? Number(merged.minQaScore) : undefined,

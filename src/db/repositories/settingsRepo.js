@@ -23,7 +23,9 @@ const DEFAULT_SETTINGS = {
     unsplashAccessKey: '',
     whisperApiKey: '',
     aiVisualProvider: 'auto',
-    useAiVisuals: true
+    useAiVisuals: true,
+    aiVideoProvider: 'auto',
+    aiVideoMaxClips: 1
   },
   tts: {
     provider: 'auto',
@@ -52,6 +54,40 @@ const DEFAULT_SETTINGS = {
     sessionSecret: ''
   }
 };
+
+const AI_VIDEO_PROVIDER_ALIASES = new Map([
+  ['auto', 'auto'],
+  ['seedance-mini', 'seedance-mini'],
+  ['seedance', 'seedance-mini'],
+  ['seedance-2.0-mini', 'seedance-mini'],
+  ['bytedance/seedance-2.0-mini', 'seedance-mini'],
+  ['grok-lite', 'grok-lite'],
+  ['grok', 'grok-lite'],
+  ['grok-imagine-video-1.5-lite', 'grok-lite'],
+  ['x-ai/grok-imagine-video-1.5-lite', 'grok-lite'],
+  ['gemini-omni', 'gemini-omni'],
+  ['gemini', 'gemini-omni'],
+  ['gemini-omni-1.2-flash', 'gemini-omni'],
+  ['google/gemini-omni-1.2-flash', 'gemini-omni'],
+  ['none', 'none'],
+  ['off', 'none'],
+  ['disabled', 'none'],
+  ['false', 'none'],
+  ['0', 'none']
+]);
+
+function normalizeAiVideoProvider(value, fallback = 'auto') {
+  const v = String(value ?? '').trim().toLowerCase();
+  if (!v) return fallback;
+  return AI_VIDEO_PROVIDER_ALIASES.get(v) || fallback;
+}
+
+function normalizeAiVideoMaxClips(value, fallback = 1) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(6, Math.round(n)));
+}
 
 function maskSecret(val) {
   const s = String(val || '').trim();
@@ -124,7 +160,9 @@ function getMaskedSettings() {
       whisperApiKey: maskSecret(s.media.whisperApiKey),
       hasWhisperKey: Boolean(s.media.whisperApiKey || process.env.GROQ_API_KEY || process.env.OPENAI_API_KEY),
       aiVisualProvider: s.media.aiVisualProvider || (s.media.useAiVisuals === false ? 'none' : 'auto'),
-      useAiVisuals: s.media.useAiVisuals !== false && s.media.aiVisualProvider !== 'none'
+      useAiVisuals: s.media.useAiVisuals !== false && s.media.aiVisualProvider !== 'none',
+      aiVideoProvider: normalizeAiVideoProvider(s.media.aiVideoProvider, 'auto'),
+      aiVideoMaxClips: normalizeAiVideoMaxClips(s.media.aiVideoMaxClips, 1)
     },
     tts: {
       provider: s.tts.provider,
@@ -191,7 +229,13 @@ function saveSettings(incoming = {}) {
       aiVisualProvider: incoming.media?.aiVisualProvider !== undefined ? String(incoming.media.aiVisualProvider).trim().toLowerCase() : (existing.media.aiVisualProvider || 'auto'),
       useAiVisuals: incoming.media?.aiVisualProvider !== undefined
         ? String(incoming.media.aiVisualProvider).trim().toLowerCase() !== 'none'
-        : (incoming.media?.useAiVisuals !== undefined ? Boolean(incoming.media.useAiVisuals) : existing.media.useAiVisuals)
+        : (incoming.media?.useAiVisuals !== undefined ? Boolean(incoming.media.useAiVisuals) : existing.media.useAiVisuals),
+      aiVideoProvider: incoming.media?.aiVideoProvider !== undefined
+        ? normalizeAiVideoProvider(incoming.media.aiVideoProvider, normalizeAiVideoProvider(existing.media.aiVideoProvider, 'auto'))
+        : normalizeAiVideoProvider(existing.media.aiVideoProvider, 'auto'),
+      aiVideoMaxClips: incoming.media?.aiVideoMaxClips !== undefined
+        ? normalizeAiVideoMaxClips(incoming.media.aiVideoMaxClips, normalizeAiVideoMaxClips(existing.media.aiVideoMaxClips, 1))
+        : normalizeAiVideoMaxClips(existing.media.aiVideoMaxClips, 1)
     },
     tts: {
       provider: (incoming.tts?.provider || existing.tts.provider || 'auto').trim().toLowerCase(),
@@ -237,5 +281,7 @@ module.exports = {
   getMaskedSettings,
   saveSettings,
   maskSecret,
-  isMaskedValue
+  isMaskedValue,
+  normalizeAiVideoProvider,
+  normalizeAiVideoMaxClips
 };

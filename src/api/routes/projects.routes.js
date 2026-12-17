@@ -61,6 +61,8 @@ router.post('/projects/direct', requireApiKeyIfExternal, async (req, res) => {
       const q = ['draft', 'hd720', 'final'].includes(brief.quality) ? brief.quality : 'hd720';
       queued = enqueueRenderJob(project.id, {
         useAiVisuals: brief.useAiVisuals !== false,
+        aiVideoProvider: brief.aiVideoProvider,
+        aiVideoMaxClips: brief.aiVideoMaxClips,
         quality: q,
         autoHeal: Boolean(brief.autoHeal),
         runPostQa: Boolean(brief.runPostQa),
@@ -382,6 +384,7 @@ router.post('/projects/:id/generate-media-previews', requireApiKeyIfExternal, as
             isDraft: true,
             enableVisionCuration: false,
             wantSecondaryClip: false,
+            aiVideoMaxClips: 0,
             usedAssetIds,
             projectTitle: bp.projectTitle || project.title || ''
           });

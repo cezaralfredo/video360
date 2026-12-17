@@ -262,7 +262,7 @@ async function runTalkingHeadPipeline({
         const vis = await resolveSceneVisual(
           { id: 100 + i, headline: title, narration: cut.visualQuery, visualQuery: cut.visualQuery },
           workDir,
-          { brandColors, useAiVisuals: true, preferFastTiny: true, enableVisionCuration: false, wantSecondaryClip: false }
+          { brandColors, useAiVisuals: true, preferFastTiny: true, enableVisionCuration: false, wantSecondaryClip: false, aiVideoMaxClips: 0 }
         );
         const prepClip = path.join(workDir, `cutaway_${i}.mp4`);
         if (vis.type === 'video') {

@@ -2,7 +2,7 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const sharp = require('sharp');
-const { loadSettings } = require('../config/settingsStore');
+const { loadSettings, normalizeAiVideoProvider } = require('../config/settingsStore');
 const { selectBestBrollWithJev } = require('../director/jevDecider');
 const { callVisionCriticJson } = require('../director/visualQa');
 const { runFfmpeg } = require('../engine/ffmpeg');
@@ -321,15 +321,39 @@ function stockAllowsAnimation(keywords = [], intentText = '') {
   return STOCK_ANIMATION_INTENT_RX.test(txt);
 }
 
+// Gate determinístico de "hit forte" para stock: evita aceitar clipes/fotos genéricos
+// só porque compartilham 1 token comum (ex.: "business") e dispara fallback imediato para IA.
+const STOCK_STRONG_MIN_HIT_COUNT = 2;
+const STOCK_STRONG_MIN_COVERAGE = 0.28;
+const STOCK_STRONG_SOLO_COVERAGE = 0.5;
+const STOCK_STRONG_MIN_EFFECTIVE_COVERAGE = 0.22;
+const STOCK_STRONG_SOLO_MIN_EFFECTIVE_COVERAGE = 0.38;
+const STOCK_STRONG_MAX_PENALTY = 0.5;
+
 /**
- * Ranking determinístico de hits stock por aderência ponderada (peso estático + IDF do pool),
- * com gate mínimo, rejeição de animações/ilustrações não solicitadas, penalidades de qualidade
- * (blur, monocromático, silhueta, wallpaper, watermark) e bônus de orientação para o formato final.
+ * Ranking determinístico detalhado de hits stock por aderência ponderada
+ * (peso estático + IDF do pool), com gate mínimo, rejeição de animações/ilustrações
+ * não solicitadas, penalidades de qualidade (blur, monocromático, silhueta, wallpaper,
+ * watermark) e bônus de orientação para o formato final.
  */
-function rankStockCandidatesByRelevance(items = [], keywords = [], options = {}) {
+function rankStockCandidatesByRelevanceDetailed(items = [], keywords = [], options = {}) {
   if (!Array.isArray(items) || items.length === 0) return [];
   const kw = [...new Set((Array.isArray(keywords) ? keywords : []).filter(Boolean))];
-  if (kw.length === 0) return items;
+  if (kw.length === 0) {
+    return items.map((item, idx) => ({
+      item,
+      idx,
+      rawText: buildStockItemSearchText(item),
+      tokens: tokenizeStockText(buildStockItemSearchText(item)),
+      type: String(item?.type || '').toLowerCase(),
+      hasMetadata: true,
+      hitCount: 1,
+      weightedHits: 1,
+      coverage: 1,
+      penalty: 0,
+      score: 1
+    }));
+  }
 
   const preferredOrientation = options.preferredOrientation || null;
   const intentText = `${options.intentText || options.rawQuery || ''}`.toLowerCase();
@@ -414,7 +438,30 @@ function rankStockCandidatesByRelevance(items = [], keywords = [], options = {})
     (b.weightedHits - a.weightedHits) ||
     (a.idx - b.idx)
   );
-  return relevant.map(x => x.item);
+  return relevant;
+}
+
+function rankStockCandidatesByRelevance(items = [], keywords = [], options = {}) {
+  return rankStockCandidatesByRelevanceDetailed(items, keywords, options).map(x => x.item);
+}
+
+/**
+ * Classifica um candidato ranqueado como "hit forte" (aderência real ao texto da cena).
+ * Hits com 2+ tokens relevantes, ou 1 token concreto dominante, passam; penalidades
+ * fortes (watermark, blur+mono, ilustração) derrubam para a rede de backup.
+ */
+function isStrongStockHit(entry) {
+  if (!entry || entry.hasMetadata === false) return false;
+  const hitCount = Number(entry.hitCount) || 0;
+  const coverage = Number(entry.coverage) || 0;
+  const penalty = Number(entry.penalty) || 0;
+  if (hitCount < 1) return false;
+  if (penalty >= STOCK_STRONG_MAX_PENALTY) return false;
+  const effectiveCoverage = coverage - penalty;
+  if (hitCount >= STOCK_STRONG_MIN_HIT_COUNT && coverage >= STOCK_STRONG_MIN_COVERAGE && effectiveCoverage >= STOCK_STRONG_MIN_EFFECTIVE_COVERAGE) {
+    return true;
+  }
+  return coverage >= STOCK_STRONG_SOLO_COVERAGE && effectiveCoverage >= STOCK_STRONG_SOLO_MIN_EFFECTIVE_COVERAGE;
 }
 
 /**
@@ -485,6 +532,8 @@ function markUsedItem(item, usedAssetIds, prefix) {
  * Agrega hits de 2–3 queries antes de decidir (IDF calculado sobre o pool combinado).
  * Nunca aceita a 1ª query só porque retornou algo: busca ao menos 2 queries (quando existem)
  * e encerra cedo apenas quando já há candidatos relevantes suficientes ou pool grande com relevância.
+ * Com `requireStrongRelevance`, só hits fortes contam como `hits`; `allHits` mantém candidatos
+ * fracos ranqueados para servirem de backup caso a IA falhe.
  */
 async function collectRankedStockHits({
   queries = [],
@@ -496,17 +545,21 @@ async function collectRankedStockHits({
   minRelevant = 4,
   minRawPool = 18,
   intentText = '',
-  allowAnimation = false
+  allowAnimation = false,
+  requireStrongRelevance = false
 } = {}) {
   const list = Array.isArray(queries) ? queries.filter(Boolean) : [];
   if (list.length === 0 || typeof fetchPage !== 'function') {
-    return { hits: [], matchedQuery: '', queriesUsed: 0, rawTotal: 0 };
+    return { hits: [], allHits: [], strongHits: [], matchedQuery: '', queriesUsed: 0, rawTotal: 0, queries: [] };
   }
   const runLimit = Math.min(list.length, Math.max(1, maxQueries));
   const ensureMin = Math.min(runLimit, Math.max(1, minQueries));
   const seen = new Map();
   const used = [];
-  let ranked = [];
+  let rankedDetailed = [];
+  let allHits = [];
+  let strongHits = [];
+  let hits = [];
   let rawTotal = 0;
 
   for (let i = 0; i < runLimit; i++) {
@@ -522,20 +575,25 @@ async function collectRankedStockHits({
       if (!seen.has(key)) seen.set(key, item);
     }
     const pool = [...seen.values()];
-    ranked = rankStockCandidatesByRelevance(pool, keywords, {
+    rankedDetailed = rankStockCandidatesByRelevanceDetailed(pool, keywords, {
       preferredOrientation,
       intentText: `${intentText} ${q}`,
       allowAnimation
     });
+    allHits = rankedDetailed.map(x => x.item);
+    strongHits = rankedDetailed.filter(isStrongStockHit).map(x => x.item);
+    hits = requireStrongRelevance ? strongHits : allHits;
     const fetched = i + 1;
     if (fetched >= runLimit) break;
     if (fetched < ensureMin) continue;
-    if (ranked.length >= minRelevant) break;
-    if (rawTotal >= minRawPool && ranked.length > 0) break;
+    if (hits.length >= minRelevant) break;
+    if (rawTotal >= minRawPool && hits.length > 0) break;
   }
 
   return {
-    hits: ranked,
+    hits,
+    allHits,
+    strongHits,
     matchedQuery: used.join(' + ') || list[0],
     queriesUsed: used.length,
     rawTotal,
@@ -655,7 +713,7 @@ Set "useAiImage": true if ALL frames score below 7.5/10 (generic, off-topic, cli
 }
 
 async function fetchPixabayVideo(query, destPath, apiKey, scene = {}, options = {}) {
-  const { preferFastTiny = false, enableVisionCuration = false, wantSecondaryClip = false, secondaryDestPath = null } = options;
+  const { preferFastTiny = false, enableVisionCuration = false, wantSecondaryClip = false, secondaryDestPath = null, requireStrongRelevance = false } = options;
   const queriesToTry = buildStockQueryCandidates(query, scene);
   const relevanceKeywords = buildStockRelevanceKeywords(query, scene);
   const preferredOrientation = options.preferredOrientation || null;
@@ -665,6 +723,7 @@ async function fetchPixabayVideo(query, destPath, apiKey, scene = {}, options = 
     keywords: relevanceKeywords,
     preferredOrientation,
     intentText: `${query} ${scene?.headline || ''} ${scene?.narration || ''}`,
+    requireStrongRelevance,
     fetchPage: async (q) => {
       const url = `https://pixabay.com/api/videos/?key=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(q)}&per_page=20&safesearch=true`;
       const res = await fetch(url);
@@ -673,12 +732,14 @@ async function fetchPixabayVideo(query, destPath, apiKey, scene = {}, options = 
       return Array.isArray(data?.hits) ? data.hits : [];
     }
   });
-  let hits = collected.hits;
   const matchedQuery = collected.matchedQuery;
-
-  if (hits.length === 0) throw new Error('Nenhum vídeo Pixabay relevante encontrado');
-  hits = filterUnusedItems(hits, options.usedAssetIds, 'pxv');
-  console.log(`🎯 [Curadoria Stock] Pixabay vídeo: "${matchedQuery}" · ${hits.length} candidato(s) aderente(s)`);
+  const allHits = filterUnusedItems(collected.allHits && collected.allHits.length > 0 ? collected.allHits : collected.hits, options.usedAssetIds, 'pxv');
+  let hits = filterUnusedItems(collected.hits, options.usedAssetIds, 'pxv');
+  if (hits.length > 0) {
+    console.log(`🎯 [Curadoria Stock] Pixabay vídeo: "${matchedQuery}" · ${hits.length} candidato(s) aderente(s)`);
+  } else if (requireStrongRelevance) {
+    console.log(`🧪 [Curadoria Stock] Pixabay vídeo: "${matchedQuery}" · sem hit forte (${allHits.length} fraco(s) para backup)`);
+  }
 
   const getPixabayThumb = (h) => h?.videos?.small?.thumbnail
     || h?.videos?.tiny?.thumbnail
@@ -721,6 +782,20 @@ async function fetchPixabayVideo(query, destPath, apiKey, scene = {}, options = 
     return { type: 'video', path: destPath, source: srcTag, visionScore: vScore, secondaryVisual };
   };
 
+  if (requireStrongRelevance && hits.length === 0) {
+    const backup = allHits[0] || null;
+    const backupSecond = backup ? (allHits.find(h => h.id !== backup.id) || null) : null;
+    return {
+      type: 'reject_for_ai',
+      reason: backup ? 'weak_stock' : 'no_stock_hit',
+      improvedAiPrompt: query,
+      visionScore: null,
+      stockBackupAvailable: Boolean(backup),
+      backupDownload: backup ? () => downloadChosenVideo(backup, backupSecond, null) : null
+    };
+  }
+  if (hits.length === 0) throw new Error('Nenhum vídeo Pixabay relevante encontrado');
+
   let chosen = null;
   let secondaryCand = null;
   let visionScore = null;
@@ -755,7 +830,7 @@ async function fetchPixabayVideo(query, destPath, apiKey, scene = {}, options = 
 }
 
 async function fetchPexelsVideo(query, orientation = 'portrait', destPath, apiKey, scene = {}, options = {}) {
-  const { enableVisionCuration = false, wantSecondaryClip = false, secondaryDestPath = null } = options;
+  const { enableVisionCuration = false, wantSecondaryClip = false, secondaryDestPath = null, requireStrongRelevance = false } = options;
   const queriesToTry = buildStockQueryCandidates(query, scene);
   const relevanceKeywords = buildStockRelevanceKeywords(query, scene);
   const preferredOrientation = options.preferredOrientation || orientation || null;
@@ -765,6 +840,7 @@ async function fetchPexelsVideo(query, orientation = 'portrait', destPath, apiKe
     keywords: relevanceKeywords,
     preferredOrientation,
     intentText: `${query} ${scene?.headline || ''} ${scene?.narration || ''}`,
+    requireStrongRelevance,
     fetchPage: async (q) => {
       const url = `https://api.pexels.com/videos/search?query=${encodeURIComponent(q)}&orientation=${orientation}&per_page=20&size=medium`;
       const res = await fetch(url, { headers: { 'Authorization': apiKey } });
@@ -773,11 +849,14 @@ async function fetchPexelsVideo(query, orientation = 'portrait', destPath, apiKe
       return Array.isArray(data?.videos) ? data.videos : [];
     }
   });
-  let videos = collected.hits;
   const matchedQuery = collected.matchedQuery;
-  if (videos.length === 0) throw new Error('Nenhum vídeo Pexels relevante encontrado');
-  videos = filterUnusedItems(videos, options.usedAssetIds, 'pev');
-  console.log(`🎯 [Curadoria Stock] Pexels vídeo: "${matchedQuery}" · ${videos.length} candidato(s) aderente(s)`);
+  const allVideos = filterUnusedItems(collected.allHits && collected.allHits.length > 0 ? collected.allHits : collected.hits, options.usedAssetIds, 'pev');
+  let videos = filterUnusedItems(collected.hits, options.usedAssetIds, 'pev');
+  if (videos.length > 0) {
+    console.log(`🎯 [Curadoria Stock] Pexels vídeo: "${matchedQuery}" · ${videos.length} candidato(s) aderente(s)`);
+  } else if (requireStrongRelevance) {
+    console.log(`🧪 [Curadoria Stock] Pexels vídeo: "${matchedQuery}" · sem hit forte (${allVideos.length} fraco(s) para backup)`);
+  }
 
   const pickLink = (item) => {
     const files = (item?.video_files || [])
@@ -817,6 +896,20 @@ async function fetchPexelsVideo(query, orientation = 'portrait', destPath, apiKe
       secondaryVisual
     };
   };
+
+  if (requireStrongRelevance && videos.length === 0) {
+    const backup = allVideos[0] || null;
+    const backupSecond = backup ? (allVideos.find(v => v.id !== backup.id) || null) : null;
+    return {
+      type: 'reject_for_ai',
+      reason: backup ? 'weak_stock' : 'no_stock_hit',
+      improvedAiPrompt: query,
+      visionScore: null,
+      stockBackupAvailable: Boolean(backup),
+      backupDownload: backup ? () => downloadChosenPexels(backup, backupSecond, null) : null
+    };
+  }
+  if (videos.length === 0) throw new Error('Nenhum vídeo Pexels relevante encontrado');
 
   let chosen = null;
   let secondaryCand = null;
@@ -884,7 +977,7 @@ async function saveStockPhotoWithOptionalSecondary({
 }
 
 async function fetchUnsplashPhoto(query, destPath, accessKey, scene = {}, options = {}) {
-  const { enableVisionCuration = false, wantSecondaryClip = false, secondaryDestPath = null } = options;
+  const { enableVisionCuration = false, wantSecondaryClip = false, secondaryDestPath = null, requireStrongRelevance = false } = options;
   const queriesToTry = buildStockQueryCandidates(query, scene);
   const relevanceKeywords = buildStockRelevanceKeywords(query, scene);
   const preferredOrientation = options.preferredOrientation || null;
@@ -894,6 +987,7 @@ async function fetchUnsplashPhoto(query, destPath, accessKey, scene = {}, option
     keywords: relevanceKeywords,
     preferredOrientation,
     intentText: `${query} ${scene?.headline || ''} ${scene?.narration || ''}`,
+    requireStrongRelevance,
     fetchPage: async (q) => {
       const url = `https://api.unsplash.com/search/photos?query=${encodeURIComponent(q)}&per_page=20&content_filter=high`;
       const res = await fetch(url, {
@@ -904,11 +998,14 @@ async function fetchUnsplashPhoto(query, destPath, accessKey, scene = {}, option
       return Array.isArray(data?.results) ? data.results.filter(p => p?.urls?.regular) : [];
     }
   });
-  let photos = collected.hits;
   const matchedQuery = collected.matchedQuery;
-  if (photos.length === 0) throw new Error('Nenhuma foto Unsplash relevante encontrada');
-  photos = filterUnusedItems(photos, options.usedAssetIds, 'uns');
-  console.log(`🎯 [Curadoria Stock] Unsplash: "${matchedQuery}" · ${photos.length} candidato(s) aderente(s)`);
+  const allPhotos = filterUnusedItems(collected.allHits && collected.allHits.length > 0 ? collected.allHits : collected.hits, options.usedAssetIds, 'uns');
+  let photos = filterUnusedItems(collected.hits, options.usedAssetIds, 'uns');
+  if (photos.length > 0) {
+    console.log(`🎯 [Curadoria Stock] Unsplash: "${matchedQuery}" · ${photos.length} candidato(s) aderente(s)`);
+  } else if (requireStrongRelevance) {
+    console.log(`🧪 [Curadoria Stock] Unsplash: "${matchedQuery}" · sem hit forte (${allPhotos.length} fraco(s) para backup)`);
+  }
 
   const downloadUnsplashPair = async (primaryPhoto, secPhoto, vScore = null) => {
     markUsedItem(primaryPhoto, options.usedAssetIds, 'uns');
@@ -925,6 +1022,20 @@ async function fetchUnsplashPhoto(query, destPath, accessKey, scene = {}, option
       visionScore: vScore
     });
   };
+
+  if (requireStrongRelevance && photos.length === 0) {
+    const backup = allPhotos[0] || null;
+    const backupSecond = backup ? (allPhotos.find(p => p.id !== backup.id) || null) : null;
+    return {
+      type: 'reject_for_ai',
+      reason: backup ? 'weak_stock' : 'no_stock_hit',
+      improvedAiPrompt: query,
+      visionScore: null,
+      stockBackupAvailable: Boolean(backup),
+      backupDownload: backup ? () => downloadUnsplashPair(backup, backupSecond, null) : null
+    };
+  }
+  if (photos.length === 0) throw new Error('Nenhuma foto Unsplash relevante encontrada');
 
   let chosen = null;
   let secondary = null;
@@ -956,7 +1067,7 @@ async function fetchUnsplashPhoto(query, destPath, accessKey, scene = {}, option
 }
 
 async function fetchPixabayPhoto(query, destPath, apiKey, scene = {}, options = {}) {
-  const { enableVisionCuration = false, wantSecondaryClip = false, secondaryDestPath = null } = options;
+  const { enableVisionCuration = false, wantSecondaryClip = false, secondaryDestPath = null, requireStrongRelevance = false } = options;
   const queriesToTry = buildStockQueryCandidates(query, scene);
   const relevanceKeywords = buildStockRelevanceKeywords(query, scene);
   const preferredOrientation = options.preferredOrientation || null;
@@ -966,6 +1077,7 @@ async function fetchPixabayPhoto(query, destPath, apiKey, scene = {}, options = 
     keywords: relevanceKeywords,
     preferredOrientation,
     intentText: `${query} ${scene?.headline || ''} ${scene?.narration || ''}`,
+    requireStrongRelevance,
     fetchPage: async (q) => {
       const url = `https://pixabay.com/api/?key=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(q)}&image_type=photo&per_page=20&safesearch=true&min_width=800`;
       const res = await fetch(url);
@@ -974,11 +1086,14 @@ async function fetchPixabayPhoto(query, destPath, apiKey, scene = {}, options = 
       return Array.isArray(data?.hits) ? data.hits.filter(h => h.largeImageURL || h.webformatURL) : [];
     }
   });
-  let hits = collected.hits;
   const matchedQuery = collected.matchedQuery;
-  if (hits.length === 0) throw new Error('Nenhuma foto Pixabay relevante encontrada');
-  hits = filterUnusedItems(hits, options.usedAssetIds, 'pxp');
-  console.log(`🎯 [Curadoria Stock] Pixabay foto: "${matchedQuery}" · ${hits.length} candidato(s) aderente(s)`);
+  const allHits = filterUnusedItems(collected.allHits && collected.allHits.length > 0 ? collected.allHits : collected.hits, options.usedAssetIds, 'pxp');
+  let hits = filterUnusedItems(collected.hits, options.usedAssetIds, 'pxp');
+  if (hits.length > 0) {
+    console.log(`🎯 [Curadoria Stock] Pixabay foto: "${matchedQuery}" · ${hits.length} candidato(s) aderente(s)`);
+  } else if (requireStrongRelevance) {
+    console.log(`🧪 [Curadoria Stock] Pixabay foto: "${matchedQuery}" · sem hit forte (${allHits.length} fraco(s) para backup)`);
+  }
 
   const downloadPixabayPair = (primaryHit, secHit, vScore = null) => {
     markUsedItem(primaryHit, options.usedAssetIds, 'pxp');
@@ -992,6 +1107,20 @@ async function fetchPixabayPhoto(query, destPath, apiKey, scene = {}, options = 
       visionScore: vScore
     });
   };
+
+  if (requireStrongRelevance && hits.length === 0) {
+    const backup = allHits[0] || null;
+    const backupSecond = backup ? (allHits.find(h => h.id !== backup.id) || null) : null;
+    return {
+      type: 'reject_for_ai',
+      reason: backup ? 'weak_stock' : 'no_stock_hit',
+      improvedAiPrompt: query,
+      visionScore: null,
+      stockBackupAvailable: Boolean(backup),
+      backupDownload: backup ? () => downloadPixabayPair(backup, backupSecond, null) : null
+    };
+  }
+  if (hits.length === 0) throw new Error('Nenhuma foto Pixabay relevante encontrada');
 
   let chosen = null;
   let secondary = null;
@@ -1023,7 +1152,7 @@ async function fetchPixabayPhoto(query, destPath, apiKey, scene = {}, options = 
 }
 
 async function fetchPexelsPhoto(query, destPath, apiKey, scene = {}, options = {}) {
-  const { enableVisionCuration = false, wantSecondaryClip = false, secondaryDestPath = null } = options;
+  const { enableVisionCuration = false, wantSecondaryClip = false, secondaryDestPath = null, requireStrongRelevance = false } = options;
   const queriesToTry = buildStockQueryCandidates(query, scene);
   const relevanceKeywords = buildStockRelevanceKeywords(query, scene);
   const preferredOrientation = options.preferredOrientation || null;
@@ -1033,6 +1162,7 @@ async function fetchPexelsPhoto(query, destPath, apiKey, scene = {}, options = {
     keywords: relevanceKeywords,
     preferredOrientation,
     intentText: `${query} ${scene?.headline || ''} ${scene?.narration || ''}`,
+    requireStrongRelevance,
     fetchPage: async (q) => {
       const url = `https://api.pexels.com/v1/search?query=${encodeURIComponent(q)}&per_page=20`;
       const res = await fetch(url, { headers: { 'Authorization': apiKey } });
@@ -1041,11 +1171,14 @@ async function fetchPexelsPhoto(query, destPath, apiKey, scene = {}, options = {
       return Array.isArray(data?.photos) ? data.photos.filter(p => p?.src?.large || p?.src?.large2x) : [];
     }
   });
-  let photos = collected.hits;
   const matchedQuery = collected.matchedQuery;
-  if (photos.length === 0) throw new Error('Nenhuma foto Pexels relevante encontrada');
-  photos = filterUnusedItems(photos, options.usedAssetIds, 'pep');
-  console.log(`🎯 [Curadoria Stock] Pexels foto: "${matchedQuery}" · ${photos.length} candidato(s) aderente(s)`);
+  const allPhotos = filterUnusedItems(collected.allHits && collected.allHits.length > 0 ? collected.allHits : collected.hits, options.usedAssetIds, 'pep');
+  let photos = filterUnusedItems(collected.hits, options.usedAssetIds, 'pep');
+  if (photos.length > 0) {
+    console.log(`🎯 [Curadoria Stock] Pexels foto: "${matchedQuery}" · ${photos.length} candidato(s) aderente(s)`);
+  } else if (requireStrongRelevance) {
+    console.log(`🧪 [Curadoria Stock] Pexels foto: "${matchedQuery}" · sem hit forte (${allPhotos.length} fraco(s) para backup)`);
+  }
 
   const downloadPexelsPair = (primaryPhoto, secPhoto, vScore = null) => {
     markUsedItem(primaryPhoto, options.usedAssetIds, 'pep');
@@ -1059,6 +1192,20 @@ async function fetchPexelsPhoto(query, destPath, apiKey, scene = {}, options = {
       visionScore: vScore
     });
   };
+
+  if (requireStrongRelevance && photos.length === 0) {
+    const backup = allPhotos[0] || null;
+    const backupSecond = backup ? (allPhotos.find(p => p.id !== backup.id) || null) : null;
+    return {
+      type: 'reject_for_ai',
+      reason: backup ? 'weak_stock' : 'no_stock_hit',
+      improvedAiPrompt: query,
+      visionScore: null,
+      stockBackupAvailable: Boolean(backup),
+      backupDownload: backup ? () => downloadPexelsPair(backup, backupSecond, null) : null
+    };
+  }
+  if (photos.length === 0) throw new Error('Nenhuma foto Pexels relevante encontrada');
 
   let chosen = null;
   let secondary = null;
@@ -1696,6 +1843,363 @@ async function generateAiSceneImageWithCascade(query, destPath, seed = 101, pref
   throw lastErr || new Error('Todos os motores de imagem IA falharam.');
 }
 
+/**
+ * ── Geração de Vídeo IA (≤5s) via OpenRouter Video API ─────────────────────
+ * Fallback premium do Nível 3: quando a curadoria stock não entrega hit forte
+ * (ou a visão reprova), gera um clipe cinematográfico literal da cena antes de
+ * cair para imagem IA 2.5D. Catálogo curado por custo/qualidade (draft 480p/360p,
+ * final 720p), com orçamento máximo de clipes por render controlado em settings.
+ */
+const OPENROUTER_VIDEO_ORIGIN = (() => {
+  const raw = String(process.env.OPENROUTER_API_ORIGIN || 'https://openrouter.ai').trim().replace(/\/+$/, '');
+  return ['https://openrouter.ai', 'https://eu.openrouter.ai', 'https://us.openrouter.ai'].includes(raw)
+    ? raw
+    : 'https://openrouter.ai';
+})();
+
+function normalizeAiVideoMaxClips(value, fallback = 1) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(6, Math.round(n)));
+}
+
+const AI_VIDEO_MODEL_CATALOG = {
+  'bytedance/seedance-2.0-mini': {
+    id: 'bytedance/seedance-2.0-mini',
+    tag: 'seedance-2.0-mini',
+    durations: [5, 4],
+    resolutions: ['480p', '720p'],
+    draftResolution: '480p',
+    aspects: ['9:16', '16:9', '1:1'],
+    supportsAudioToggle: true,
+    supportsSeed: true,
+    supportsWatermarkToggle: true
+  },
+  'x-ai/grok-imagine-video-1.5-lite': {
+    id: 'x-ai/grok-imagine-video-1.5-lite',
+    tag: 'grok-1.5-lite',
+    durations: [5, 4, 3, 2, 1],
+    resolutions: ['480p', '720p', '1080p'],
+    draftResolution: '480p',
+    aspects: ['9:16', '16:9', '1:1'],
+    supportsAudioToggle: true,
+    supportsSeed: false,
+    supportsWatermarkToggle: false
+  },
+  'google/gemini-omni-1.2-flash': {
+    id: 'google/gemini-omni-1.2-flash',
+    tag: 'gemini-omni-1.2-flash',
+    durations: [5, 4, 3],
+    resolutions: ['360p', '720p'],
+    draftResolution: '360p',
+    aspects: ['9:16', '16:9'],
+    supportsAudioToggle: true,
+    supportsSeed: true,
+    supportsWatermarkToggle: false
+  }
+};
+
+const AI_VIDEO_PROVIDER_CASCADE = {
+  auto: ['bytedance/seedance-2.0-mini', 'x-ai/grok-imagine-video-1.5-lite', 'google/gemini-omni-1.2-flash'],
+  'seedance-mini': ['bytedance/seedance-2.0-mini'],
+  'grok-lite': ['x-ai/grok-imagine-video-1.5-lite'],
+  'gemini-omni': ['google/gemini-omni-1.2-flash'],
+  none: []
+};
+
+function assertOpenRouterVideoUrl(url, origin = OPENROUTER_VIDEO_ORIGIN) {
+  if (typeof url !== 'string' || !url.startsWith(`${origin}/api/v1/videos/`)) {
+    throw new Error('URL de vídeo OpenRouter fora da origem permitida');
+  }
+  return url;
+}
+
+function buildAiVideoPrompt(query, artContext = {}) {
+  const {
+    primaryFormat = '9:16',
+    colorGrade = 'auto',
+    scene = null
+  } = artContext;
+  const q = String(query || 'modern business technology scene').trim();
+  const framing = primaryFormat === '16:9'
+    ? 'wide 16:9 horizontal cinema framing'
+    : (primaryFormat === '1:1'
+      ? 'balanced square 1:1 framing'
+      : 'vertical 9:16 portrait framing with the main subject centered and clean breathing room at top and bottom');
+  const grade = (!colorGrade || colorGrade === 'auto') ? 'teal-orange' : colorGrade;
+  const moodMap = {
+    'teal-orange': 'cinematic teal shadows and warm amber highlights',
+    'cyber-neon': 'sleek cyan and violet ambient neon light on a real physical environment',
+    'editorial-moody': 'dark moody editorial studio lighting, deep slate shadows',
+    'clean-corporate': 'crisp modern architectural daylight',
+    'luxury-warm': 'warm golden-hour luxury editorial lighting',
+    'vintage-film': 'authentic 35mm cinema film look with organic warm halation',
+    'mono-noir': 'high-contrast monochrome film noir chiaroscuro lighting',
+    none: 'natural photorealistic lighting'
+  };
+  const mood = moodMap[grade] || moodMap['teal-orange'];
+  const roleHint = scene?.role === 'hook'
+    ? 'attention-grabbing opening shot'
+    : (scene?.role === 'cta' ? 'confident welcoming closing shot' : 'clear editorial storytelling shot');
+  return [
+    `Cinematic live-action video clip literally illustrating: ${q}.`,
+    `Single continuous ${roleHint}, ${framing}, ${mood}, subtle natural camera movement and realistic human motion, shallow depth of field, photorealistic 35mm film quality.`,
+    'No text, no captions, no logos, no watermarks, no subtitles.'
+  ].join(' ').slice(0, 900);
+}
+
+function buildOpenRouterVideoRequestBody(modelId, options = {}) {
+  const model = AI_VIDEO_MODEL_CATALOG[modelId];
+  if (!model) throw new Error(`Modelo de vídeo IA não suportado: ${modelId}`);
+  const isDraft = Boolean(options.isDraft);
+  const primaryFormat = options.primaryFormat || '9:16';
+  const requestedDuration = Math.max(2, Math.min(5, Math.floor(Number(options.duration) || 5)));
+  const duration = model.durations.find(d => d <= requestedDuration) || model.durations[model.durations.length - 1];
+
+  const preferredResolution = options.resolution || (isDraft ? model.draftResolution : '720p');
+  const resolution = model.resolutions.includes(preferredResolution)
+    ? preferredResolution
+    : (model.resolutions.includes(isDraft ? model.draftResolution : '720p')
+      ? (isDraft ? model.draftResolution : '720p')
+      : model.resolutions[0]);
+
+  let requestedAspect = '9:16';
+  if (primaryFormat === '16:9') requestedAspect = '16:9';
+  else if (primaryFormat === '1:1') requestedAspect = '1:1';
+  let aspectRatio = model.aspects.includes(requestedAspect) ? requestedAspect : null;
+  if (!aspectRatio) {
+    aspectRatio = model.aspects.includes('9:16') ? '9:16' : model.aspects[0];
+  }
+
+  const body = {
+    model: model.id,
+    prompt: String(options.prompt || '').slice(0, 1500),
+    duration,
+    resolution,
+    aspect_ratio: aspectRatio
+  };
+  if (model.supportsAudioToggle) body.generate_audio = false;
+  if (model.supportsSeed && Number.isFinite(Number(options.seed))) {
+    body.seed = Math.abs(Math.floor(Number(options.seed))) % 1000000;
+  }
+  if (model.supportsWatermarkToggle) {
+    body.provider = { options: { seed: { watermark: false } } };
+  }
+  return body;
+}
+
+function isValidMp4Buffer(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 8000) return false;
+  const head = buf.subarray(0, 64).toString('latin1');
+  return head.includes('ftyp') || head.includes('moov') || head.includes('mdat');
+}
+
+async function downloadOpenRouterVideoContent(downloadUrl, apiKey, maxAttempts = 3) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 60000);
+    try {
+      const res = await fetch(downloadUrl, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+        redirect: 'error',
+        signal: ctrl.signal
+      });
+      if (res.ok) {
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (isValidMp4Buffer(buf)) return buf;
+        const err = new Error('Vídeo IA retornou arquivo inválido/vazio');
+        err.fatal = true;
+        throw err;
+      }
+      const err = new Error(`Download vídeo IA HTTP ${res.status}`);
+      err.status = res.status;
+      if (![409, 429].includes(res.status) && res.status < 500) {
+        err.fatal = true;
+        throw err;
+      }
+      lastErr = err;
+      try { await res.arrayBuffer(); } catch {}
+    } catch (e) {
+      if (e?.fatal) throw e;
+      lastErr = e;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (attempt < maxAttempts) await new Promise(r => setTimeout(r, 2000));
+  }
+  if (lastErr) lastErr.fatal = true;
+  throw lastErr || new Error('Falha ao baixar vídeo IA');
+}
+
+async function fetchOpenRouterVideo(query, destPath, apiKey, artContext = {}, options = {}) {
+  if (!apiKey) throw new Error('OpenRouter API Key ausente para geração de vídeo IA');
+  const providerId = normalizeAiVideoProvider(options.provider || 'auto', 'auto');
+  const modelIds = AI_VIDEO_PROVIDER_CASCADE[providerId] || AI_VIDEO_PROVIDER_CASCADE.auto;
+  if (modelIds.length === 0) throw new Error('Geração de vídeo IA desativada nas configurações');
+
+  const prompt = String(options.prompt || buildAiVideoPrompt(query, artContext));
+  const isDraft = Boolean(artContext.isDraft || options.isDraft);
+  const pollIntervalMs = Math.max(1, Number(options.pollIntervalMs) || 5000);
+  const maxWaitMs = Math.max(500, Number(options.maxWaitMs) || (isDraft ? 150000 : 240000));
+  const totalDeadline = Date.now() + maxWaitMs;
+  const origin = OPENROUTER_VIDEO_ORIGIN;
+  const authHeaders = { Authorization: `Bearer ${apiKey}` };
+  let lastErr = null;
+
+  for (const modelId of modelIds) {
+    const model = AI_VIDEO_MODEL_CATALOG[modelId];
+    if (!model) continue;
+    const body = buildOpenRouterVideoRequestBody(modelId, {
+      prompt,
+      primaryFormat: artContext.primaryFormat || '9:16',
+      isDraft,
+      duration: options.duration || 5,
+      resolution: options.resolution || null,
+      seed: options.seed
+    });
+    const startedAt = Date.now();
+    try {
+      const submitCtrl = new AbortController();
+      const submitTimer = setTimeout(() => submitCtrl.abort(), 30000);
+      let submitRes;
+      try {
+        submitRes = await fetch(`${origin}/api/v1/videos`, {
+          method: 'POST',
+          headers: { ...authHeaders, 'Content-Type': 'application/json' },
+          redirect: 'error',
+          body: JSON.stringify(body),
+          signal: submitCtrl.signal
+        });
+      } finally {
+        clearTimeout(submitTimer);
+      }
+      const submitText = await submitRes.text().catch(() => '');
+      let submitData = null;
+      try { submitData = submitText ? JSON.parse(submitText) : null; } catch {}
+      if (!submitRes.ok) {
+        const err = new Error(submitData?.error?.message || `OpenRouter Video (${model.tag}) HTTP ${submitRes.status}`);
+        err.status = submitRes.status;
+        throw err;
+      }
+      const jobId = submitData?.id;
+      const pollingUrl = submitData?.polling_url;
+      if (!jobId || !pollingUrl) {
+        const err = new Error(`OpenRouter Video (${model.tag}) retornou job inválido`);
+        err.fatal = true;
+        throw err;
+      }
+      assertOpenRouterVideoUrl(pollingUrl, origin);
+      console.log(`🎬 [Vídeo IA] ${model.tag}: job ${String(jobId).slice(0, 20)}… submetido (${body.duration}s · ${body.resolution} · ${body.aspect_ratio})`);
+
+      let finalData = null;
+      let polls = 0;
+      while (Date.now() < totalDeadline) {
+        await new Promise(r => setTimeout(r, pollIntervalMs));
+        if (Date.now() >= totalDeadline) break;
+        polls++;
+        const pollCtrl = new AbortController();
+        const pollTimer = setTimeout(() => pollCtrl.abort(), 20000);
+        let pollRes;
+        try {
+          pollRes = await fetch(pollingUrl, { headers: authHeaders, redirect: 'error', signal: pollCtrl.signal });
+        } catch (pollErr) {
+          if (pollErr?.name === 'AbortError' || pollErr?.name === 'TimeoutError') continue;
+          pollErr.fatal = true; // job pode já ter sido submetido/faturado: nunca re-submeter
+          throw pollErr;
+        } finally {
+          clearTimeout(pollTimer);
+        }
+        if (pollRes.status === 429) {
+          const retryAfter = Number(pollRes.headers.get('retry-after'));
+          try { await pollRes.arrayBuffer(); } catch {}
+          if (Number.isFinite(retryAfter) && retryAfter > 0) {
+            await new Promise(r => setTimeout(r, Math.min(retryAfter * 1000, 10000)));
+          }
+          continue;
+        }
+        const pollJson = await pollRes.json().catch(() => null);
+        if (!pollRes.ok) {
+          const err = new Error(pollJson?.error?.message || `OpenRouter Video poll HTTP ${pollRes.status}`);
+          err.status = pollRes.status;
+          err.fatal = true;
+          throw err;
+        }
+        const status = String(pollJson?.status || '').toLowerCase();
+        if (status === 'completed') {
+          finalData = pollJson;
+          break;
+        }
+        if (['failed', 'cancelled', 'expired'].includes(status)) {
+          const err = new Error(`OpenRouter Video (${model.tag}) ${status}: ${pollJson?.error || 'sem detalhes'}`);
+          err.jobStatus = status;
+          err.fatal = true;
+          throw err;
+        }
+        if (polls % 6 === 0) {
+          console.log(`⏳ [Vídeo IA] ${model.tag}: ${status || 'processando'} (${Math.round((Date.now() - startedAt) / 1000)}s)`);
+        }
+      }
+      if (!finalData) {
+        const err = new Error(`OpenRouter Video (${model.tag}) timeout aguardando geração`);
+        err.fatal = true;
+        throw err;
+      }
+
+      const downloadUrl = Array.isArray(finalData.unsigned_urls) ? finalData.unsigned_urls[0] : null;
+      if (!downloadUrl) {
+        const err = new Error(`OpenRouter Video (${model.tag}) concluiu sem unsigned_urls`);
+        err.fatal = true;
+        throw err;
+      }
+      assertOpenRouterVideoUrl(downloadUrl, origin);
+
+      const buf = await downloadOpenRouterVideoContent(downloadUrl, apiKey, 3);
+      fs.writeFileSync(destPath, buf);
+      const usageCost = finalData?.usage?.cost;
+      console.log(`✅ [Vídeo IA] ${model.tag} pronto em ${((Date.now() - startedAt) / 1000).toFixed(1)}s (${(buf.length / 1024).toFixed(0)} KB${usageCost !== undefined && usageCost !== null ? ` · US$ ${Number(usageCost).toFixed(3)}` : ''})`);
+      return {
+        type: 'video',
+        path: destPath,
+        source: `openrouter-ai-video-${model.tag}`,
+        model: model.id,
+        durationSec: body.duration,
+        resolution: body.resolution,
+        aspectRatio: body.aspect_ratio,
+        costUsd: usageCost !== undefined && usageCost !== null ? Number(usageCost) : null
+      };
+    } catch (err) {
+      lastErr = err;
+      const status = Number(err.status) || 0;
+      console.warn(`⚠️ [Vídeo IA] ${model.tag} falhou (${err.message}).`);
+      // Só cascateia para outro modelo em rejeição pré-job (400/404/422 = não faturado).
+      // Erros de poll/5xx/402/rede/timeout podem ter job em andamento: não re-submeter.
+      const preJobReject = !err.fatal && [400, 404, 422].includes(status);
+      if (!preJobReject) break;
+      if (Date.now() + 5000 >= totalDeadline) break;
+    }
+  }
+
+  throw lastErr || new Error('Todos os modelos de vídeo IA falharam');
+}
+
+async function generateAiSceneVideoWithCascade(query, destPath, seed = 101, artContext = {}, options = {}) {
+  const keys = resolveInheritedImageKeys();
+  if (!keys.openrouterKey) {
+    throw new Error('OpenRouter API Key indisponível para vídeo IA (configure em LLM/Jev ou OPENROUTER_API_KEY)');
+  }
+  return fetchOpenRouterVideo(query, destPath, keys.openrouterKey, artContext, {
+    provider: options.provider || 'auto',
+    seed,
+    duration: options.duration,
+    resolution: options.resolution,
+    isDraft: options.isDraft,
+    pollIntervalMs: options.pollIntervalMs,
+    maxWaitMs: options.maxWaitMs
+  });
+}
+
 async function createBrandedBackdropImage(destPath, colors = ['#0052FF', '#0A0E17', '#00D2FF'], sceneIdx = 1) {
   const c0 = colors[0] || '#0052FF';
   const c2 = colors[2] || colors[0] || '#00D2FF';
@@ -1788,7 +2292,11 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
     enableVisionCuration = false,
     wantSecondaryClip = false,
     usedAssetIds = null,
-    projectTitle = ''
+    projectTitle = '',
+    aiVideoProvider = savedMedia.aiVideoProvider || 'auto',
+    aiVideoMaxClips = savedMedia.aiVideoMaxClips,
+    aiVideoBudget = null,
+    aiVideoDurationSec = null
   } = options;
   const artContext = { primaryFormat, colorGrade, captionStyle, brandColors, isDraft, scene, projectTitle };
 
@@ -1825,9 +2333,35 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
   const skipPhotos = wantsAiFirst || sceneMode === 'source_image';
   const videoVisionGate = enableVisionCuration && mediaStrategy !== 'video-first';
 
-  // NÍVEL 1: Stock Vídeos HD (Pixabay Video -> Pexels Video) com Vision Relevance Gate
+  // IA resolvida ANTES dos níveis stock: quando a IA está disponível, o primeiro provedor stock
+  // sem hit forte (ou com erro/rejeição) encerra as buscas na hora e cai direto no Nível 3
+  // (Vídeo IA ≤5s → Imagem IA 2.5D). Sem IA, mantém o comportamento legado de percorrer todos.
+  const configuredAiProvider = savedMedia.aiVisualProvider || (useAiVisuals ? 'auto' : 'none');
+  const effectiveAiProvider = (wantsAiFirst && configuredAiProvider === 'none') ? 'auto' : configuredAiProvider;
+  const shouldRunAi = (useAiVisuals || wantsAiFirst) && effectiveAiProvider !== 'none' && sceneMode !== 'source_image';
+
+  const videoProviderId = normalizeAiVideoProvider(aiVideoProvider || 'auto', 'auto');
+  const videoBudget = (aiVideoBudget && typeof aiVideoBudget === 'object')
+    ? aiVideoBudget
+    : { used: 0, max: normalizeAiVideoMaxClips(aiVideoMaxClips ?? savedMedia.aiVideoMaxClips) };
+  {
+    const parsedUsed = Number(videoBudget.used);
+    const parsedMax = Number(videoBudget.max);
+    videoBudget.used = Number.isFinite(parsedUsed) && parsedUsed >= 0 ? Math.floor(parsedUsed) : 0;
+    videoBudget.max = Number.isFinite(parsedMax) && videoBudget.max !== null && videoBudget.max !== ''
+      ? Math.max(0, Math.min(6, Math.round(parsedMax)))
+      : normalizeAiVideoMaxClips(aiVideoMaxClips ?? savedMedia.aiVideoMaxClips);
+  }
+  const aiVideoStrategyOk = mediaStrategy !== 'photo-ai-25d' && sceneMode !== 'stock_photo';
+  const aiVideoProviderActive = shouldRunAi
+    && aiVideoStrategyOk
+    && !['none', 'off', 'false', '0'].includes(videoProviderId)
+    && videoBudget.max > 0;
+  let stockImmediateFallback = false;
+
+  // NÍVEL 1: Stock Vídeos HD (Pixabay Video -> Pexels Video) com Gate de Aderência + Vision
   if (!skipVideos) {
-    let videoRejectedByVision = false;
+    let videoRejected = false;
     if (pixabayApiKey) {
       try {
         const pxRes = await fetchPixabayVideo(query, vidDest, pixabayApiKey, scene, {
@@ -1836,52 +2370,69 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
           wantSecondaryClip,
           secondaryDestPath: secVidDest,
           preferredOrientation: stockOrientation,
-          usedAssetIds
+          usedAssetIds,
+          requireStrongRelevance: shouldRunAi
         });
         if (pxRes.type === 'reject_for_ai') {
-          videoRejectedByVision = true;
-          aiQueryOverride = pxRes.improvedAiPrompt;
+          videoRejected = true;
+          if (pxRes.improvedAiPrompt) aiQueryOverride = pxRes.improvedAiPrompt;
           if (!stockBackupDownloader && pxRes.backupDownload) stockBackupDownloader = pxRes.backupDownload;
-          console.log(`📸 [Cascata Visual] Cena ${idx}: Vídeo Pixabay reprovado (★${pxRes.visionScore}/10) → buscando Foto Stock HD / IA 2.5D!`);
+          const weakGate = pxRes.reason === 'weak_stock' || pxRes.reason === 'no_stock_hit';
+          if (shouldRunAi) stockImmediateFallback = true;
+          if (weakGate) {
+            console.log(`🧪 [Fallback IA] Cena ${idx}: Vídeo Pixabay sem hit forte (${pxRes.reason} · ${pxRes.stockBackupAvailable ? 'backup fraco salvo' : 'sem backup'}) → IA imediata!`);
+          } else {
+            console.log(`📸 [Cascata Visual] Cena ${idx}: Vídeo Pixabay reprovado (★${pxRes.visionScore}/10) → ${shouldRunAi ? 'IA imediata!' : 'buscando Foto Stock HD / IA 2.5D!'}`);
+          }
         } else {
           return pxRes;
         }
       } catch (err) {
         console.warn(`⚠️ [B-Roll] Pixabay Video falhou na cena ${idx} (${err.message}).`);
+        if (shouldRunAi) stockImmediateFallback = true;
       }
     }
 
-    if (!videoRejectedByVision && pexelsApiKey) {
+    if (!videoRejected && !stockImmediateFallback && pexelsApiKey) {
       try {
         const peRes = await fetchPexelsVideo(query, stockOrientation, vidDest, pexelsApiKey, scene, {
           enableVisionCuration: videoVisionGate,
           wantSecondaryClip,
           secondaryDestPath: secVidDest,
           preferredOrientation: stockOrientation,
-          usedAssetIds
+          usedAssetIds,
+          requireStrongRelevance: shouldRunAi
         });
         if (peRes.type === 'reject_for_ai') {
-          aiQueryOverride = peRes.improvedAiPrompt;
+          if (peRes.improvedAiPrompt) aiQueryOverride = peRes.improvedAiPrompt;
           if (!stockBackupDownloader && peRes.backupDownload) stockBackupDownloader = peRes.backupDownload;
-          console.log(`📸 [Cascata Visual] Cena ${idx}: Vídeo Pexels reprovado (★${peRes.visionScore}/10) → buscando Foto Stock HD / IA 2.5D!`);
+          const weakGate = peRes.reason === 'weak_stock' || peRes.reason === 'no_stock_hit';
+          if (shouldRunAi) stockImmediateFallback = true;
+          if (weakGate) {
+            console.log(`🧪 [Fallback IA] Cena ${idx}: Vídeo Pexels sem hit forte (${peRes.reason} · ${peRes.stockBackupAvailable ? 'backup fraco salvo' : 'sem backup'}) → IA imediata!`);
+          } else {
+            console.log(`📸 [Cascata Visual] Cena ${idx}: Vídeo Pexels reprovado (★${peRes.visionScore}/10) → ${shouldRunAi ? 'IA imediata!' : 'buscando Foto Stock HD / IA 2.5D!'}`);
+          }
         } else {
           return peRes;
         }
       } catch (err) {
         console.warn(`⚠️ [B-Roll] Pexels Video falhou na cena ${idx} (${err.message}).`);
+        if (shouldRunAi) stockImmediateFallback = true;
       }
     }
   }
 
   // NÍVEL 2: Stock Fotos HD Editoriais + Animação 2.5D (Unsplash -> Pixabay Photos -> Pexels Photos)
-  if (!skipPhotos) {
+  if (!skipPhotos && !stockImmediateFallback) {
     const photoQuery = aiQueryOverride || query;
     const photoOpts = {
       enableVisionCuration,
       wantSecondaryClip,
       secondaryDestPath: secImgDest,
       preferredOrientation: stockOrientation,
-      usedAssetIds
+      usedAssetIds,
+      requireStrongRelevance: shouldRunAi
     };
 
     const photoProviders = [];
@@ -1895,27 +2446,67 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
         if (phRes.type === 'reject_for_ai') {
           aiQueryOverride = phRes.improvedAiPrompt || photoQuery;
           if (phRes.backupDownload) stockBackupDownloader = phRes.backupDownload;
-          console.log(`🎨 [Cascata Visual] Cena ${idx}: Foto ${prov.name} reprovada (★${phRes.visionScore}/10 < 7.5) → gerando cena sob medida com IA Visual!`);
+          const weakGate = phRes.reason === 'weak_stock' || phRes.reason === 'no_stock_hit';
+          if (weakGate) {
+            console.log(`🧪 [Fallback IA] Cena ${idx}: Foto ${prov.name} sem hit forte (${phRes.reason} · ${phRes.stockBackupAvailable ? 'backup fraco salvo' : 'sem backup'}) → IA imediata!`);
+          } else {
+            console.log(`🎨 [Cascata Visual] Cena ${idx}: Foto ${prov.name} reprovada (★${phRes.visionScore}/10 < 7.5) → gerando cena sob medida com IA Visual!`);
+          }
           break;
         }
         return phRes;
       } catch (err) {
         console.warn(`⚠️ [Foto Stock] ${prov.name} falhou na cena ${idx} (${err.message}).`);
+        if (shouldRunAi) break;
       }
     }
   }
 
-  // NÍVEL 3: Imagem conceitual dirigida pela LLM + Animação 2.5D (NVIDIA FLUX.2/SD3 / OpenRouter Nano Banana / Gemini / OpenAI / Pollinations)
+  // NÍVEL 3: Vídeo IA (≤5s) e Imagem conceitual dirigida pela LLM + Animação 2.5D
+  // (NVIDIA FLUX.2/SD3 / OpenRouter Nano Banana / Gemini / OpenAI / Pollinations)
   // Se o usuário pediu explicitamente 'ai-only' ou 'ai_image', garantimos a execução da IA mesmo se useAiVisuals estiver desmarcado!
-  const configuredAiProvider = savedMedia.aiVisualProvider || (useAiVisuals ? 'auto' : 'none');
-  const effectiveAiProvider = (wantsAiFirst && configuredAiProvider === 'none') ? 'auto' : configuredAiProvider;
-  const shouldRunAi = (useAiVisuals || wantsAiFirst) && effectiveAiProvider !== 'none' && sceneMode !== 'source_image';
-
   if (shouldRunAi) {
+    const seed1 = (Number(projectSeed) || 4200) + idx * 73;
+    const aiPromptQuery = aiQueryOverride || query;
+
+    // NÍVEL 3A: Vídeo IA cinematográfico de até 5s (OpenRouter Video API), com orçamento por render
+    if (aiVideoProviderActive && videoBudget.used < videoBudget.max) {
+      const videoKeys = resolveInheritedImageKeys();
+      if (videoKeys.openrouterKey) {
+        videoBudget.used += 1;
+        try {
+          const sceneDur = Number(scene.durationSec) || 0;
+          const requestedDuration = Number(aiVideoDurationSec) > 0
+            ? Math.max(2, Math.min(5, Number(aiVideoDurationSec)))
+            : (sceneDur > 0 && sceneDur <= 4 ? 4 : 5);
+          const videoRes = await generateAiSceneVideoWithCascade(
+            aiPromptQuery,
+            vidDest,
+            seed1,
+            artContext,
+            {
+              provider: videoProviderId,
+              duration: requestedDuration,
+              isDraft,
+              pollIntervalMs: Number(options.aiVideoPollIntervalMs) || 5000,
+              maxWaitMs: Number(options.aiVideoMaxWaitMs) || (isDraft ? 150000 : 240000)
+            }
+          );
+          if (videoRes?.type === 'video' && videoRes.path && fs.existsSync(videoRes.path) && fs.statSync(videoRes.path).size > 8000) {
+            if (aiQueryOverride) videoRes.source = `${videoRes.source} (direção-llm)`;
+            console.log(`🎬 [Fallback IA] Cena ${idx}: clipe IA ${videoRes.model || videoRes.source} pronto (${videoRes.durationSec}s · ${videoRes.resolution} · ${videoRes.aspectRatio}) [${videoBudget.used}/${videoBudget.max}]`);
+            return videoRes;
+          }
+        } catch (err) {
+          console.warn(`⚠️ [Vídeo IA] Cena ${idx} falhou (${err.message}). Caindo para imagem IA 2.5D...`);
+        }
+      }
+    }
+
+    // NÍVEL 3B: Imagem conceitual IA + Animação 2.5D
     try {
-      const seed1 = (Number(projectSeed) || 4200) + idx * 73;
       const aiRes = await generateAiSceneImageWithCascade(
-        aiQueryOverride || query,
+        aiPromptQuery,
         imgDest,
         seed1,
         effectiveAiProvider,
@@ -1926,7 +2517,7 @@ async function resolveSceneVisual(scene, workDir, options = {}) {
         if (wantSecondaryClip && !isDraft && wantsAiFirst) {
           try {
             const secAi = await generateAiSceneImageWithCascade(
-              `${aiQueryOverride || query}, alternative wide camera angle`,
+              `${aiPromptQuery}, alternative wide camera angle`,
               secImgDest,
               seed1 + 19,
               effectiveAiProvider,
@@ -2044,5 +2635,12 @@ module.exports = {
   buildStockQueryCandidates,
   buildStockRelevanceKeywords,
   rankStockCandidatesByRelevance,
-  collectRankedStockHits
+  rankStockCandidatesByRelevanceDetailed,
+  isStrongStockHit,
+  collectRankedStockHits,
+  normalizeAiVideoMaxClips,
+  buildAiVideoPrompt,
+  buildOpenRouterVideoRequestBody,
+  fetchOpenRouterVideo,
+  generateAiSceneVideoWithCascade
 };

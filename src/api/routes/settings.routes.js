@@ -23,7 +23,14 @@ const {
   pickNextVisualRotationSlot
 } = require('../../director');
 const { isJevActive, resolveJevConfig, testJevConnection } = require('../../director/jevDecider');
-const { loadSettings, getMaskedSettings, saveSettings, isMaskedValue } = require('../../config/settingsStore');
+const {
+  loadSettings,
+  getMaskedSettings,
+  saveSettings,
+  isMaskedValue,
+  normalizeAiVideoProvider,
+  normalizeAiVideoMaxClips
+} = require('../../config/settingsStore');
 const { isAuthActive } = require('../../auth/authMiddleware');
 const { checkFfmpegAvailable } = require('../../engine/ffmpeg');
 const { checkRemotionAvailable } = require('../../engine/remotionRenderer');
@@ -43,6 +50,13 @@ function buildHealthPayload() {
   const activeLlm = resolveLlmCredentials();
   const saved = loadSettings();
   const jevCfg = resolveJevConfig();
+  const aiVideoProvider = normalizeAiVideoProvider(saved.media?.aiVideoProvider, 'auto');
+  const aiVideoMaxClips = normalizeAiVideoMaxClips(saved.media?.aiVideoMaxClips, 1);
+  const hasOpenRouterKey = Boolean(
+    (saved.llm?.apiKey && (saved.llm.provider === 'openrouter' || saved.llm.apiKey.startsWith('sk-or-')))
+    || (saved.jev?.apiKey && saved.jev.apiKey.startsWith('sk-or-'))
+    || process.env.OPENROUTER_API_KEY
+  );
 
   return {
     ok: ffmpeg.available,
@@ -67,6 +81,9 @@ function buildHealthPayload() {
       unsplashPhotos: Boolean(saved.media?.unsplashAccessKey || process.env.UNSPLASH_ACCESS_KEY),
       wikimediaPhotos: true,
       aiVisualProvider: saved.media?.aiVisualProvider || 'auto',
+      aiVideoProvider,
+      aiVideoMaxClips,
+      aiVideoReady: Boolean(aiVideoProvider !== 'none' && aiVideoMaxClips > 0 && hasOpenRouterKey),
       premiumTts: Boolean(saved.tts?.elevenLabsApiKey || saved.tts?.openaiApiKey || process.env.ELEVENLABS_API_KEY || process.env.OPENAI_API_KEY),
       captionStylesCount: CAPTION_STYLES.length,
       archetypesCount: SCENE_LAYOUTS.length,

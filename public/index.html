@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=2.9.5">
+  <link rel="stylesheet" href="/css/style.css?v=2.9.6">
 </head>
 <body>
   <!-- Tela de Login (ativa quando Proteção de Acesso estiver ligada) -->
@@ -1169,6 +1169,23 @@
               </select>
             </div>
 
+            <div class="grid-2" style="margin-top: 14px;">
+              <div class="field-group">
+                <label for="cfg-ai-video-provider">🎬 Motor de Vídeo IA no Fallback (clipes ≤5s via OpenRouter Video)</label>
+                <select id="cfg-ai-video-provider">
+                  <option value="auto">✨ Automático — Seedance 2.0 Mini → Grok Imagine 1.5 Lite → Gemini Omni 1.2 Flash</option>
+                  <option value="seedance-mini">🌱 ByteDance Seedance 2.0 Mini (480p draft / 720p final · melhor custo-benefício)</option>
+                  <option value="grok-lite">⚡ xAI Grok Imagine 1.5 Lite (480p draft / 720p final)</option>
+                  <option value="gemini-omni">✨ Google Gemini Omni 1.2 Flash (360p draft / 720p final)</option>
+                  <option value="none">🚫 Desativado (fallback apenas com Imagem IA 2.5D)</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="cfg-ai-video-max-clips">🎞️ Máximo de Clipes de Vídeo IA por Render (0–6)</label>
+                <input type="number" id="cfg-ai-video-max-clips" min="0" max="6" step="1" value="1" placeholder="1">
+              </div>
+            </div>
+
             <div id="pexels-test-feedback" class="test-feedback hidden"></div>
           </div>
 
@@ -1313,6 +1330,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script type="module" src="/js/app.js?v=2.9.5"></script>
+  <script type="module" src="/js/app.js?v=2.9.6"></script>
 </body>
 </html>

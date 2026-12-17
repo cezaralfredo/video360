@@ -11,7 +11,11 @@ const { renderFormatWithRemotion, checkRemotionAvailable } = require('./remotion
 const { generateSceneVoiceover } = require('../media/tts');
 const { resolveSceneVisual, extractVisualPreviewJpeg } = require('../media/broll');
 const { mixBackgroundMusicAndSfx } = require('../media/audioEngine');
-const { loadSettings } = require('../config/settingsStore');
+const {
+  loadSettings,
+  normalizeAiVideoProvider,
+  normalizeAiVideoMaxClips
+} = require('../config/settingsStore');
 const {
   splitNarrationIntoCaptionChunks,
   splitNarrationIntoKaraokeSteps,
@@ -297,6 +301,8 @@ async function renderVideoProject({
   sourceImagePath = null,
   useAiVisuals = true,
   quality = 'final',
+  aiVideoProvider = null,
+  aiVideoMaxClips = null,
   resumeSinceMs = null,
   onFormatCompleted = null,
   onProgress = () => {}
@@ -304,6 +310,22 @@ async function renderVideoProject({
   const isDraft = quality === 'draft';
   const is720 = quality === 'hd720';
   const qualityLabel = isDraft ? 'draft' : (is720 ? 'hd720' : 'final');
+  const savedMediaRender = loadSettings().media || {};
+  const resolvedAiVideoProvider = normalizeAiVideoProvider(
+    aiVideoProvider ?? savedMediaRender.aiVideoProvider,
+    'auto'
+  );
+  const resolvedAiVideoMaxClips = normalizeAiVideoMaxClips(
+    aiVideoMaxClips ?? savedMediaRender.aiVideoMaxClips,
+    1
+  );
+  const aiVideoBudget = {
+    used: 0,
+    max: resolvedAiVideoProvider === 'none' ? 0 : resolvedAiVideoMaxClips
+  };
+  if (aiVideoBudget.max > 0) {
+    console.log(`🎬 [Vídeo IA] Orçamento do render: até ${aiVideoBudget.max} clipe(s) IA ≤5s (motor: ${resolvedAiVideoProvider}, ${qualityLabel})`);
+  }
   const prepStartedAt = Date.now();
   throwIfCancelled();
   fs.mkdirSync(outputDir, { recursive: true });
@@ -366,7 +388,10 @@ async function renderVideoProject({
           enableVisionCuration: !isDraft && blueprint.visionCuration !== false,
           wantSecondaryClip: !isDraft && blueprint.multiCut !== false && (scene.durationSec || 5) >= 4.6,
           usedAssetIds,
-          projectTitle: blueprint.projectTitle || ''
+          projectTitle: blueprint.projectTitle || '',
+          aiVideoProvider: resolvedAiVideoProvider,
+          aiVideoMaxClips: resolvedAiVideoMaxClips,
+          aiVideoBudget
         })
       ]);
 

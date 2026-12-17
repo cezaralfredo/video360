@@ -281,6 +281,8 @@ const MCP_TOOLS = [
         projectId: projectIdProp,
         quality: qualityProp,
         useAiVisuals: { type: 'boolean', description: 'Usar IA visual / B-roll externo (padrão true)' },
+        aiVideoProvider: { type: 'string', enum: ['auto', 'seedance-mini', 'grok-lite', 'gemini-omni', 'none'], description: 'Motor de vídeo IA ≤5s no fallback de stock (padrão das configurações)' },
+        aiVideoMaxClips: { type: 'integer', minimum: 0, maximum: 6, description: 'Máximo de clipes de vídeo IA por render (0 desativa; padrão 1)' },
         autoHeal: { type: 'boolean', description: 'Piloto automático: audita QA visual e auto-corrige o Blueprint (qualidade hd720/final)' },
         runPostQa: { type: 'boolean', description: 'Executar auditoria visual pós-render' },
         minQaScore: { type: 'number', description: 'Nota mínima do QA visual para aprovação (padrão 8.0)' },
@@ -887,6 +889,8 @@ async function executeMcpTool(toolName, args = {}) {
         queued = enqueueRenderJob(project.id, {
           quality,
           useAiVisuals: a.useAiVisuals !== false,
+          aiVideoProvider: a.aiVideoProvider,
+          aiVideoMaxClips: a.aiVideoMaxClips,
           idempotencyKey: a.idempotencyKey || null
         });
       }
@@ -911,6 +915,8 @@ async function executeMcpTool(toolName, args = {}) {
         queued = enqueueRenderJob(imported.project.id, {
           quality,
           useAiVisuals: a.useAiVisuals !== false,
+          aiVideoProvider: a.aiVideoProvider,
+          aiVideoMaxClips: a.aiVideoMaxClips,
           idempotencyKey: a.idempotencyKey || null
         });
       }
@@ -1081,6 +1087,8 @@ async function executeMcpTool(toolName, args = {}) {
       const queued = enqueueRenderJob(a.projectId, {
         quality,
         useAiVisuals: a.useAiVisuals !== false,
+        aiVideoProvider: a.aiVideoProvider,
+        aiVideoMaxClips: a.aiVideoMaxClips,
         autoHeal: Boolean(a.autoHeal),
         runPostQa: Boolean(a.runPostQa),
         minQaScore: a.minQaScore !== undefined ? Number(a.minQaScore) : undefined,
@@ -1252,6 +1260,8 @@ async function executeMcpTool(toolName, args = {}) {
         : (lastOut?.quality === 'final' ? 'final' : 'hd720');
       const queued = enqueueRenderJob(project.id, {
         useAiVisuals: true,
+        aiVideoProvider: a.aiVideoProvider,
+        aiVideoMaxClips: a.aiVideoMaxClips,
         quality,
         runPostQa: true,
         initialQaScore: project.visualQa?.overallScore || null,
@@ -1362,6 +1372,7 @@ async function executeMcpTool(toolName, args = {}) {
               isDraft: true,
               enableVisionCuration: false,
               wantSecondaryClip: false,
+              aiVideoMaxClips: 0,
               usedAssetIds,
               projectTitle: bp.projectTitle || project.title || ''
             });
@@ -1456,6 +1467,8 @@ async function executeMcpTool(toolName, args = {}) {
         const quality = ['draft', 'hd720', 'final'].includes(a.quality) ? a.quality : 'hd720';
         queued = enqueueRenderJob(imported.project.id, {
           quality,
+          aiVideoProvider: a.aiVideoProvider,
+          aiVideoMaxClips: a.aiVideoMaxClips,
           idempotencyKey: a.idempotencyKey || null
         });
       }

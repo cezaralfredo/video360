@@ -31,6 +31,8 @@ router.post('/projects/:id/render', requireApiKeyIfExternal, (req, res) => {
     const quality = ['draft', 'hd720', 'final'].includes(q) ? q : 'final';
     const queued = enqueueRenderJob(req.params.id, {
       useAiVisuals: body.useAiVisuals !== false,
+      aiVideoProvider: body.aiVideoProvider,
+      aiVideoMaxClips: body.aiVideoMaxClips,
       quality,
       autoHeal: Boolean(body.autoHeal),
       runPostQa: Boolean(body.runPostQa),

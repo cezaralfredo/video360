@@ -1003,6 +1003,8 @@ async function processNextJob() {
             sourceImagePath,
             useAiVisuals: true,
             quality,
+            aiVideoProvider: options.aiVideoProvider,
+            aiVideoMaxClips: options.aiVideoMaxClips,
             onProgress: (prog) => {
               const overall = Math.min(98, Math.round(((hIdx + (prog.percent || 0) / 100) / hooks.length) * 95));
               storeProgress({
@@ -1119,6 +1121,8 @@ async function processNextJob() {
         sourceImagePath,
         useAiVisuals: options.useAiVisuals !== false,
         quality,
+        aiVideoProvider: options.aiVideoProvider,
+        aiVideoMaxClips: options.aiVideoMaxClips,
         resumeSinceMs,
         onFormatCompleted: async (_completedItem, partialOutputs) => {
           try {
@@ -1219,6 +1223,8 @@ async function processNextJob() {
                   sourceImagePath,
                   useAiVisuals: options.useAiVisuals !== false,
                   quality,
+                  aiVideoProvider: options.aiVideoProvider,
+                  aiVideoMaxClips: options.aiVideoMaxClips,
                   onProgress: (prog) => {
                     const pct2 = Math.min(95, 50 + Math.round((prog.percent || 0) * 0.45));
                     storeProgress({ ...prog, percent: pct2, message: `🤖 [Auto-Correção] ${prog.message}` });

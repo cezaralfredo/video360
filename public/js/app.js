@@ -396,6 +396,8 @@ import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.
         $('cfg-pexels-key').value = s.media?.pexelsApiKey || '';
         if ($('cfg-whisper-key')) $('cfg-whisper-key').value = s.media?.whisperApiKey || '';
         if ($('cfg-ai-visual-provider')) $('cfg-ai-visual-provider').value = s.media?.aiVisualProvider || (s.media?.useAiVisuals === false ? 'none' : 'auto');
+        if ($('cfg-ai-video-provider')) $('cfg-ai-video-provider').value = s.media?.aiVideoProvider || 'auto';
+        if ($('cfg-ai-video-max-clips')) $('cfg-ai-video-max-clips').value = s.media?.aiVideoMaxClips !== undefined && s.media?.aiVideoMaxClips !== null ? s.media.aiVideoMaxClips : 1;
 
         $('cfg-tts-provider').value = s.tts?.provider || 'auto';
         if ($('cfg-tts-edge-voice')) $('cfg-tts-edge-voice').value = s.tts?.edgeVoice || 'pt-BR-AntonioNeural';
@@ -1328,7 +1330,9 @@ import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.
             pexelsApiKey: $('cfg-pexels-key').value.trim(),
             whisperApiKey: $('cfg-whisper-key') ? $('cfg-whisper-key').value.trim() : undefined,
             aiVisualProvider: $('cfg-ai-visual-provider') ? $('cfg-ai-visual-provider').value : 'auto',
-            useAiVisuals: $('cfg-ai-visual-provider') ? $('cfg-ai-visual-provider').value !== 'none' : true
+            useAiVisuals: $('cfg-ai-visual-provider') ? $('cfg-ai-visual-provider').value !== 'none' : true,
+            aiVideoProvider: $('cfg-ai-video-provider') ? $('cfg-ai-video-provider').value : 'auto',
+            aiVideoMaxClips: $('cfg-ai-video-max-clips') ? Number($('cfg-ai-video-max-clips').value) : undefined
           },
           tts: {
             provider: $('cfg-tts-provider').value,
