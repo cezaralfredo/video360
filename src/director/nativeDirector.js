@@ -144,19 +144,22 @@ function summarizeHeadline(sentence = '', maxLen = 62) {
   return out || clean.slice(0, maxLen);
 }
 
-function pickDiverseMiddleLayout(text, idx, totalMiddle) {
+function pickDiverseMiddleLayout(text, idx, totalMiddle, preferredCycle = null) {
   const metric = extractMetricFromText(text);
-  if (metric) return 'big-stat';
+  if (metric) return (Array.isArray(preferredCycle) && preferredCycle.includes('stat-duo') && idx % 2 === 1) ? 'stat-duo' : 'big-stat';
+  if (/\b(mito|mentira|verdade|engano|cren[çc]a)\b/i.test(text)) return 'myth-vs-fact';
   if (/\b(antes|depois|antigo|erro|manual|vs\.?|versus|sem\s+|com\s+)\b/i.test(text)) return 'split-compare';
   if (/\b(passo|etapa|fase|roteiro|jornada|sequ[êe]ncia)\b/i.test(text)) return 'timeline-steps';
   if (/\b(oferta|produto|plataforma|sistema|ferramenta|plano|solu[çc][ãa]o)\b/i.test(text)) return 'feature-spotlight';
 
-  // Rotação editorial garantida para nunca repetir hero-broll em todas as cenas
-  const cycle = ['timeline-steps', 'bullet-checklist', 'feature-spotlight', 'quote-spotlight', 'hero-broll', 'split-compare'];
+  // Rotação editorial guiada pelo slot anti-repetição (ou ciclo padrão diversificado)
+  const cycle = (Array.isArray(preferredCycle) && preferredCycle.length >= 3)
+    ? preferredCycle
+    : ['numbered-pillars', 'metric-bars', 'timeline-steps', 'bullet-checklist', 'feature-spotlight', 'quote-spotlight', 'split-compare'];
   return cycle[idx % cycle.length];
 }
 
-function buildSmartNativeBlueprint(brief = {}, extractedWebContent = '') {
+function buildSmartNativeBlueprint(brief = {}, extractedWebContent = '', rotationSlot = null) {
   const savedSettings = loadSettings();
   const savedBk = savedSettings.brandKit || {};
   const title = cleanText(brief.title || brief.topic || brief.article?.title || 'Estratégia Digital de Alto Impacto');
@@ -196,7 +199,7 @@ function buildSmartNativeBlueprint(brief = {}, extractedWebContent = '') {
 
   for (let i = 0; i < middleCount; i++) {
     const pt = points[i];
-    const layout = pickDiverseMiddleLayout(pt, i, middleCount);
+    const layout = pickDiverseMiddleLayout(pt, i, middleCount, rotationSlot?.preferredMiddleLayouts);
     const numTag = String(i + 1).padStart(2, '0');
     const headline = summarizeHeadline(pt, 64);
 
@@ -251,10 +254,29 @@ function buildSmartNativeBlueprint(brief = {}, extractedWebContent = '') {
     durationSec: Math.max(3.5, Math.min(6.0, Number((avgSceneSec * 0.9).toFixed(1))))
   });
 
+  const explicitCaptionStyle = brief.captionStyle && brief.captionStyle !== 'auto';
+  const explicitCardTheme = brief.cardTheme && brief.cardTheme !== 'auto';
+  const explicitColorGrade = brief.colorGrade && brief.colorGrade !== 'auto';
+  const explicitTransition = brief.transition && brief.transition !== 'auto';
+
+  const resolvedVisualMeta = rotationSlot
+    ? {
+        captionStyle: explicitCaptionStyle ? brief.captionStyle : rotationSlot.captionStyle,
+        cardTheme: explicitCardTheme ? brief.cardTheme : rotationSlot.cardTheme,
+        colorGrade: explicitColorGrade ? brief.colorGrade : rotationSlot.colorGrade,
+        transition: explicitTransition ? brief.transition : rotationSlot.transition,
+        pace: (brief.pace && brief.pace !== 'auto') ? brief.pace : rotationSlot.pace,
+        visualIdentitySlot: (!explicitCaptionStyle && !explicitCardTheme) ? rotationSlot.slot : null,
+        visualIdentityMode: (!explicitCaptionStyle && !explicitCardTheme) ? rotationSlot.mode : null,
+        visualIdentityLabel: (!explicitCaptionStyle && !explicitCardTheme) ? rotationSlot.label : null
+      }
+    : {};
+
   return sanitizeBlueprint(
     {
       projectTitle: title,
       targetDurationSec: targetDur,
+      ...resolvedVisualMeta,
       scenes,
       directorEngine: 'native-director',
       directorNotes: `Blueprint estruturado em ${scenes.length} cenas (~${targetDur}s) com variação dinâmica de arquétipos visuais a partir do seu briefing.`

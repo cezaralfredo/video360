@@ -102,7 +102,7 @@ const MCP_TOOLS = [
   // ── Projetos & Blueprint ────────────────────────────────────────────────
   {
     name: 'create_video_blueprint',
-    description: 'Aciona o Agente Diretor de Vídeo IA para criar um Video Blueprint JSON estruturado (cenas, 8 arquétipos visuais, narração neural, B-roll/IA, formatos 9:16/16:9/4:5/1:1 e legendas). Opcionalmente já inicia o render e retorna jobId.',
+    description: 'Aciona o Agente Diretor de Vídeo IA para criar um Video Blueprint JSON estruturado (cenas, 12 arquétipos visuais, 15 identidades anti-repetição que alternam automaticamente COM FUNDO ↔ SEM FUNDO quando omitidas ou "auto", narração neural, B-roll/IA, formatos 9:16/16:9/4:5/1:1 e legendas). Opcionalmente já inicia o render e retorna jobId.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -113,12 +113,12 @@ const MCP_TOOLS = [
         brandHandle: { type: 'string', description: '@handle da marca' },
         targetDurationSec: { type: 'integer', minimum: 10, maximum: 300, description: 'Duração alvo em segundos (10 a 300)' },
         formats: { type: 'array', items: { type: 'string', enum: Object.keys(VIDEO_FORMATS) }, description: 'Formatos de saída: 9:16, 16:9, 4:5, 1:1' },
-        captionStyle: { type: 'string', enum: CAPTION_STYLES.map(s => s.id), description: 'Estilo visual das legendas e overlays (13 temas: 8 com caixa + 5 flutuantes sem fundo)' },
+        captionStyle: { type: 'string', enum: ['auto', ...CAPTION_STYLES.map(s => s.id)], description: 'Estilo das legendas (auto = alterna automaticamente nas 15 identidades COM FUNDO ↔ SEM FUNDO; ou escolha um dos 13 temas: 8 com caixa + 5 flutuantes sem fundo)' },
         captionMode: { type: 'string', enum: CAPTION_MODES.map(m => m.id), description: 'Modo das legendas (karaoke, block, none)' },
-        colorGrade: { type: 'string', enum: COLOR_GRADES.map(g => g.id), description: 'Preset de Color Grading (LUT Cinema)' },
-        cardTheme: { type: 'string', enum: CARD_THEMES.map(c => c.id), description: 'Sistema visual dos cards centrais (10 opções): auto, glass-dark, neo-brutal, minimal-borderless, apple-frosted, cyber-hud, warm-editorial, ou 100% sem fundo: outline-only, type-only, accent-line, underline-clean' },
+        colorGrade: { type: 'string', enum: COLOR_GRADES.map(g => g.id), description: 'Preset de Color Grading (auto = alterna automaticamente com a identidade visual; ou escolha 1 dos 8 LUTs)' },
+        cardTheme: { type: 'string', enum: CARD_THEMES.map(c => c.id), description: 'Sistema visual dos cards centrais (auto = alterna automaticamente COM FUNDO ↔ SEM FUNDO entre criações consecutivas; ou escolha: glass-dark, neo-brutal, minimal-borderless, apple-frosted, cyber-hud, warm-editorial, ou 100% sem fundo: outline-only, type-only, accent-line, underline-clean)' },
         mediaStrategy: { type: 'string', enum: MEDIA_STRATEGIES.map(m => m.id), description: 'Estratégia de mídia: smart, photo-ai-25d, ai-only, video-first' },
-        transition: { type: 'string', enum: TRANSITION_STYLES.map(t => t.id), description: 'Transição entre cenas' },
+        transition: { type: 'string', enum: ['auto', ...TRANSITION_STYLES.map(t => t.id)], description: 'Transição entre cenas (auto = alterna automaticamente a cada vídeo; ou escolha uma das 8 transições)' },
         voice: { type: 'string', enum: VOICE_CATALOG.map(v => v.id), description: 'Voz neural da locução' },
         sourceImageUrl: { type: 'string', description: 'URL opcional de imagem-fonte da marca' },
         webhookUrl: { type: 'string', description: 'Webhook opcional para notificação de conclusão/falha' },

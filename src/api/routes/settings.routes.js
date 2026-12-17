@@ -16,7 +16,12 @@ const {
   VOICE_CATALOG,
   BRIEFING_PRESETS
 } = require('../../contracts/designTokens');
-const { resolveLlmCredentials, testDirectorLlmConnection } = require('../../director');
+const {
+  resolveLlmCredentials,
+  testDirectorLlmConnection,
+  VISUAL_ROTATION_SEQUENCE,
+  pickNextVisualRotationSlot
+} = require('../../director');
 const { isJevActive, resolveJevConfig, testJevConnection } = require('../../director/jevDecider');
 const { loadSettings, getMaskedSettings, saveSettings, isMaskedValue } = require('../../config/settingsStore');
 const { isAuthActive } = require('../../auth/authMiddleware');
@@ -67,6 +72,7 @@ function buildHealthPayload() {
       archetypesCount: SCENE_LAYOUTS.length,
       cardThemesCount: CARD_THEMES.filter(c => c.id !== 'auto').length,
       colorGradesCount: COLOR_GRADES.length,
+      visualIdentitiesCount: VISUAL_ROTATION_SEQUENCE.length,
       mcpEndpoint: '/mcp'
     }
   };
@@ -89,7 +95,9 @@ function buildConfigOptions() {
     musicMoods: MUSIC_MOODS,
     captionModes: CAPTION_MODES,
     voices: VOICE_CATALOG,
-    briefingPresets: BRIEFING_PRESETS
+    briefingPresets: BRIEFING_PRESETS,
+    visualRotationSequence: VISUAL_ROTATION_SEQUENCE,
+    nextVisualSlot: pickNextVisualRotationSlot()
   };
 }
 

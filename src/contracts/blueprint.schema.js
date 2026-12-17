@@ -380,6 +380,13 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}, savedSettings = {}) {
       customMusicName: raw.audio?.customMusicName !== undefined ? raw.audio.customMusicName : (fallbackMeta.customMusicName || null)
     },
     scenes,
+    visualIdentitySlot: Number.isInteger(Number(raw.visualIdentitySlot))
+      ? Number(raw.visualIdentitySlot)
+      : (Number.isInteger(Number(fallbackMeta.visualIdentitySlot)) ? Number(fallbackMeta.visualIdentitySlot) : null),
+    visualIdentityMode: ['boxed', 'frameless'].includes(raw.visualIdentityMode)
+      ? raw.visualIdentityMode
+      : (['boxed', 'frameless'].includes(fallbackMeta.visualIdentityMode) ? fallbackMeta.visualIdentityMode : null),
+    visualIdentityLabel: cleanText(raw.visualIdentityLabel || fallbackMeta.visualIdentityLabel || '') || null,
     jevAudit: raw.jevAudit || null,
     directorEngine: raw.directorEngine || fallbackMeta.directorEngine || 'native-director',
     directorNotes: cleanText(raw.directorNotes || 'Roteiro estruturado com gancho inicial, desenvolvimento dinâmico e chamada para ação final.')
@@ -441,7 +448,11 @@ function mergeBlueprintPreservingAssets(currentBp = {}, candidateBp = {}, savedS
     captionStyle: currentBp.captionStyle,
     captionMode: currentBp.captionMode,
     colorGrade: currentBp.colorGrade,
+    cardTheme: currentBp.cardTheme,
     transition: currentBp.transition,
+    visualIdentitySlot: currentBp.visualIdentitySlot,
+    visualIdentityMode: currentBp.visualIdentityMode,
+    visualIdentityLabel: currentBp.visualIdentityLabel,
     mediaStrategy: currentBp.mediaStrategy,
     renderEngine: currentBp.renderEngine,
     multiCut: currentBp.multiCut,

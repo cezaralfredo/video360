@@ -1508,7 +1508,7 @@ import { collectScenesFromDom, renderScenesEditor } from './modules/sceneEditor.
           targetDurationSec: Math.max(10, Math.min(300, Number($('in-target-duration')?.value) || 30)),
           renderEngine: $('in-render-engine')?.value || 'remotion',
           mediaStrategy: $('in-media-strategy')?.value || 'smart',
-          transition: $('in-transition')?.value || 'smoothleft',
+          transition: $('in-transition')?.value || 'auto',
           colorGrade: $('in-color-grade')?.value || 'auto',
           cardTheme: $('in-card-theme')?.value || 'auto',
           voice: $('in-voice')?.value || 'auto',

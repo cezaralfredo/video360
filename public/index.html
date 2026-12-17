@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=2.9.2">
+  <link rel="stylesheet" href="/css/style.css?v=2.9.3">
 </head>
 <body>
   <!-- Tela de Login (ativa quando Proteção de Acesso estiver ligada) -->
@@ -109,9 +109,9 @@
             <div class="field-group">
               <label for="in-caption-style">🎨 Estilo Visual &amp; Legendas (13 Temas)</label>
               <select id="in-caption-style">
-                <option value="auto">⚡ Automático (Jev System 1 escolhe pelo tema)</option>
+                <option value="auto" selected>⚡ Automático — Alterna 15 Identidades (Com Fundo ↔ Sem Fundo)</option>
                 <optgroup label="Com Caixa de Fundo (8 Temas)">
-                  <option value="hormozi-bold" selected>🔥 Hormozi Impact (Montserrat Black + Amarelo)</option>
+                  <option value="hormozi-bold">🔥 Hormozi Impact (Montserrat Black + Amarelo)</option>
                   <option value="neon-cyber">🟣 Neon Tech / SaaS (Violeta &amp; Ciano Futurista)</option>
                   <option value="minimal-apple">🤍 Minimal Keynote (Vidro Fosco &amp; Clean)</option>
                   <option value="editorial-clean">🌑 Editorial Dark (Clean &amp; Corporativo)</option>
@@ -182,7 +182,8 @@
             <div class="field-group">
               <label for="in-transition">🎞️ Transição entre Cenas</label>
               <select id="in-transition">
-                <option value="smoothleft" selected>➡️ Deslize Suave (Esquerda)</option>
+                <option value="auto" selected>✨ Automático (Alterna a cada vídeo)</option>
+                <option value="smoothleft">➡️ Deslize Suave (Esquerda)</option>
                 <option value="smoothright">⬅️ Deslize Suave (Direita)</option>
                 <option value="zoom">🚀 Zoom Cinematográfico (Flash)</option>
                 <option value="wipeleft">⚡ Wipe Editorial (Feixe Neon)</option>
@@ -195,7 +196,7 @@
             <div class="field-group">
               <label for="in-color-grade">🎨 Color Grading (9 LUTs Cinema)</label>
               <select id="in-color-grade">
-                <option value="auto" selected>✨ Automático (pelo Estilo)</option>
+                <option value="auto" selected>✨ Automático (Alterna na Identidade Visual)</option>
                 <option value="teal-orange">🎬 Teal &amp; Orange (Cinema)</option>
                 <option value="cyber-neon">🟣 Cyber Neon (Tech &amp; IA)</option>
                 <option value="editorial-moody">🌑 Editorial Dark Moody</option>
@@ -209,7 +210,7 @@
             <div class="field-group">
               <label for="in-card-theme">🃏 Design dos Cards Centrais (10 Sistemas)</label>
               <select id="in-card-theme">
-                <option value="auto" selected>✨ Automático (Agente escolhe pelo tema)</option>
+                <option value="auto" selected>✨ Automático — Alterna Com Fundo ↔ Sem Fundo (15 Identidades)</option>
                 <optgroup label="Com Fundo / Cards (6)">
                   <option value="glass-dark">🪟 Glass Dark Clássico</option>
                   <option value="neo-brutal">🧱 Neo-Brutalista Impacto</option>
@@ -1312,6 +1313,6 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script type="module" src="/js/app.js?v=2.9.2"></script></script></script>
+  <script type="module" src="/js/app.js?v=2.9.3"></script>
 </body>
 </html>

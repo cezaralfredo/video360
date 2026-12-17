@@ -31,6 +31,11 @@ const {
 } = require('./providers/llmClient');
 const { computeTargetSceneCount, buildSmartNativeBlueprint } = require('./nativeDirector');
 const { applyDeterministicCommands } = require('./commandParser');
+const {
+  VISUAL_ROTATION_SEQUENCE,
+  classifyProjectVisualMode,
+  pickNextVisualRotationSlot
+} = require('./visualRotation');
 
 /**
  * Agente Diretor de Vídeo IA (Video360 Studio v2.6)
@@ -51,6 +56,25 @@ async function directVideoBlueprint(brief = {}, llmOptions = {}) {
   const extractedWebContent = await extractContextFromUrlsInBrief(
     `${brief.instruction || ''} ${brief.script || ''} ${brief.sourceUrl || ''}`
   );
+
+  // Sequência Anti-Repetição Visual (15 identidades alternando estritamente COM FUNDO <-> SEM FUNDO)
+  const rotationSlot = pickNextVisualRotationSlot();
+  const hasExplicitCaptionStyle = Boolean(brief.captionStyle && brief.captionStyle !== 'auto');
+  const hasExplicitCardTheme = Boolean(brief.cardTheme && brief.cardTheme !== 'auto');
+  const hasExplicitColorGrade = Boolean(brief.colorGrade && brief.colorGrade !== 'auto');
+  const hasExplicitTransition = Boolean(brief.transition && brief.transition !== 'auto');
+  const hasExplicitPace = Boolean(brief.pace && brief.pace !== 'auto');
+
+  const resolvedCaptionStyle = hasExplicitCaptionStyle ? brief.captionStyle : rotationSlot.captionStyle;
+  const resolvedCardTheme = hasExplicitCardTheme ? brief.cardTheme : rotationSlot.cardTheme;
+  const resolvedColorGrade = hasExplicitColorGrade ? brief.colorGrade : rotationSlot.colorGrade;
+  const resolvedTransition = hasExplicitTransition ? brief.transition : rotationSlot.transition;
+  const resolvedPace = hasExplicitPace ? brief.pace : rotationSlot.pace;
+  const resolvedMode = classifyProjectVisualMode({ cardTheme: resolvedCardTheme, captionStyle: resolvedCaptionStyle });
+  const usedRotationIdentity = !hasExplicitCaptionStyle && !hasExplicitCardTheme;
+  const resolvedIdentityLabel = usedRotationIdentity
+    ? rotationSlot.label
+    : (resolvedMode === 'frameless' ? 'Sem Fundo · Customizado' : 'Com Fundo · Customizado');
 
   const validStyleIds = CAPTION_STYLES.map(s => s.id).join(' | ');
   const validGradeIds = COLOR_GRADES.map(g => g.id).join(' | ');
@@ -73,9 +97,10 @@ REGRAS ESTRITAS:
   * PROIBIDO metáforas abstratas genéricas ("glowing data grid", "light beam", "abstract network", "floating neon shapes", "ascending glowing steps").
   * SEMPRE especifique: [Sujeito real ou objeto concreto] + [Ação exata ligada à narração] + [Ambiente real] + [Enquadramento/clima]. Ex.: se a cena fala de "93% das decisões começam numa busca", use "person typing on laptop searching online at modern desk, focused expression, warm screen light, realistic candid photo"; se fala de "feed bagunçado vs site organizado", use "creative professional organizing sleek portfolio layout on wide studio monitor, clean desk, realistic photography".
   * Zero texto, letras, números ou logotipos desenhados na imagem (a tipografia será sobreposta pelo motor de vídeo).
-- DESIGN DOS CARDS CENTRAIS ("cardTheme") — varie entre projetos conforme o tema e estética desejada:
-  * Com superfície: "glass-dark" (vidro escuro), "neo-brutal" (cartões sólidos com sombra rígida — impacto/Reels), "minimal-borderless" (barra lateral translúcida), "apple-frosted" (vidro claro Keynote), "cyber-hud" (painel angular neon tech), "warm-editorial" (luxo dourado).
-  * 100% SEM FUNDO / TRANSPARENTES (deixam a fotografia/vídeo brilhar em tela cheia): "outline-only" (somente contorno fino, interior transparente), "type-only" (somente fonte/tipografia pura sem nenhuma caixa nem borda), "accent-line" (somente linha vertical lateral à esquerda, zero fundo), "underline-clean" (somente sublinhado editorial fino, zero caixa).
+- DESIGN DOS CARDS CENTRAIS ("cardTheme") E IDENTIDADE ANTI-REPETIÇÃO:
+  * Este vídeo recebeu a identidade visual atribuída em "assignedVisualIdentity" (alternância estrita COM FUNDO ↔ SEM FUNDO entre criações consecutivas).
+  * Respeite "requestedCardTheme", "requestedCaptionStyle", "requestedColorGrade" e "requestedTransition" e priorize os arquétipos listados em "assignedVisualIdentity.preferredMiddleLayouts", evitando repetir a mesma sequência de layouts de "avoidRecentMiddleLayouts".
+  * Sistemas disponíveis — Com superfície: "glass-dark", "neo-brutal", "minimal-borderless", "apple-frosted", "cyber-hud", "warm-editorial". 100% SEM FUNDO / TRANSPARENTES: "outline-only" (somente contorno), "type-only" (somente fonte), "accent-line" (somente linha lateral), "underline-clean" (somente sublinhado).
 - ARQUÉTIPOS VISUAIS POR CENA ("layout" + "layoutData") — REGRA ANTI-REPETIÇÃO: NUNCA repita o mesmo layout em cenas consecutivas e use ao menos 4 arquétipos diferentes nas cenas centrais! Escolha o formato ideal para cada argumento:
   * Cena 1 (hook): use "hero-broll".
   * Cenas intermediárias — escolha conforme o conteúdo:
@@ -126,13 +151,23 @@ REGRAS ESTRITAS:
     brandName: brief.brandName || savedSettings.brandKit?.name || 'Anauê Design',
     brandHandle: brief.brandHandle || savedSettings.brandKit?.handle || '@anauedesign',
     requestedFormats: brief.formats || ['9:16'],
-    requestedCaptionStyle: brief.captionStyle || 'hormozi-bold',
+    requestedCaptionStyle: resolvedCaptionStyle,
     requestedCaptionMode: brief.captionMode || 'karaoke',
-    requestedTransition: brief.transition || 'smoothleft',
-    requestedColorGrade: brief.colorGrade || 'auto',
-    requestedCardTheme: brief.cardTheme || 'auto',
+    requestedTransition: resolvedTransition,
+    requestedColorGrade: resolvedColorGrade,
+    requestedCardTheme: resolvedCardTheme,
+    requestedPace: resolvedPace,
     requestedMusicMood: brief.musicMood || 'corporate-modern',
     requestedMediaStrategy: brief.mediaStrategy || 'smart',
+    assignedVisualIdentity: {
+      slot: rotationSlot.slot,
+      totalIdentities: rotationSlot.totalIdentities,
+      mode: resolvedMode,
+      label: resolvedIdentityLabel,
+      preferredMiddleLayouts: rotationSlot.preferredMiddleLayouts,
+      previousVideoMode: rotationSlot.previousMode || 'none',
+      avoidRecentMiddleLayouts: rotationSlot.lastMiddleLayouts || []
+    },
     targetDurationSec: targetDur,
     targetScenesCount: sceneCount,
     goal: brief.goal || 'autoridade, retenção e conversão'
@@ -142,16 +177,20 @@ REGRAS ESTRITAS:
   let bp;
 
   if (llmResult?.parsed && Array.isArray(llmResult.parsed.scenes) && llmResult.parsed.scenes.length >= 2) {
-    // Escolhas explícitas do usuário no Briefing SEMPRE prevalecem sobre sugestões da LLM!
+    // Escolhas explícitas do usuário prevalecem; quando 'auto'/omitido, aplica a identidade alternada COM FUNDO <-> SEM FUNDO!
     const mergedFromUser = {
       ...llmResult.parsed,
       targetDurationSec: targetDur,
       formats: Array.isArray(brief.formats) && brief.formats.length > 0 ? brief.formats : llmResult.parsed.formats,
-      captionStyle: (brief.captionStyle && brief.captionStyle !== 'auto') ? brief.captionStyle : llmResult.parsed.captionStyle,
+      captionStyle: resolvedCaptionStyle,
       captionMode: brief.captionMode || llmResult.parsed.captionMode,
-      transition: brief.transition || llmResult.parsed.transition,
-      colorGrade: (brief.colorGrade && brief.colorGrade !== 'auto') ? brief.colorGrade : (brief.colorGrade || llmResult.parsed.colorGrade),
-      cardTheme: (brief.cardTheme && brief.cardTheme !== 'auto') ? brief.cardTheme : (llmResult.parsed.cardTheme || brief.cardTheme || 'auto'),
+      transition: resolvedTransition,
+      colorGrade: resolvedColorGrade,
+      cardTheme: resolvedCardTheme,
+      pace: hasExplicitPace ? brief.pace : (rotationSlot.pace || llmResult.parsed.pace),
+      visualIdentitySlot: usedRotationIdentity ? rotationSlot.slot : null,
+      visualIdentityMode: resolvedMode,
+      visualIdentityLabel: resolvedIdentityLabel,
       renderEngine: brief.renderEngine || llmResult.parsed.renderEngine,
       mediaStrategy: brief.mediaStrategy || llmResult.parsed.mediaStrategy,
       directorEngine: llmResult.engine,
@@ -167,7 +206,17 @@ REGRAS ESTRITAS:
     };
     bp = sanitizeBlueprint(mergedFromUser, brief, savedSettings);
   } else {
-    bp = buildSmartNativeBlueprint(brief, extractedWebContent);
+    bp = buildSmartNativeBlueprint(brief, extractedWebContent, rotationSlot);
+    bp.visualIdentityMode = resolvedMode;
+    bp.visualIdentityLabel = resolvedIdentityLabel;
+    if (usedRotationIdentity) bp.visualIdentitySlot = rotationSlot.slot;
+  }
+
+  if (usedRotationIdentity) {
+    const modeTag = `🎨 Identidade #${rotationSlot.slot}/${rotationSlot.totalIdentities} (${rotationSlot.label})`;
+    if (!String(bp.directorNotes || '').includes(`#${rotationSlot.slot}/`)) {
+      bp.directorNotes = `${bp.directorNotes || ''} [${modeTag}]`.trim();
+    }
   }
 
   // Camada opcional Jev System 1 (auditoria rápida de Gancho e Estilo)
@@ -177,7 +226,12 @@ REGRAS ESTRITAS:
     if (audit) {
       if (jevCfg.autoStyleDirection) {
         if ((!brief.captionStyle || brief.captionStyle === 'auto') && audit.recommendedCaptionStyle) {
-          bp.captionStyle = audit.recommendedCaptionStyle;
+          const recIsFrameless = Boolean(STYLE_THEMES[audit.recommendedCaptionStyle]?.noBox);
+          const curIsFrameless = bp.visualIdentityMode === 'frameless';
+          // Só aplica sugestão do Jev se preservar a alternância COM FUNDO <-> SEM FUNDO
+          if (recIsFrameless === curIsFrameless) {
+            bp.captionStyle = audit.recommendedCaptionStyle;
+          }
         }
         if (bp.scenes?.[0] && audit.openingCameraMotion) {
           bp.scenes[0].cameraMotion = audit.openingCameraMotion;
@@ -312,6 +366,9 @@ module.exports = {
   CAPTION_MODES,
   VOICE_CATALOG,
   BRIEFING_PRESETS,
+  VISUAL_ROTATION_SEQUENCE,
+  classifyProjectVisualMode,
+  pickNextVisualRotationSlot,
   areBlueprintsEqual,
   callDirectorLlm,
   directVideoBlueprint,
