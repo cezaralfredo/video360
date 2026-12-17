@@ -108,20 +108,13 @@ const SceneSlide = ({
 
   const needsSoftBg = SOFT_BG_LAYOUTS.has(layout);
   const isTransparentCards = Boolean(cardThemeSpec?.isTransparent);
+  // Evita CSS blur() quadro-a-quadro (gargalo severo de CPU no Chromium swangle em Docker); o Scrim óptico já garante contraste de leitura
+  const softBrightness = isTransparentCards ? 'brightness(0.58)' : 'brightness(0.45)';
   const bgFilterStr = [
-    lutSpec.cssFilter && lutSpec.cssFilter !== 'none' ? lutSpec.cssFilter : '',
-    needsSoftBg
-      ? (isTransparentCards
-        ? 'brightness(0.58)'
-        : (isDraft
-          ? 'brightness(0.46)'
-          : (layout === 'quote-spotlight' || layout === 'cta-endcard'
-            ? 'blur(8px) brightness(0.42)'
-            : 'blur(5px) brightness(0.48)')))
-      : ''
+    !isDraft && lutSpec.cssFilter && lutSpec.cssFilter !== 'none' ? lutSpec.cssFilter : '',
+    needsSoftBg ? softBrightness : ''
   ].filter(Boolean).join(' ') || 'none';
 
-  // Evita CSS blur() quadro-a-quadro em <OffthreadVideo> (gargalo de ~10x no Chromium swangle em Docker)
   const videoFilterStr = isDraft
     ? (needsSoftBg ? (isTransparentCards ? 'brightness(0.60)' : 'brightness(0.46)') : 'none')
     : ([

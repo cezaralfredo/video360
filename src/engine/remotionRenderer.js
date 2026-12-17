@@ -117,6 +117,7 @@ function startTempAssetServer(assetMap) {
 
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
 
       if (range) {
         const m = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
@@ -278,7 +279,7 @@ async function renderFormatWithRemotion({
         composition,
         serveUrl: bundleLocation,
         codec: 'h264',
-        x264Preset: isDraft ? 'ultrafast' : (is720 ? 'veryfast' : 'fast'),
+        x264Preset: isDraft ? 'ultrafast' : (is720 ? 'superfast' : 'veryfast'),
         imageFormat: 'jpeg',
         jpegQuality: isDraft ? 72 : (is720 ? 84 : 88),
         pixelFormat: 'yuv420p',

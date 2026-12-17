@@ -237,6 +237,59 @@ async function renderSingleScene({
   return outSceneMp4;
 }
 
+/**
+ * Pré-normaliza imagem ou vídeo B-Roll uma única vez em `workDir` antes do loop multi-formato:
+ * - Imagens grandes/PNGs viram JPEG dimensionado ao teto da qualidade (evita decode 3K/4K repetido nas abas Chromium).
+ * - Vídeos B-Roll ganham GOP curto (-g 24), duração ajustada à fala (com loop se o clipe for curto) e sem trilha de áudio extra,
+ *   acelerando drasticamente o seek frame-a-frame do <OffthreadVideo> do Remotion em 9:16, 16:9 e 4:5.
+ */
+async function optimizeVisualAssetForRender(visualAsset, workDir, tag, durationSec, quality = 'final') {
+  if (!visualAsset || !visualAsset.path || !fs.existsSync(visualAsset.path)) return visualAsset;
+  const isDraft = quality === 'draft';
+  const is720 = quality === 'hd720';
+
+  try {
+    if (visualAsset.type === 'image') {
+      const maxDim = isDraft ? 960 : (is720 ? 1360 : 1680);
+      const outImg = path.join(workDir, `opt_${tag}.jpg`);
+      await sharp(visualAsset.path)
+        .resize(maxDim, maxDim, { fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: isDraft ? 78 : 88, mozjpeg: true })
+        .toFile(outImg);
+      if (fs.existsSync(outImg) && fs.statSync(outImg).size > 1500) {
+        return { ...visualAsset, path: outImg };
+      }
+    } else if (visualAsset.type === 'video') {
+      const targetDur = Math.max(3, Math.min(35, Math.ceil((Number(durationSec) || 6) + 1.5)));
+      const maxEdge = isDraft ? 854 : (is720 ? 1280 : 1920);
+      const targetFps = isDraft ? 15 : 24;
+      const outVid = path.join(workDir, `opt_${tag}.mp4`);
+      await runFfmpeg([
+        '-y',
+        '-threads', '0',
+        '-stream_loop', '-1',
+        '-t', String(targetDur),
+        '-i', visualAsset.path,
+        '-an',
+        '-vf', `scale='if(gt(iw,ih),min(${maxEdge},iw),-2)':'if(gt(iw,ih),-2,min(${maxEdge},ih))',fps=${targetFps},setsar=1`,
+        '-c:v', 'libx264',
+        '-preset', 'ultrafast',
+        '-crf', isDraft ? '26' : '22',
+        '-g', String(targetFps),
+        '-pix_fmt', 'yuv420p',
+        '-movflags', '+faststart',
+        outVid
+      ]);
+      if (fs.existsSync(outVid) && fs.statSync(outVid).size > 8000) {
+        return { ...visualAsset, path: outVid };
+      }
+    }
+  } catch (err) {
+    console.warn(`⚠️ [AssetOptimizer] Mantendo asset original em ${tag} (${err.message})`);
+  }
+  return visualAsset;
+}
+
 async function renderVideoProject({
   projectId,
   blueprint,
@@ -244,6 +297,8 @@ async function renderVideoProject({
   sourceImagePath = null,
   useAiVisuals = true,
   quality = 'final',
+  resumeSinceMs = null,
+  onFormatCompleted = null,
   onProgress = () => {}
 }) {
   const isDraft = quality === 'draft';
@@ -318,14 +373,19 @@ async function renderVideoProject({
       const previewJpgPath = path.join(outputDir, 'previews', `scene_${i + 1}.jpg`);
       await extractVisualPreviewJpeg(visualRes, previewJpgPath);
 
+      const optPrimary = await optimizeVisualAssetForRender(visualRes, workDir, `s${i + 1}_a`, ttsRes.durationSec, quality);
+      const optSecondary = visualRes.secondaryVisual
+        ? await optimizeVisualAssetForRender(visualRes.secondaryVisual, workDir, `s${i + 1}_b`, Math.max(3, ttsRes.durationSec * 0.6), quality)
+        : null;
+
       preparedScenes[i] = {
         scene,
         audioPath: ttsRes.audioPath,
         wordTimings: ttsRes.wordTimings || [],
         durationSec: ttsRes.durationSec,
         ttsProvider: ttsRes.provider,
-        visual: visualRes,
-        secondaryVisual: visualRes.secondaryVisual || null,
+        visual: optPrimary,
+        secondaryVisual: optSecondary,
         hasPreview: fs.existsSync(previewJpgPath)
       };
 
@@ -391,6 +451,58 @@ async function renderVideoProject({
       ? `preview_draft_${fmtSlug}.mp4`
       : (is720 ? `video_720p_${fmtSlug}.mp4` : `video_${fmtSlug}.mp4`);
     const finalMp4Path = path.join(outputDir, finalMp4Name);
+    const thumbName = isDraft
+      ? `thumb_draft_${fmtSlug}.jpg`
+      : (is720 ? `thumb_720p_${fmtSlug}.jpg` : `thumb_${fmtSlug}.jpg`);
+    const thumbPath = path.join(outputDir, thumbName);
+
+    // Em retry do mesmo Blueprint, reaproveita formatos já concluídos na tentativa anterior!
+    if (Number.isFinite(resumeSinceMs) && resumeSinceMs > 0 && fs.existsSync(finalMp4Path)) {
+      try {
+        const existingStat = fs.statSync(finalMp4Path);
+        if (existingStat.size > 50000 && existingStat.mtimeMs >= resumeSinceMs) {
+          const existingDur = await getMediaDuration(finalMp4Path);
+          if (existingDur && existingDur > 1.5) {
+            if (!fs.existsSync(thumbPath)) {
+              try {
+                await runFfmpeg(['-y', '-i', finalMp4Path, '-ss', thumbnailTimestampSec.toFixed(2), '-vframes', '1', '-q:v', '3', thumbPath]);
+              } catch {}
+            }
+            const reusedItem = {
+              format: fmtId,
+              name: isDraft
+                ? `⚡ Preview Rápido (${fmtId})`
+                : (is720 ? `⚡ HD 720p (${fmtId})` : formatSpec.name),
+              isDraft,
+              quality: isDraft ? 'draft' : (is720 ? 'hd720' : 'final'),
+              renderEngine: (blueprint.renderEngine || 'remotion') === 'remotion' ? 'remotion' : 'ffmpeg',
+              width: formatSpec.width,
+              height: formatSpec.height,
+              fps: formatSpec.fps || (isDraft ? 15 : 24),
+              fileName: finalMp4Name,
+              url: `/api/projects/${projectId}/files/${finalMp4Name}`,
+              thumbName: fs.existsSync(thumbPath) ? thumbName : null,
+              thumbUrl: fs.existsSync(thumbPath) ? `/api/projects/${projectId}/files/${thumbName}` : null,
+              thumbTimeSec: thumbnailTimestampSec,
+              sizeBytes: existingStat.size,
+              sizeMb: Number((existingStat.size / (1024 * 1024)).toFixed(2)),
+              durationSec: Number(existingDur.toFixed(2)),
+              reusedFromCheckpoint: true
+            };
+            renderedOutputs.push(reusedItem);
+            if (typeof onFormatCompleted === 'function') {
+              try { await onFormatCompleted(reusedItem, [...renderedOutputs]); } catch {}
+            }
+            onProgress({
+              percent: 44 + Math.round(((fIdx + 1) / formats.length) * 50),
+              stage: 'format_checkpoint',
+              message: `♻️ Formato ${fmtId} reaproveitado do checkpoint (${reusedItem.sizeMb} MB) — avançando...`
+            });
+            continue;
+          }
+        }
+      } catch {}
+    }
 
     // Fonte única de verdade: o Preview Rápido (draft) também usa Remotion Pro quando disponível.
     // Se o Remotion falhar, o fallback FFmpeg clássico abaixo mantém o preview funcional.
@@ -634,10 +746,6 @@ async function renderVideoProject({
       customMusicPath: blueprint.audio?.customMusicPath || null
     }), { category: 'mixing', format: fmtId, quality: qualityLabel });
 
-    const thumbName = isDraft
-      ? `thumb_draft_${fmtSlug}.jpg`
-      : (is720 ? `thumb_720p_${fmtSlug}.jpg` : `thumb_${fmtSlug}.jpg`);
-    const thumbPath = path.join(outputDir, thumbName);
     try {
       await timeStage('thumbnail', () => runFfmpeg([
         '-y',
@@ -654,7 +762,7 @@ async function renderVideoProject({
     const outputDurationSec = Number((measuredDurationSec || mergedDuration).toFixed(2));
 
     const stat = fs.statSync(finalMp4Path);
-    renderedOutputs.push({
+    const completedOutput = {
       format: fmtId,
       name: isDraft
         ? `⚡ Preview Rápido (${fmtId})`
@@ -664,7 +772,7 @@ async function renderVideoProject({
       renderEngine: usedRemotion ? 'remotion' : 'ffmpeg',
       width: formatSpec.width,
       height: formatSpec.height,
-      fps: formatSpec.fps || (isDraft ? 20 : 24),
+      fps: formatSpec.fps || (isDraft ? 15 : 24),
       fileName: finalMp4Name,
       url: `/api/projects/${projectId}/files/${finalMp4Name}`,
       thumbName: fs.existsSync(thumbPath) ? thumbName : null,
@@ -673,7 +781,11 @@ async function renderVideoProject({
       sizeBytes: stat.size,
       sizeMb: Number((stat.size / (1024 * 1024)).toFixed(2)),
       durationSec: outputDurationSec
-    });
+    };
+    renderedOutputs.push(completedOutput);
+    if (typeof onFormatCompleted === 'function') {
+      try { await onFormatCompleted(completedOutput, [...renderedOutputs]); } catch {}
+    }
   }
 
   const primaryOutput = renderedOutputs.find(o => o.format === formats[0]) || renderedOutputs[0];

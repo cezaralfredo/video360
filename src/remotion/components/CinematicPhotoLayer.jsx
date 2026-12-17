@@ -86,14 +86,7 @@ export const CinematicPhotoLayer = ({
     scale *= interpolate(punch, [0, 1], [1.10, 1.0]);
   }
 
-  const rackBlur = (!needsSoftBg && frame < 10)
-    ? interpolate(frame, [0, 9], [3.2, 0], { extrapolateRight: 'clamp' })
-    : 0;
-
-  const filterParts = [];
-  if (baseFilter && baseFilter !== 'none') filterParts.push(baseFilter);
-  if (rackBlur > 0.1) filterParts.push(`blur(${rackBlur.toFixed(2)}px)`);
-  const finalFilter = filterParts.length > 0 ? filterParts.join(' ') : 'none';
+  const finalFilter = (baseFilter && baseFilter !== 'none') ? baseFilter : 'none';
 
   const sweepX = interpolate(t, [0, 1], [-45, 135]);
   const orbX = interpolate(t, [0, 1], [15, 82]);

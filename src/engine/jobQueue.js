@@ -57,18 +57,33 @@ let isWorkerRunning = false;
 let activeRuntime = null;
 
 const DEFAULT_TIMEOUT_SEC_BY_TYPE = {
-  render: 1800,
-  ab_hooks: 3600,
-  autoclip: 2700,
-  talking_head: 2700
+  render: 2400,
+  ab_hooks: 5400,
+  autoclip: 3600,
+  talking_head: 3600
 };
 
-function resolveJobTimeoutSec(type, options = {}) {
+function resolveJobTimeoutSec(type, options = {}, project = null) {
   const fromOptions = Number(options?.timeoutSec);
   if (Number.isFinite(fromOptions) && fromOptions > 0) return Math.round(fromOptions);
   const fromEnv = Number(process.env.VIDEO360_JOB_TIMEOUT_SEC);
   if (Number.isFinite(fromEnv) && fromEnv > 0) return Math.round(fromEnv);
-  return DEFAULT_TIMEOUT_SEC_BY_TYPE[type] || 1800;
+
+  if (type === 'render' && project?.blueprint) {
+    const bp = project.blueprint;
+    const quality = ['draft', 'hd720', 'final'].includes(options?.quality) ? options.quality : 'final';
+    const formatsCount = quality === 'draft'
+      ? 1
+      : Math.max(1, Array.isArray(bp.formats) && bp.formats.length > 0 ? bp.formats.length : 1);
+    const durSec = Math.max(30, Math.min(300, Number(bp.targetDurationSec) || 45));
+    const perFormatBase = quality === 'draft' ? 900 : (quality === 'hd720' ? 1500 : 2100);
+    const perFormatDurExtra = Math.round(durSec * (quality === 'draft' ? 6 : (quality === 'hd720' ? 14 : 20)));
+    const rawSec = 300 + formatsCount * (perFormatBase + perFormatDurExtra);
+    const healMult = (quality !== 'draft' && options?.autoHeal) ? 1.8 : 1.0;
+    return Math.max(1800, Math.min(14400, Math.round(rawSec * healMult)));
+  }
+
+  return DEFAULT_TIMEOUT_SEC_BY_TYPE[type] || 2400;
 }
 
 function cloneJson(obj) {
@@ -315,13 +330,43 @@ function enqueueTypedJob(projectId, type, options = {}, queuedProgress) {
     ...jobOptions
   } = options || {};
 
+  const enrichedJobOptions = {
+    ...jobOptions,
+    explicitTimeout: Number(timeoutSec) > 0,
+    blueprintChecksum: project.blueprintChecksum || null
+  };
+
+  // Se o último job do mesmo projeto falhou por timeout/interrupção na mesma qualidade sem edição do Blueprint, permite retomar formatos já concluídos
+  if (type === 'render' && !enrichedJobOptions.resumeSinceMs && project.lastJobId) {
+    try {
+      const prevJob = getPersistentJob(project.lastJobId, { includeEvents: false });
+      const prevQual = prevJob?.options?.quality || 'final';
+      const reqQual = enrichedJobOptions.quality || 'final';
+      const sameBp = !prevJob?.options?.blueprintChecksum
+        || !project.blueprintChecksum
+        || prevJob.options.blueprintChecksum === project.blueprintChecksum;
+      if (
+        prevJob &&
+        ['JOB_TIMEOUT', 'JOB_INTERRUPTED'].includes(prevJob.errorCode) &&
+        prevQual === reqQual &&
+        sameBp &&
+        prevJob.startedAt
+      ) {
+        const prevStart = Date.parse(prevJob.startedAt);
+        if (Number.isFinite(prevStart) && (Date.now() - prevStart) < 12 * 3600 * 1000) {
+          enrichedJobOptions.resumeSinceMs = prevStart;
+        }
+      }
+    } catch {}
+  }
+
   const meta = {
     idempotencyKey: idempotencyKey || null,
     priority: Number(priority) || 0,
     maxAttempts: maxAttempts || 3,
-    timeoutSec: Number(timeoutSec) > 0 ? Math.round(Number(timeoutSec)) : resolveJobTimeoutSec(type, options)
+    timeoutSec: Number(timeoutSec) > 0 ? Math.round(Number(timeoutSec)) : resolveJobTimeoutSec(type, options, project)
   };
-  const rec = enqueuePersistentJob(projectId, type, jobOptions, meta);
+  const rec = enqueuePersistentJob(projectId, type, enrichedJobOptions, meta);
   const activeJob = rec.job;
   const runningDedupe = rec.deduplicated && activeJob && activeJob.status === 'running';
 
@@ -528,10 +573,29 @@ function retryJob(jobId, overrides = {}) {
     });
   }
 
+  const scaledTimeoutSec = overrides.timeoutSec !== undefined && Number(overrides.timeoutSec) > 0
+    ? Math.round(Number(overrides.timeoutSec))
+    : Math.max(Number(original.timeoutSec) || 0, resolveJobTimeoutSec(original.type, original.options || {}, project));
+
+  const nextOptions = {
+    ...(original.options || {}),
+    ...(overrides.options || {}),
+    explicitTimeout: overrides.timeoutSec !== undefined && Number(overrides.timeoutSec) > 0
+  };
+  const origStartMs = Date.parse(original.startedAt || original.createdAt || '');
+  const sameChecksum = !original.options?.blueprintChecksum
+    || !project.blueprintChecksum
+    || original.options.blueprintChecksum === project.blueprintChecksum;
+  if (original.type === 'render' && sameChecksum && Number.isFinite(origStartMs) && !nextOptions.resumeSinceMs) {
+    nextOptions.resumeSinceMs = origStartMs;
+    nextOptions.blueprintChecksum = project.blueprintChecksum || null;
+  }
+
   const rec = retryPersistentJob(jobId, {
     idempotencyKey: overrides.idempotencyKey || null,
     priority: overrides.priority,
-    timeoutSec: overrides.timeoutSec
+    timeoutSec: scaledTimeoutSec,
+    options: nextOptions
   });
   if (!rec) {
     throw new AppError('JOB_NOT_FOUND', `Job "${jobId}" não encontrado.`, { status: 404 });
@@ -580,12 +644,30 @@ function runWatchdogOnce() {
     const running = getRunningPersistentJobs();
     const now = Date.now();
     for (const job of running) {
-      const timeoutSec = Number(job.timeoutSec || 0) > 0
-        ? Number(job.timeoutSec)
-        : resolveJobTimeoutSec(job.type, job.options || {});
+      const explicitOptTimeout = Boolean(job.options?.explicitTimeout) || Number(job.options?.timeoutSec) > 0;
+      const projForTimeout = !explicitOptTimeout ? getProjectById(job.projectId) : null;
+      const computedMin = !explicitOptTimeout ? resolveJobTimeoutSec(job.type, job.options || {}, projForTimeout) : 0;
+      const timeoutSec = Math.max(
+        Number(job.timeoutSec || 0) > 0 ? Number(job.timeoutSec) : resolveJobTimeoutSec(job.type, job.options || {}, projForTimeout),
+        computedMin
+      );
       const startedMs = Date.parse(job.startedAt || job.updatedAt || job.createdAt || '');
       if (!Number.isFinite(startedMs)) continue;
-      if (now - startedMs <= timeoutSec * 1000) continue;
+      const elapsedMs = now - startedMs;
+      if (elapsedMs <= timeoutSec * 1000) continue;
+
+      // Se o job está avançando frames ativamente (heartbeat < 180s) e não tem timeout explícito curto, concede margem até o hard-cap
+      const isActivelyAdvancing = Boolean(
+        !explicitOptTimeout &&
+        activeRuntime &&
+        activeRuntime.jobId === job.id &&
+        activeRuntime.lastProgressAdvanceAt &&
+        (now - activeRuntime.lastProgressAdvanceAt) < 180000
+      );
+      const hardCapMs = Math.min(18000, Math.round(timeoutSec * 1.75)) * 1000;
+      if (isActivelyAdvancing && elapsedMs <= hardCapMs) {
+        continue;
+      }
 
       const message = `Job excedeu o tempo limite de ${timeoutSec}s (watchdog).`;
       if (activeRuntime && activeRuntime.jobId === job.id) {
@@ -649,6 +731,8 @@ async function processNextJob() {
     controller,
     context: jobContext,
     startedAt: Date.now(),
+    lastProgressAdvanceAt: Date.now(),
+    lastProgressSig: '',
     type
   };
   publishEvent({
@@ -668,6 +752,11 @@ async function processNextJob() {
   const storeProgress = (prog) => {
     emitAndStoreProgress(projectId, prog);
     const now = Date.now();
+    const sig = `${prog?.stage || ''}:${prog?.percent ?? ''}:${prog?.message || ''}`;
+    if (activeRuntime && activeRuntime.jobId === jobId && sig !== activeRuntime.lastProgressSig) {
+      activeRuntime.lastProgressSig = sig;
+      activeRuntime.lastProgressAdvanceAt = now;
+    }
     if (prog?.stage !== lastProgressStage || now - lastProgressAt >= 700) {
       lastProgressAt = now;
       lastProgressStage = prog?.stage || '';
@@ -1022,6 +1111,7 @@ async function processNextJob() {
       const minQaScore = Math.max(5, Math.min(9.5, Number(options.minQaScore) || 8.0));
 
       let activeBlueprint = project.blueprint;
+      const resumeSinceMs = Number(options.resumeSinceMs) > 0 ? Number(options.resumeSinceMs) : null;
       let result = await renderVideoProject({
         projectId,
         blueprint: activeBlueprint,
@@ -1029,6 +1119,21 @@ async function processNextJob() {
         sourceImagePath,
         useAiVisuals: options.useAiVisuals !== false,
         quality,
+        resumeSinceMs,
+        onFormatCompleted: async (_completedItem, partialOutputs) => {
+          try {
+            updateProject(projectId, p => {
+              const keepOthers = (p.outputs || []).filter(
+                o => !partialOutputs.some(po => po.fileName === o.fileName)
+                  && (quality === 'draft' ? !o.isDraft : o.isDraft)
+              );
+              return {
+                ...p,
+                outputs: [...partialOutputs, ...keepOthers]
+              };
+            });
+          } catch {}
+        },
         onProgress: (prog) => {
           const scaledPct = wantPostQa ? Math.min(86, Math.round((prog.percent || 0) * 0.86)) : prog.percent;
           storeProgress({ ...prog, percent: scaledPct });
