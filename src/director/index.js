@@ -114,7 +114,14 @@ REGRAS ESTRITAS:
     - "feature-spotlight": destaque de produto/oferta/diferencial, layoutData: { "featureTag": "DIFERENCIAL", "featureTitle": "Título curto", "featureHighlight": "10× PRO", "featureDesc": "Resumo curto" }
     - "split-compare": Antes vs Depois / Dor vs Solução, layoutData: { "beforeLabel": "ANTES", "beforeText": "Dor curta", "afterLabel": "DEPOIS", "afterText": "Solução curta" }
     - "quote-spotlight": citação de autoridade, layoutData: { "quoteAuthor": "Nome/Marca" }
+    - "side-panel": painel vertical ancorado numa lateral (alterna esquerda/direita), metade do B-roll aberta, layoutData: { "sideTag": "PAINEL", "side": "auto", "sidePoints": ["Ponto 1 curto", "Ponto 2 curto", "Ponto 3 curto"] }
+    - "bottom-sheet": painel editorial que sobe da base (topo da cena limpo), layoutData: { "sheetTag": "DESTAQUE", "sheetStat": "3×", "sheetSub": "Frase curta de apoio (até 110 chars)" }
+    - "corner-card": cartão compacto fixado no canto superior (alterna esquerda/direita), layoutData: { "cornerTag": "DICA", "cornerHighlight": "10× PRO", "cornerPosition": "auto" }
+    - "giant-number": métrica gigante em tipografia vazada no fundo (topo/direita) + manchete ancorada no rodapé esquerdo, layoutData: { "numberValue": "+68%", "numberLabel": "Rótulo curto" }
+    - "poster-collage": pôster editorial full-bleed com manchete gigante no topo esquerdo e colagem de itens numerados no rodapé direito, layoutData: { "posterKicker": "EDITORIAL", "posterItems": ["Item 1 curto", "Item 2 curto", "Item 3 curto"] }
+    - "ticker-band": faixa horizontal inclinada com palavras-chave em movimento cruzando a cena + manchete no topo esquerdo e frase de apoio na base, layoutData: { "tickerWords": ["EFICIÊNCIA", "ESCALA", "IA"], "tickerSub": "Frase curta de apoio" }
     - "hero-broll": cena cinematográfica limpa sem card central.
+  * VARIAÇÃO ESPACIAL OBRIGATÓRIA: além de trocar o layout, alterne a ÂNCORA ESPACIAL das cenas (lateral, base, canto superior, topo/fundo monumental, faixa inclinada, pôster full-bleed). Nunca use 3 cenas seguidas centralizadas no meio do quadro — privilegie side-panel, bottom-sheet, corner-card, giant-number, poster-collage e ticker-band para quebrar a monotonia visual.
   * Última cena (cta): use "cta-endcard" com layoutData: { "ctaButton": "Texto curto do botão", "ctaSub": "Ação complementar curta" }.
 - Responda EXCLUSIVAMENTE com um objeto JSON válido seguindo o schema:
 {

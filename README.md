@@ -7,15 +7,25 @@ Plataforma modular de produção e edição de vídeo comandada por um **Agente 
 - **Persistência Transacional & Fila Resiliente (`src/db/` · SQLite WAL):** Zero bloqueio de I/O durante o progresso de renderização, histórico de versões Undo/Redo deduplicado e migração automática de projetos legados.
 - **Agente Diretor de Vídeo (LLM Multi-Provider + Diretor Nativo Inteligente):** Lê fielmente briefings, roteiros e URLs, escalando cenas para durações de `10s` a `300s`.
 - **Chat Copiloto Híbrido em Português (`src/director/commandParser.js`):** Executa comandos multi-cena de formato, estilo, LUT, transição, voz, velocidade, volume, arquétipos visuais, adição/remoção/ordenação de cenas e CTA — funcionando com ou sem chave LLM externa e preservando uploads do usuário.
-- **8 Arquétipos Visuais Dinâmicos no Remotion Pro (`src/remotion/archetypes/`):**
+- **18 Arquétipos Visuais Dinâmicos no Remotion Pro (`src/remotion/archetypes/`):**
   1. `hero-broll` — B-Roll / Foto 2.5D full-bleed com Pattern Interrupt
   2. `big-stat` — KPI / Número gigante com contador animado
-  3. `bullet-checklist` — Checklist animado com checkmarks spring
-  4. `timeline-steps` — Linha do Tempo / Roadmap numerado (`01 → 02 → 03`)
-  5. `feature-spotlight` — Card vitrine de produto, diferencial ou oferta
-  6. `split-compare` — Comparação `✕ ANTES` × `✓ DEPOIS`
-  7. `quote-spotlight` — Citação editorial de autoridade
-  8. `cta-endcard` — Tela final comercial com Logo PNG, botão pulsante e `@handle`
+  3. `stat-duo` — Duplo KPI comparativo com divisor VS animado
+  4. `metric-bars` — Gráfico de barras horizontais animado
+  5. `myth-vs-fact` — Mito riscado × Verdade em contraste
+  6. `numbered-pillars` — Grade modular de 3 pilares numerados
+  7. `bullet-checklist` — Checklist animado com checkmarks spring
+  8. `timeline-steps` — Linha do Tempo / Roadmap numerado (`01 → 02 → 03`)
+  9. `split-compare` — Comparação `✕ ANTES` × `✓ DEPOIS`
+  10. `feature-spotlight` — Card vitrine de produto, diferencial ou oferta
+  11. `quote-spotlight` — Citação editorial de autoridade
+  12. `cta-endcard` — Tela final comercial com Logo PNG, botão pulsante e `@handle`
+  13. `side-panel` — Painel lateral assimétrico (esquerda/direita alternando) com metade do B-roll aberta
+  14. `bottom-sheet` — Painel editorial que sobe da base com o topo da cena limpo
+  15. `corner-card` — Cartão compacto fixado no canto superior (offset) com cantoneira de acento
+  16. `giant-number` — Número monumental em outline no fundo + manchete no rodapé esquerdo
+  17. `poster-collage` — Pôster editorial full-bleed com colagem de itens numerados
+  18. `ticker-band` — Faixa ticker inclinada em movimento cruzando a cena
 - **8 Estilos Visuais & 9 LUTs de Color Grading:** *Hormozi Impact*, *Neon Tech / SaaS*, *Minimal Keynote*, *Editorial Dark*, *Editorial Luxo*, *Cinema Editorial*, *Breaking News* e *Gancho Viral* + LUTs (*Teal & Orange*, *Cyber Neon*, *Kodak 35mm Warm Film*, *Mono Noir P&B*, *Editorial Moody*, *Clean Corporate*, *Luxury Warm*).
 - **Estúdio Web Completo (`public/js/` modular):** Templates 1-clique no briefing, **Storyboard Ao Vivo** instantâneo em `9:16`, `16:9`, `4:5` e `1:1`, preview de voz neural no navegador (`🔊 Ouvir`), controle de velocidade/volume, gestão completa de cenas (adicionar, duplicar, mover, excluir, câmera 2.5D), Fábrica A/B de Ganchos, Auto-Clipping, Talking Head e Self-Healing Visual QA.
 

@@ -110,7 +110,7 @@ const MCP_TOOLS = [
   // ── Projetos & Blueprint ────────────────────────────────────────────────
   {
     name: 'create_video_blueprint',
-    description: 'Aciona o Agente Diretor de Vídeo IA para criar um Video Blueprint JSON estruturado (cenas, 12 arquétipos visuais, 15 identidades anti-repetição que alternam automaticamente COM FUNDO ↔ SEM FUNDO quando omitidas ou "auto", narração neural, B-roll/IA, formatos 9:16/16:9/4:5/1:1 e legendas). Opcionalmente já inicia o render e retorna jobId.',
+    description: 'Aciona o Agente Diretor de Vídeo IA para criar um Video Blueprint JSON estruturado (cenas, 18 arquétipos visuais, 15 identidades anti-repetição que alternam automaticamente COM FUNDO ↔ SEM FUNDO quando omitidas ou "auto", narração neural, B-roll/IA, formatos 9:16/16:9/4:5/1:1 e legendas). Opcionalmente já inicia o render e retorna jobId.',
     inputSchema: {
       type: 'object',
       properties: {

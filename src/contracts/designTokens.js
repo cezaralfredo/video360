@@ -445,7 +445,13 @@ const SCENE_LAYOUTS = [
   { id: 'quote-spotlight', name: 'Citação Editorial', icon: '💬', desc: 'Pausa visual elegante focada em frase de autoridade' },
   { id: 'timeline-steps', name: 'Linha do Tempo (Roadmap)', icon: '🧭', desc: 'Etapas numeradas 01 → 02 → 03 conectadas por trilha luminosa' },
   { id: 'feature-spotlight', name: 'Card Produto / Oferta', icon: '💎', desc: 'Vitrine premium com selo de benefício, destaque e subtexto' },
-  { id: 'cta-endcard', name: 'End-Card de Marca (CTA)', icon: '🚀', desc: 'Tela final comercial com logo, botão pulsante e @handle' }
+  { id: 'cta-endcard', name: 'End-Card de Marca (CTA)', icon: '🚀', desc: 'Tela final comercial com logo, botão pulsante e @handle' },
+  { id: 'side-panel', name: 'Painel Lateral Assimétrico', icon: '📐', desc: 'Bloco vertical ancorado numa lateral alternada, deixando metade do B-roll aberta' },
+  { id: 'bottom-sheet', name: 'Bottom Sheet Editorial', icon: '📥', desc: 'Painel que sobe da base com topo da cena limpo e tipografia alinhada à esquerda' },
+  { id: 'corner-card', name: 'Cartão de Canto (Offset)', icon: '📌', desc: 'Card compacto fixado num canto superior com cantoneira de acento e selo em destaque' },
+  { id: 'giant-number', name: 'Número Monumental em Fundo', icon: '🔢', desc: 'Métrica gigante vazada como tipografia de fundo + manchete ancorada no rodapé esquerdo' },
+  { id: 'poster-collage', name: 'Pôster Editorial (Colagem)', icon: '🧩', desc: 'Manchete full-bleed no topo esquerdo + colagem de itens numerados no rodapé direito' },
+  { id: 'ticker-band', name: 'Faixa Ticker Inclinada', icon: '🎞️', desc: 'Faixa horizontal com palavras-chave em movimento cruzando a cena + textos nas bordas' }
 ];
 
 const CARD_THEMES = [

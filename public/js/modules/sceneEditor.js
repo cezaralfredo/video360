@@ -1,5 +1,39 @@
 import { $, escapeHtml, showToast, playVoicePreview } from './uiHelpers.js';
 
+function scenePointsFallback(headline = '', narration = '') {
+  const head = String(headline || '').trim();
+  const chunks = String(narration || '')
+    .split(/[.!?;\n]+/)
+    .map(x => x.trim())
+    .filter(x => x.length >= 10)
+    .slice(0, 3);
+  const items = chunks.length >= 2 ? chunks : [head || 'Estratégia validada', ...chunks];
+  while (items.length < 2) items.push(items.length === 0 ? 'Ponto principal' : 'Resultado comprovado');
+  return items.slice(0, 3).map(x => x.slice(0, 64));
+}
+
+function sceneTickerFallback(headline = '', narration = '') {
+  const stop = new Set([
+    'para', 'como', 'mais', 'esse', 'essa', 'isso', 'este', 'esta', 'com', 'sem', 'que', 'por',
+    'dos', 'das', 'uma', 'voce', 'seu', 'sua', 'nao', 'sao', 'pelo', 'pela', 'entre', 'sobre',
+    'quando', 'onde', 'muito', 'tambem', 'cada', 'ainda', 'depois', 'antes', 'porque', 'entao'
+  ]);
+  const words = String(`${headline || ''} ${narration || ''}`)
+    .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
+    .split(/\s+/)
+    .map(w => w.trim())
+    .filter(Boolean)
+    .filter(w => {
+      const key = w.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      return w.length >= 4 && !stop.has(key);
+    })
+    .map(w => w.toUpperCase());
+  const unique = [...new Set(words)].slice(0, 4);
+  const defaults = ['ESTRATÉGIA', 'RESULTADO', 'ESCALA'];
+  while (unique.length < 2) unique.push(defaults[unique.length] || 'FOCO');
+  return unique.slice(0, 4).map(w => w.slice(0, 24));
+}
+
 export function renderLayoutFieldsHtml(layout, ld = {}) {
   if (layout === 'big-stat') {
     return `<div class="scene-layout-fields">
@@ -127,6 +161,103 @@ export function renderLayoutFieldsHtml(layout, ld = {}) {
       </div>
     </div>`;
   }
+  if (layout === 'side-panel') {
+    const pointsText = Array.isArray(ld.sidePoints) ? ld.sidePoints.join('\n') : '';
+    const side = ['left', 'right'].includes(ld.side) ? ld.side : 'auto';
+    return `<div class="scene-layout-fields">
+      <div>
+        <span class="scene-field-label">📐 Tag do Painel</span>
+        <input type="text" class="sc-ld-side-tag" value="${escapeHtml(ld.sideTag || 'PAINEL')}" placeholder="Ex: ESTRATÉGIA">
+      </div>
+      <div>
+        <span class="scene-field-label">↔️ Lado do Painel</span>
+        <select class="sc-ld-side">
+          <option value="auto" ${side === 'auto' ? 'selected' : ''}>🔄 Alternar por cena</option>
+          <option value="left" ${side === 'left' ? 'selected' : ''}>⬅️ Esquerda</option>
+          <option value="right" ${side === 'right' ? 'selected' : ''}>➡️ Direita</option>
+        </select>
+      </div>
+      <div style="grid-column: 1 / -1;">
+        <span class="scene-field-label">📝 Pontos do Painel (1 por linha · 2 a 3 itens curtos)</span>
+        <textarea class="sc-ld-side-points" rows="3" placeholder="Ponto 1&#10;Ponto 2&#10;Ponto 3">${escapeHtml(pointsText)}</textarea>
+      </div>
+    </div>`;
+  }
+  if (layout === 'bottom-sheet') {
+    return `<div class="scene-layout-fields">
+      <div>
+        <span class="scene-field-label">📥 Tag do Bottom Sheet</span>
+        <input type="text" class="sc-ld-sheet-tag" value="${escapeHtml(ld.sheetTag || 'DESTAQUE')}" placeholder="Ex: CONCLUSÃO">
+      </div>
+      <div>
+        <span class="scene-field-label">🔢 Selo / Métrica Opcional</span>
+        <input type="text" class="sc-ld-sheet-stat" value="${escapeHtml(ld.sheetStat || '')}" placeholder="Ex: 3× MAIS">
+      </div>
+      <div style="grid-column: 1 / -1;">
+        <span class="scene-field-label">Frase de Apoio do Painel</span>
+        <input type="text" class="sc-ld-sheet-sub" value="${escapeHtml(ld.sheetSub || '')}" placeholder="Resumo objetivo (até 110 caracteres)">
+      </div>
+    </div>`;
+  }
+  if (layout === 'corner-card') {
+    const pos = ['left', 'right'].includes(ld.cornerPosition) ? ld.cornerPosition : 'auto';
+    return `<div class="scene-layout-fields">
+      <div>
+        <span class="scene-field-label">📌 Tag do Cartão de Canto</span>
+        <input type="text" class="sc-ld-corner-tag" value="${escapeHtml(ld.cornerTag || 'DESTAQUE')}" placeholder="Ex: DICA RÁPIDA">
+      </div>
+      <div>
+        <span class="scene-field-label">📐 Canto do Cartão</span>
+        <select class="sc-ld-corner-pos">
+          <option value="auto" ${pos === 'auto' ? 'selected' : ''}>🔄 Alternar por cena</option>
+          <option value="left" ${pos === 'left' ? 'selected' : ''}>↖️ Canto Esquerdo</option>
+          <option value="right" ${pos === 'right' ? 'selected' : ''}>↗️ Canto Direito</option>
+        </select>
+      </div>
+      <div style="grid-column: 1 / -1;">
+        <span class="scene-field-label">✨ Selo / Valor em Destaque (Pill)</span>
+        <input type="text" class="sc-ld-corner-hi" value="${escapeHtml(ld.cornerHighlight || '100% PRO')}" placeholder="Ex: 10× PRO">
+      </div>
+    </div>`;
+  }
+  if (layout === 'giant-number') {
+    return `<div class="scene-layout-fields">
+      <div>
+        <span class="scene-field-label">🔢 Valor Monumental</span>
+        <input type="text" class="sc-ld-num-val" value="${escapeHtml(ld.numberValue || '+68%')}" placeholder="Ex: +68%, 3×, R$ 500">
+      </div>
+      <div>
+        <span class="scene-field-label">Rótulo / Legenda do Número</span>
+        <input type="text" class="sc-ld-num-label" value="${escapeHtml(ld.numberLabel || '')}" placeholder="Ex: Mais Conversão">
+      </div>
+    </div>`;
+  }
+  if (layout === 'poster-collage') {
+    const itemsText = Array.isArray(ld.posterItems) ? ld.posterItems.join('\n') : '';
+    return `<div class="scene-layout-fields single-col">
+      <div>
+        <span class="scene-field-label">🧩 Kicker Editorial (topo)</span>
+        <input type="text" class="sc-ld-poster-kicker" value="${escapeHtml(ld.posterKicker || 'EDITORIAL')}" placeholder="Ex: MANIFESTO">
+      </div>
+      <div>
+        <span class="scene-field-label">Itens da Colagem (1 por linha · 2 a 3 itens)</span>
+        <textarea class="sc-ld-poster-items" rows="3" placeholder="Item 1&#10;Item 2&#10;Item 3">${escapeHtml(itemsText)}</textarea>
+      </div>
+    </div>`;
+  }
+  if (layout === 'ticker-band') {
+    const wordsText = Array.isArray(ld.tickerWords) ? ld.tickerWords.join('\n') : '';
+    return `<div class="scene-layout-fields single-col">
+      <div>
+        <span class="scene-field-label">🎞️ Palavras da Faixa Ticker (1 por linha · 2 a 5)</span>
+        <textarea class="sc-ld-ticker-words" rows="3" placeholder="ESTRATÉGIA&#10;ESCALA&#10;RESULTADO">${escapeHtml(wordsText)}</textarea>
+      </div>
+      <div>
+        <span class="scene-field-label">Frase de Apoio (rodapé esquerdo)</span>
+        <input type="text" class="sc-ld-ticker-sub" value="${escapeHtml(ld.tickerSub || '')}" placeholder="Frase curta de apoio">
+      </div>
+    </div>`;
+  }
   return '';
 }
 
@@ -225,6 +356,42 @@ export function collectScenesFromDom(existingScenes = []) {
         const cs = card.querySelector('.sc-ld-cta-sub');
         if (cb) ld.ctaButton = cb.value.trim();
         if (cs) ld.ctaSub = cs.value.trim();
+      } else if (ly === 'side-panel') {
+        const st = card.querySelector('.sc-ld-side-tag');
+        const sd = card.querySelector('.sc-ld-side');
+        const sp = card.querySelector('.sc-ld-side-points');
+        if (st) ld.sideTag = st.value.trim();
+        if (sd) ld.side = sd.value;
+        if (sp) ld.sidePoints = sp.value.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 3);
+      } else if (ly === 'bottom-sheet') {
+        const st = card.querySelector('.sc-ld-sheet-tag');
+        const ss = card.querySelector('.sc-ld-sheet-stat');
+        const su = card.querySelector('.sc-ld-sheet-sub');
+        if (st) ld.sheetTag = st.value.trim();
+        if (ss) ld.sheetStat = ss.value.trim();
+        if (su) ld.sheetSub = su.value.trim();
+      } else if (ly === 'corner-card') {
+        const ct = card.querySelector('.sc-ld-corner-tag');
+        const cp = card.querySelector('.sc-ld-corner-pos');
+        const ch = card.querySelector('.sc-ld-corner-hi');
+        if (ct) ld.cornerTag = ct.value.trim();
+        if (cp) ld.cornerPosition = cp.value;
+        if (ch) ld.cornerHighlight = ch.value.trim();
+      } else if (ly === 'giant-number') {
+        const nv = card.querySelector('.sc-ld-num-val');
+        const nl = card.querySelector('.sc-ld-num-label');
+        if (nv) ld.numberValue = nv.value.trim();
+        if (nl) ld.numberLabel = nl.value.trim();
+      } else if (ly === 'poster-collage') {
+        const pk = card.querySelector('.sc-ld-poster-kicker');
+        const pi = card.querySelector('.sc-ld-poster-items');
+        if (pk) ld.posterKicker = pk.value.trim();
+        if (pi) ld.posterItems = pi.value.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 3);
+      } else if (ly === 'ticker-band') {
+        const tw = card.querySelector('.sc-ld-ticker-words');
+        const ts = card.querySelector('.sc-ld-ticker-sub');
+        if (tw) ld.tickerWords = tw.value.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 5);
+        if (ts) ld.tickerSub = ts.value.trim();
       }
       base.layoutData = ld;
     }
@@ -280,6 +447,12 @@ export function renderScenesEditor({
               <option value="split-compare" ${ly === 'split-compare' ? 'selected' : ''}>⚡ Antes × Depois</option>
               <option value="quote-spotlight" ${ly === 'quote-spotlight' ? 'selected' : ''}>💬 Citação Editorial</option>
               <option value="cta-endcard" ${ly === 'cta-endcard' ? 'selected' : ''}>🚀 End-Card CTA</option>
+              <option value="side-panel" ${ly === 'side-panel' ? 'selected' : ''}>📐 Painel Lateral</option>
+              <option value="bottom-sheet" ${ly === 'bottom-sheet' ? 'selected' : ''}>📥 Bottom Sheet</option>
+              <option value="corner-card" ${ly === 'corner-card' ? 'selected' : ''}>📌 Cartão de Canto</option>
+              <option value="giant-number" ${ly === 'giant-number' ? 'selected' : ''}>🔢 Número Monumental</option>
+              <option value="poster-collage" ${ly === 'poster-collage' ? 'selected' : ''}>🧩 Pôster Editorial</option>
+              <option value="ticker-band" ${ly === 'ticker-band' ? 'selected' : ''}>🎞️ Faixa Ticker</option>
             </select>
             <div class="scene-actions-group">
               <button type="button" class="btn-xs btn-sc-speak" title="Ouvir locução desta cena">🔊</button>
@@ -355,6 +528,12 @@ export function renderScenesEditor({
           onDebouncedSave();
         });
       });
+      root.querySelectorAll('.sc-ld-side, .sc-ld-corner-pos').forEach(el => {
+        el.addEventListener('change', () => {
+          onMarkDirty();
+          onDebouncedSave();
+        });
+      });
     };
     bindInputs(card);
 
@@ -373,6 +552,18 @@ export function renderScenesEditor({
         if (featTitle && (featTitle.value === '' || featTitle.value === prevOrig)) {
           featTitle.value = headInput.value;
         }
+        const numLabel = card.querySelector('.sc-ld-num-label');
+        if (numLabel && (numLabel.value === '' || numLabel.value === prevOrig)) {
+          numLabel.value = headInput.value;
+        }
+        const sheetSub = card.querySelector('.sc-ld-sheet-sub');
+        if (sheetSub && (sheetSub.value === '' || sheetSub.value === prevOrig)) {
+          sheetSub.value = headInput.value;
+        }
+        const tickerSub = card.querySelector('.sc-ld-ticker-sub');
+        if (tickerSub && (tickerSub.value === '' || tickerSub.value === prevOrig)) {
+          tickerSub.value = headInput.value;
+        }
         headInput.setAttribute('data-orig-headline', headInput.value);
       });
     }
@@ -384,6 +575,18 @@ export function renderScenesEditor({
         if (layoutSel.value === 'big-stat' && !mergedLd.statLabel && headInput) mergedLd.statLabel = headInput.value;
         if (layoutSel.value === 'split-compare' && !mergedLd.afterText && headInput) mergedLd.afterText = headInput.value;
         if (layoutSel.value === 'feature-spotlight' && !mergedLd.featureTitle && headInput) mergedLd.featureTitle = headInput.value;
+        if (layoutSel.value === 'giant-number' && !mergedLd.numberLabel && headInput) mergedLd.numberLabel = headInput.value;
+        if (layoutSel.value === 'bottom-sheet' && !mergedLd.sheetSub && headInput) mergedLd.sheetSub = headInput.value;
+        if (layoutSel.value === 'ticker-band' && !mergedLd.tickerSub && headInput) mergedLd.tickerSub = headInput.value;
+        if (layoutSel.value === 'side-panel' && (!Array.isArray(mergedLd.sidePoints) || mergedLd.sidePoints.length === 0)) {
+          mergedLd.sidePoints = scenePointsFallback(headInput?.value, curScene.narration);
+        }
+        if (layoutSel.value === 'poster-collage' && (!Array.isArray(mergedLd.posterItems) || mergedLd.posterItems.length === 0)) {
+          mergedLd.posterItems = scenePointsFallback(headInput?.value, curScene.narration);
+        }
+        if (layoutSel.value === 'ticker-band' && (!Array.isArray(mergedLd.tickerWords) || mergedLd.tickerWords.length === 0)) {
+          mergedLd.tickerWords = sceneTickerFallback(headInput?.value, curScene.narration);
+        }
         extraWrap.innerHTML = renderLayoutFieldsHtml(layoutSel.value, mergedLd);
         bindInputs(extraWrap);
         onImmediateSave();

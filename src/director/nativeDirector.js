@@ -5,7 +5,7 @@ const { loadSettings } = require('../config/settingsStore');
  * Diretor Estruturado Nativo Inteligente (Video360 Studio v2.6)
  * - Lê FIELMENTE `brief.instruction`, `brief.script`, `brief.description`, `brief.keyPoints` e `extractedWebContent`.
  * - Escala dinamicamente a quantidade de cenas (3 a 15) de acordo com `targetDurationSec` (10s a 300s).
- * - Alterna arquétipos visuais (`hero-broll`, `big-stat`, `timeline-steps`, `bullet-checklist`, `split-compare`, `feature-spotlight`, `quote-spotlight`, `cta-endcard`).
+ * - Alterna arquétipos visuais (`hero-broll`, `big-stat`, `giant-number`, `timeline-steps`, `bullet-checklist`, `split-compare`, `feature-spotlight`, `quote-spotlight`, `side-panel`, `bottom-sheet`, `corner-card`, `poster-collage`, `ticker-band`, `cta-endcard`).
  * - Traduz conceitos em português para queries visuais cinematográficas em inglês para Stock/IA.
  */
 
@@ -146,16 +146,26 @@ function summarizeHeadline(sentence = '', maxLen = 62) {
 
 function pickDiverseMiddleLayout(text, idx, totalMiddle, preferredCycle = null) {
   const metric = extractMetricFromText(text);
-  if (metric) return (Array.isArray(preferredCycle) && preferredCycle.includes('stat-duo') && idx % 2 === 1) ? 'stat-duo' : 'big-stat';
+  if (metric) {
+    if (Array.isArray(preferredCycle) && preferredCycle.includes('giant-number') && (idx % 2 === 0 || !preferredCycle.includes('big-stat'))) {
+      return 'giant-number';
+    }
+    return (Array.isArray(preferredCycle) && preferredCycle.includes('stat-duo') && idx % 2 === 1) ? 'stat-duo' : 'big-stat';
+  }
   if (/\b(mito|mentira|verdade|engano|cren[çc]a)\b/i.test(text)) return 'myth-vs-fact';
   if (/\b(antes|depois|antigo|erro|manual|vs\.?|versus|sem\s+|com\s+)\b/i.test(text)) return 'split-compare';
   if (/\b(passo|etapa|fase|roteiro|jornada|sequ[êe]ncia)\b/i.test(text)) return 'timeline-steps';
   if (/\b(oferta|produto|plataforma|sistema|ferramenta|plano|solu[çc][ãa]o)\b/i.test(text)) return 'feature-spotlight';
+  if (/\b(painel|lateral|duas\s+colunas|assim[ée]tric)\b/i.test(text)) return 'side-panel';
+  if (/\b(canto|dica|alerta|aten[çc][ãa]o|aviso|lembrete)\b/i.test(text)) return 'corner-card';
+  if (/\b(p[oô]ster|poster|editorial|manifesto|colagem)\b/i.test(text)) return 'poster-collage';
+  if (/\b(faixa|ticker|tend[êe]ncia|mercado\s+em\s+movimento|palavras?[-\s]?chave)\b/i.test(text)) return 'ticker-band';
+  if (/\b(resumo|s[íi]ntese|conclus[ãa]o|fechamento)\b/i.test(text)) return 'bottom-sheet';
 
   // Rotação editorial guiada pelo slot anti-repetição (ou ciclo padrão diversificado)
   const cycle = (Array.isArray(preferredCycle) && preferredCycle.length >= 3)
     ? preferredCycle
-    : ['numbered-pillars', 'metric-bars', 'timeline-steps', 'bullet-checklist', 'feature-spotlight', 'quote-spotlight', 'split-compare'];
+    : ['side-panel', 'giant-number', 'numbered-pillars', 'ticker-band', 'bottom-sheet', 'metric-bars', 'poster-collage', 'timeline-steps', 'bullet-checklist', 'corner-card', 'feature-spotlight', 'quote-spotlight', 'split-compare'];
   return cycle[idx % cycle.length];
 }
 

@@ -59,7 +59,7 @@ function deriveBulletsFromText(headline = '', narration = '') {
   return [headline || 'Estratégia validada', 'Execução ágil e escalável', 'Resultado mensurável'];
 }
 
-function normalizeSceneLayout(rawScene, idx, totalScenes, role, headline, narration, brandName, brandHandle) {
+function normalizeSceneLayout(rawScene, idx, totalScenes, role, headline, narration, brandName, brandHandle, badge = '') {
   const validLayouts = SCENE_LAYOUTS.map(l => l.id);
   let layout = validLayouts.includes(rawScene.layout) ? rawScene.layout : null;
   const rawLd = (rawScene.layoutData && typeof rawScene.layoutData === 'object') ? rawScene.layoutData : {};
@@ -161,6 +161,41 @@ function normalizeSceneLayout(rawScene, idx, totalScenes, role, headline, narrat
   } else if (layout === 'cta-endcard') {
     layoutData.ctaButton = cleanText(rawLd.ctaButton || 'Comece Agora').slice(0, 34);
     layoutData.ctaSub = cleanText(rawLd.ctaSub || `Siga ${brandHandle || '@anauedesign'} · Salve este vídeo`).slice(0, 60);
+  } else if (layout === 'side-panel') {
+    layoutData.sideTag = cleanText(rawLd.sideTag || badge || 'PAINEL').toUpperCase().slice(0, 24);
+    const rawPoints = Array.isArray(rawLd.sidePoints)
+      ? rawLd.sidePoints.map(cleanText).filter(Boolean).slice(0, 3)
+      : [];
+    layoutData.sidePoints = rawPoints.length >= 2 ? rawPoints : deriveBulletsFromText(headline, narration).slice(0, 3);
+    layoutData.side = ['left', 'right'].includes(rawLd.side) ? rawLd.side : 'auto';
+  } else if (layout === 'bottom-sheet') {
+    layoutData.sheetTag = cleanText(rawLd.sheetTag || badge || 'DESTAQUE').toUpperCase().slice(0, 24);
+    layoutData.sheetSub = cleanText(rawLd.sheetSub || narration || headline || 'Informação objetiva em destaque').slice(0, 110);
+    layoutData.sheetStat = cleanText(rawLd.sheetStat || extractMetricFromText(`${headline} ${narration}`)?.statValue || '').slice(0, 18);
+  } else if (layout === 'corner-card') {
+    layoutData.cornerTag = cleanText(rawLd.cornerTag || badge || 'DESTAQUE').toUpperCase().slice(0, 24);
+    layoutData.cornerHighlight = cleanText(
+      rawLd.cornerHighlight || extractMetricFromText(`${headline} ${narration}`)?.statValue || '100% PRO'
+    ).slice(0, 24);
+    layoutData.cornerPosition = ['left', 'right'].includes(rawLd.cornerPosition) ? rawLd.cornerPosition : 'auto';
+  } else if (layout === 'giant-number') {
+    const autoMetric = extractMetricFromText(`${headline} ${narration}`);
+    layoutData.numberValue = cleanText(rawLd.numberValue || autoMetric?.statValue || '+68%').slice(0, 16);
+    layoutData.numberLabel = cleanText(rawLd.numberLabel || headline || 'Impacto comprovado').slice(0, 48);
+  } else if (layout === 'poster-collage') {
+    layoutData.posterKicker = cleanText(rawLd.posterKicker || badge || 'EDITORIAL').toUpperCase().slice(0, 26);
+    const rawItems = Array.isArray(rawLd.posterItems)
+      ? rawLd.posterItems.map(x => cleanText(x).slice(0, 72)).filter(Boolean).slice(0, 3)
+      : [];
+    layoutData.posterItems = rawItems.length >= 2 ? rawItems : deriveBulletsFromText(headline, narration).slice(0, 3);
+  } else if (layout === 'ticker-band') {
+    const rawWords = Array.isArray(rawLd.tickerWords)
+      ? rawLd.tickerWords.map(x => cleanText(x).slice(0, 26)).filter(Boolean).slice(0, 5)
+      : [];
+    layoutData.tickerWords = rawWords.length >= 2
+      ? rawWords
+      : deriveBulletsFromText(headline, narration).slice(0, 3).map(x => x.slice(0, 24));
+    layoutData.tickerSub = cleanText(rawLd.tickerSub || narration || headline || 'Destaque em movimento').slice(0, 100);
   }
 
   return { layout, layoutData };
@@ -304,6 +339,7 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}, savedSettings = {}) {
         ? s.role
         : (idx === 0 ? 'hook' : (idx === rawScenes.length - 1 ? 'cta' : 'insight'));
 
+      const badgeHint = s.badge === '' ? '' : cleanText(s.badge ?? '').toUpperCase().slice(0, 26);
       const { layout, layoutData } = normalizeSceneLayout(
         s,
         idx,
@@ -312,7 +348,8 @@ function sanitizeBlueprint(raw = {}, fallbackMeta = {}, savedSettings = {}) {
         headline.slice(0, 88),
         finalNarration,
         brandName,
-        brandHandle
+        brandHandle,
+        badgeHint
       );
 
       // Bugfix: respeita badge === '' quando o usuário quer cena limpa sem tag no topo

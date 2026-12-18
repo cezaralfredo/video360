@@ -315,6 +315,7 @@ function applyDeterministicCommands(currentBlueprint = {}, rawInstruction = '') 
     { rx: /\b(mito\s*(?:e|x|×|vs\.?)\s*verdade|myth[-\s]?vs[-\s]?fact)\b/i, id: 'myth-vs-fact', label: 'Mito × Verdade' },
     { rx: /\b(gr[áa]fico\s+de\s+barras?|barras?\s+animadas?|metric[-\s]?bars)\b/i, id: 'metric-bars', label: 'Gráfico de Barras' },
     { rx: /\b(3\s+pilares|tr[êe]s\s+pilares|pilares\s+em\s+grade|numbered[-\s]?pillars)\b/i, id: 'numbered-pillars', label: '3 Pilares em Grade' },
+    { rx: /\b(giant[-\s]?number|n[úu]mero\s+gigante\s+(?:em|de)\s+fundo|n[úu]mero\s+monumental)\b/i, id: 'giant-number', label: 'Número Monumental em Fundo' },
     { rx: /\b(kpi|n[úu]mero\s+gigante|estat[íi]stica|big[-\s]?stat)\b/i, id: 'big-stat', label: 'KPI / Número Gigante' },
     { rx: /\b(checklist|lista\s+de\s+itens|bullet)\b/i, id: 'bullet-checklist', label: 'Checklist Animado' },
     { rx: /\b(antes\s*(?:e|x|×|vs\.?)\s*depois|comparac[ãa]o|split)\b/i, id: 'split-compare', label: 'Antes × Depois' },
@@ -322,6 +323,11 @@ function applyDeterministicCommands(currentBlueprint = {}, rawInstruction = '') 
     { rx: /\b(linha\s+do\s+tempo|roadmap|timeline|etapas?\s+numeradas?)\b/i, id: 'timeline-steps', label: 'Linha do Tempo' },
     { rx: /\b(card\s+de?\s*produto|vitrine|oferta|feature)\b/i, id: 'feature-spotlight', label: 'Card Produto / Oferta' },
     { rx: /\b(end[-\s]?card|tela\s+final)\b/i, id: 'cta-endcard', label: 'End-Card CTA' },
+    { rx: /\b(painel\s+lateral|lateral\s+assim[ée]tric[oa]|side[-\s]?panel)\b/i, id: 'side-panel', label: 'Painel Lateral Assimétrico' },
+    { rx: /\b(bottom[-\s]?sheet|painel\s+inferior|gaveta|faixa\s+inferior)\b/i, id: 'bottom-sheet', label: 'Bottom Sheet Editorial' },
+    { rx: /\b(cart[ãa]o\s+de\s+canto|canto\s+superior|corner[-\s]?card)\b/i, id: 'corner-card', label: 'Cartão de Canto' },
+    { rx: /\b(p[oô]ster|colagem|poster[-\s]?collage)\b/i, id: 'poster-collage', label: 'Pôster Editorial' },
+    { rx: /\b(faixa\s+ticker|ticker|faixa\s+inclinada|ticker[-\s]?band)\b/i, id: 'ticker-band', label: 'Faixa Ticker Inclinada' },
     { rx: /\b(hero\s*b-?roll|fundo\s+limpo)\b/i, id: 'hero-broll', label: 'Hero B-Roll' }
   ];
 

@@ -743,7 +743,10 @@ async function renderVideoProject({
       });
     }
 
-    const popLayouts = new Set(['big-stat', 'bullet-checklist', 'split-compare', 'timeline-steps', 'feature-spotlight', 'cta-endcard']);
+    const popLayouts = new Set([
+    'big-stat', 'bullet-checklist', 'split-compare', 'timeline-steps', 'feature-spotlight', 'cta-endcard',
+    'side-panel', 'bottom-sheet', 'corner-card', 'giant-number', 'poster-collage', 'ticker-band'
+  ]);
     const popOffsets = [];
     let sceneStartCursor = 0;
     for (let i = 0; i < preparedScenes.length; i++) {

@@ -387,7 +387,8 @@ button:disabled { opacity: 0.55; cursor: wait; }
   grid-template-columns: 1fr;
 }
 .scene-layout-fields input,
-.scene-layout-fields textarea {
+.scene-layout-fields textarea,
+.scene-layout-fields select {
   font-size: 0.8rem !important;
   padding: 7px 10px !important;
 }

@@ -42,7 +42,13 @@ const LAYOUT_DATA_REQUIREMENTS = {
   'feature-spotlight': ['featureTitle'],
   'split-compare': ['beforeText', 'afterText'],
   'quote-spotlight': ['quoteAuthor'],
-  'cta-endcard': ['ctaButton']
+  'cta-endcard': ['ctaButton'],
+  'side-panel': ['sidePoints'],
+  'bottom-sheet': ['sheetSub'],
+  'corner-card': ['cornerTag', 'cornerHighlight'],
+  'giant-number': ['numberValue', 'numberLabel'],
+  'poster-collage': ['posterItems'],
+  'ticker-band': ['tickerWords', 'tickerSub']
 };
 
 const HEADLINE_FONT_SIZE_BY_FORMAT = {
@@ -64,7 +70,13 @@ const MAX_HEADLINE_LINES_BY_LAYOUT = {
   'split-compare': 3,
   'timeline-steps': 3,
   'feature-spotlight': 3,
-  'cta-endcard': 3
+  'cta-endcard': 3,
+  'side-panel': 4,
+  'bottom-sheet': 3,
+  'corner-card': 4,
+  'giant-number': 3,
+  'poster-collage': 3,
+  'ticker-band': 3
 };
 
 const SENTENCE_END_RE = /[.!?…]["'”’)\]]*$/;
@@ -86,7 +98,27 @@ function computeHeadlineFit(headline, formatId, layoutId) {
   const fmt = VIDEO_FORMATS[formatId] || VIDEO_FORMATS['9:16'];
   const fontSize = HEADLINE_FONT_SIZE_BY_FORMAT[formatId] || 88;
   const marginX = formatId === '9:16' ? 68 : 92;
-  const availableWidth = fmt.width - marginX * 2;
+  const isLandscape = fmt.width > fmt.height;
+  const isSquareFormat = Math.abs(fmt.width - fmt.height) < 40;
+  const portraitWidthFactor = isSquareFormat ? 0.68 : 0.62;
+  const layoutWidthFactor = isLandscape
+    ? {
+        'side-panel': 0.4,
+        'corner-card': 0.36,
+        'bottom-sheet': 0.94,
+        'giant-number': 0.9,
+        'poster-collage': 0.94,
+        'ticker-band': 0.74
+      }[layoutId]
+    : {
+        'side-panel': 0.58,
+        'corner-card': portraitWidthFactor,
+        'bottom-sheet': 0.94,
+        'giant-number': 0.92,
+        'poster-collage': 0.94,
+        'ticker-band': 0.94
+      }[layoutId];
+  const availableWidth = Math.round((fmt.width - marginX * 2) * (layoutWidthFactor || 1));
   const maxChars = Math.max(8, Math.floor(availableWidth / (fontSize * 0.58)));
   const maxLines = MAX_HEADLINE_LINES_BY_LAYOUT[layoutId] || 3;
   const text = String(headline || '').trim();

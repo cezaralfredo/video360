@@ -11,6 +11,12 @@ import { QuoteSpotlight } from './QuoteSpotlight';
 import { TimelineSteps } from './TimelineSteps';
 import { FeatureSpotlight } from './FeatureSpotlight';
 import { CtaEndcard } from './CtaEndcard';
+import { SidePanel } from './SidePanel';
+import { BottomSheet } from './BottomSheet';
+import { CornerCard } from './CornerCard';
+import { GiantNumber } from './GiantNumber';
+import { PosterCollage } from './PosterCollage';
+import { TickerBand } from './TickerBand';
 
 export const SceneArchetypeRenderer = (props) => {
   const { layout } = props;
@@ -37,6 +43,18 @@ export const SceneArchetypeRenderer = (props) => {
       return <FeatureSpotlight {...props} />;
     case 'cta-endcard':
       return <CtaEndcard {...props} />;
+    case 'side-panel':
+      return <SidePanel {...props} />;
+    case 'bottom-sheet':
+      return <BottomSheet {...props} />;
+    case 'corner-card':
+      return <CornerCard {...props} />;
+    case 'giant-number':
+      return <GiantNumber {...props} />;
+    case 'poster-collage':
+      return <PosterCollage {...props} />;
+    case 'ticker-band':
+      return <TickerBand {...props} />;
     case 'hero-broll':
     default:
       return <HeroBroll {...props} />;

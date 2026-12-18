@@ -19,7 +19,7 @@ import { SceneArchetypeRenderer } from './archetypes';
 /**
  * Composição Cinematográfica Modular (Video360 Studio v2.6 — Remotion Pro)
  * - Consome Design Tokens e Color Grading diretamente de `src/contracts/designTokens`
- * - 8 Arquétipos Visuais dedicados em `src/remotion/archetypes/`
+ * - 18 Arquétipos Visuais dedicados em `src/remotion/archetypes/`
  * - Animações 2.5D e movimentos de câmera (`zoom-in`, `zoom-out`, `pan-left`, `pan-right`, `static`) ativos tanto em fotos quanto em vídeos
  */
 
@@ -34,7 +34,13 @@ const SOFT_BG_LAYOUTS = new Set([
   'quote-spotlight',
   'timeline-steps',
   'feature-spotlight',
-  'cta-endcard'
+  'cta-endcard',
+  'side-panel',
+  'bottom-sheet',
+  'corner-card',
+  'giant-number',
+  'poster-collage',
+  'ticker-band'
 ]);
 
 function computeVideoTransform(motion, frame, durFrames, extraPopScale = 1.0) {
@@ -144,6 +150,22 @@ const SceneSlide = ({
     headlineMaxChars = calcHeadChars(isLandscape ? 46 : 50, cardInner);
   } else if (layout === 'quote-spotlight') {
     headlineMaxChars = calcHeadChars(isLandscape ? 50 : 56, contentWidthPx * 0.94);
+  } else if (layout === 'side-panel') {
+    const panelW = Math.min(contentWidthPx * (isLandscape ? 0.40 : 0.60), isLandscape ? 640 : 560) - (isLandscape ? 72 : 64);
+    headlineMaxChars = calcHeadChars(isLandscape ? 42 : (isSquare ? 40 : 44), panelW);
+  } else if (layout === 'bottom-sheet') {
+    const sheetW = contentWidthPx - (isLandscape ? 80 : 68);
+    headlineMaxChars = calcHeadChars(isLandscape ? 40 : (isSquare ? 38 : 42), sheetW);
+  } else if (layout === 'corner-card') {
+    const cardW = Math.min(contentWidthPx * (isLandscape ? 0.36 : 0.66), isLandscape ? 600 : 560) - (isLandscape ? 52 : 56);
+    headlineMaxChars = calcHeadChars(isLandscape ? 34 : (isSquare ? 32 : 36), cardW);
+  } else if (layout === 'giant-number') {
+    const fgW = contentWidthPx * (isLandscape ? 0.58 : 0.92);
+    headlineMaxChars = calcHeadChars(isLandscape ? 52 : 54, fgW);
+  } else if (layout === 'poster-collage') {
+    headlineMaxChars = calcHeadChars(isLandscape ? 54 : (isSquare ? 48 : 56), contentWidthPx * 0.94);
+  } else if (layout === 'ticker-band') {
+    headlineMaxChars = calcHeadChars(isLandscape ? 46 : (isSquare ? 42 : 46), contentWidthPx * (isLandscape ? 0.72 : 0.94));
   } else {
     headlineMaxChars = calcHeadChars(compactHeadSize, contentWidthPx);
   }

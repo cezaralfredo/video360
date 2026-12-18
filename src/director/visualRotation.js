@@ -18,7 +18,7 @@ const VISUAL_ROTATION_SEQUENCE = [
     colorGrade: 'teal-orange',
     transition: 'zoom',
     pace: 'fast',
-    preferredMiddleLayouts: ['stat-duo', 'myth-vs-fact', 'metric-bars', 'bullet-checklist']
+    preferredMiddleLayouts: ['stat-duo', 'myth-vs-fact', 'ticker-band', 'metric-bars', 'corner-card']
   },
   {
     slot: 2,
@@ -29,7 +29,7 @@ const VISUAL_ROTATION_SEQUENCE = [
     colorGrade: 'luxury-warm',
     transition: 'dissolve',
     pace: 'calm',
-    preferredMiddleLayouts: ['quote-spotlight', 'numbered-pillars', 'timeline-steps', 'hero-broll']
+    preferredMiddleLayouts: ['quote-spotlight', 'poster-collage', 'numbered-pillars', 'timeline-steps', 'giant-number']
   },
   {
     slot: 3,
@@ -40,7 +40,7 @@ const VISUAL_ROTATION_SEQUENCE = [
     colorGrade: 'cyber-neon',
     transition: 'wipeleft',
     pace: 'fast',
-    preferredMiddleLayouts: ['feature-spotlight', 'metric-bars', 'split-compare', 'big-stat']
+    preferredMiddleLayouts: ['feature-spotlight', 'metric-bars', 'side-panel', 'split-compare', 'big-stat']
   },
   {
     slot: 4,
@@ -51,7 +51,7 @@ const VISUAL_ROTATION_SEQUENCE = [
     colorGrade: 'clean-corporate',
     transition: 'smoothleft',
     pace: 'dynamic',
-    preferredMiddleLayouts: ['myth-vs-fact', 'stat-duo', 'numbered-pillars', 'bullet-checklist']
+    preferredMiddleLayouts: ['myth-vs-fact', 'stat-duo', 'bottom-sheet', 'numbered-pillars', 'bullet-checklist']
   },
   {
     slot: 5,
@@ -62,7 +62,7 @@ const VISUAL_ROTATION_SEQUENCE = [
     colorGrade: 'editorial-moody',
     transition: 'fade',
     pace: 'calm',
-    preferredMiddleLayouts: ['numbered-pillars', 'feature-spotlight', 'timeline-steps', 'big-stat']
+    preferredMiddleLayouts: ['numbered-pillars', 'feature-spotlight', 'poster-collage', 'timeline-steps', 'big-stat']
   },
   {
     slot: 6,
@@ -73,7 +73,7 @@ const VISUAL_ROTATION_SEQUENCE = [
     colorGrade: 'teal-orange',
     transition: 'circleopen',
     pace: 'fast',
-    preferredMiddleLayouts: ['split-compare', 'metric-bars', 'bullet-checklist', 'quote-spotlight']
+    preferredMiddleLayouts: ['split-compare', 'metric-bars', 'ticker-band', 'bullet-checklist', 'quote-spotlight']
   },
   {
     slot: 7,
@@ -84,7 +84,7 @@ const VISUAL_ROTATION_SEQUENCE = [
     colorGrade: 'vintage-film',
     transition: 'smoothright',
     pace: 'calm',
-    preferredMiddleLayouts: ['quote-spotlight', 'feature-spotlight', 'stat-duo', 'timeline-steps']
+    preferredMiddleLayouts: ['quote-spotlight', 'poster-collage', 'feature-spotlight', 'side-panel', 'timeline-steps']
   },
   {
     slot: 8,
@@ -95,7 +95,7 @@ const VISUAL_ROTATION_SEQUENCE = [
     colorGrade: 'mono-noir',
     transition: 'cut',
     pace: 'fast',
-    preferredMiddleLayouts: ['myth-vs-fact', 'big-stat', 'numbered-pillars', 'split-compare']
+    preferredMiddleLayouts: ['myth-vs-fact', 'corner-card', 'big-stat', 'numbered-pillars', 'giant-number']
   },
   {
     slot: 9,
@@ -106,7 +106,7 @@ const VISUAL_ROTATION_SEQUENCE = [
     colorGrade: 'clean-corporate',
     transition: 'wipeleft',
     pace: 'fast',
-    preferredMiddleLayouts: ['stat-duo', 'bullet-checklist', 'split-compare', 'feature-spotlight']
+    preferredMiddleLayouts: ['stat-duo', 'bottom-sheet', 'bullet-checklist', 'split-compare', 'feature-spotlight']
   },
   {
     slot: 10,
@@ -117,7 +117,7 @@ const VISUAL_ROTATION_SEQUENCE = [
     colorGrade: 'editorial-moody',
     transition: 'fade',
     pace: 'calm',
-    preferredMiddleLayouts: ['hero-broll', 'quote-spotlight', 'timeline-steps', 'big-stat']
+    preferredMiddleLayouts: ['hero-broll', 'giant-number', 'poster-collage', 'quote-spotlight', 'timeline-steps']
   },
   {
     slot: 11,
@@ -128,7 +128,7 @@ const VISUAL_ROTATION_SEQUENCE = [
     colorGrade: 'none',
     transition: 'smoothleft',
     pace: 'dynamic',
-    preferredMiddleLayouts: ['metric-bars', 'numbered-pillars', 'myth-vs-fact', 'stat-duo']
+    preferredMiddleLayouts: ['metric-bars', 'side-panel', 'numbered-pillars', 'myth-vs-fact', 'bottom-sheet']
   },
   {
     slot: 12,
@@ -139,7 +139,7 @@ const VISUAL_ROTATION_SEQUENCE = [
     colorGrade: 'cyber-neon',
     transition: 'zoom',
     pace: 'fast',
-    preferredMiddleLayouts: ['feature-spotlight', 'split-compare', 'metric-bars', 'bullet-checklist']
+    preferredMiddleLayouts: ['feature-spotlight', 'ticker-band', 'split-compare', 'corner-card', 'metric-bars']
   },
   {
     slot: 13,
@@ -150,7 +150,7 @@ const VISUAL_ROTATION_SEQUENCE = [
     colorGrade: 'mono-noir',
     transition: 'cut',
     pace: 'fast',
-    preferredMiddleLayouts: ['big-stat', 'myth-vs-fact', 'stat-duo', 'numbered-pillars']
+    preferredMiddleLayouts: ['big-stat', 'giant-number', 'myth-vs-fact', 'corner-card', 'stat-duo']
   },
   {
     slot: 14,
@@ -161,7 +161,7 @@ const VISUAL_ROTATION_SEQUENCE = [
     colorGrade: 'vintage-film',
     transition: 'dissolve',
     pace: 'calm',
-    preferredMiddleLayouts: ['quote-spotlight', 'timeline-steps', 'hero-broll', 'feature-spotlight']
+    preferredMiddleLayouts: ['quote-spotlight', 'poster-collage', 'side-panel', 'timeline-steps', 'hero-broll']
   },
   {
     slot: 15,
@@ -172,7 +172,7 @@ const VISUAL_ROTATION_SEQUENCE = [
     colorGrade: 'luxury-warm',
     transition: 'smoothright',
     pace: 'dynamic',
-    preferredMiddleLayouts: ['timeline-steps', 'split-compare', 'quote-spotlight', 'metric-bars']
+    preferredMiddleLayouts: ['timeline-steps', 'bottom-sheet', 'split-compare', 'ticker-band', 'giant-number']
   }
 ];
 
